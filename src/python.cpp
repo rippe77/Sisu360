@@ -49,6 +49,7 @@ PYBIND11_MODULE(_sisu360,m) {
         .def_property_readonly("decoded",&Source::decoded)
         .def("next",&Source::next)
         .def("seek",&Source::seek)
+        .def("seek_pts", &Source::seek_pts, "pts"_a)
         .def("close",&Source::close)
         .def("__enter__",[](Source& s)->Source& {return s;},py::return_value_policy::reference_internal)
         .def("__exit__",[](Source& s,py::args){s.close();});

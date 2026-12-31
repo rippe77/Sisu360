@@ -54,6 +54,8 @@ public:
     uint64_t decoded() const;
     std::optional<Frame> next();
     std::optional<Frame> seek(double seconds);
+    // Absolute presentation timestamp in info().num / info().den seconds per tick.
+    std::optional<Frame> seek_pts(int64_t pts);
 };
 Source open(const std::filesystem::path&, const Options& options={});
 }
