@@ -31,13 +31,31 @@
       "name": "sanitize",
       "inherits": "relwithdebinfo",
       "cacheVariables": { "SISU360_SANITIZERS": true }
+    },
+    {
+      "name": "cuda-release",
+      "inherits": "release",
+      "cacheVariables": { "SISU360_CUDA": true }
+    },
+    {
+      "name": "cuda-debug",
+      "inherits": "debug",
+      "cacheVariables": { "SISU360_CUDA": true }
+    },
+    {
+      "name": "cuda-relwithdebinfo",
+      "inherits": "relwithdebinfo",
+      "cacheVariables": { "SISU360_CUDA": true }
     }
   ],
   "buildPresets": [
     { "name": "release", "configurePreset": "release" },
     { "name": "debug", "configurePreset": "debug" },
     { "name": "relwithdebinfo", "configurePreset": "relwithdebinfo" },
-    { "name": "sanitize", "configurePreset": "sanitize" }
+    { "name": "sanitize", "configurePreset": "sanitize" },
+    { "name": "cuda-release", "configurePreset": "cuda-release" },
+    { "name": "cuda-debug", "configurePreset": "cuda-debug" },
+    { "name": "cuda-relwithdebinfo", "configurePreset": "cuda-relwithdebinfo" }
   ],
   "testPresets": [
     {
@@ -61,6 +79,24 @@
     {
       "name": "sanitize",
       "configurePreset": "sanitize",
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
+    },
+    {
+      "name": "cuda-release",
+      "configurePreset": "cuda-release",
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
+    },
+    {
+      "name": "cuda-debug",
+      "configurePreset": "cuda-debug",
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
+    },
+    {
+      "name": "cuda-relwithdebinfo",
+      "configurePreset": "cuda-relwithdebinfo",
       "output": { "outputOnFailure": true },
       "execution": { "noTestsAction": "error" }
     }

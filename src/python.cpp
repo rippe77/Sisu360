@@ -50,6 +50,7 @@ PYBIND11_MODULE(_sisu360,m) {
     py::class_<Source>(m,"Source")
         .def_property_readonly("info",&Source::info,py::return_value_policy::copy)
         .def_property_readonly("decoded",&Source::decoded)
+        .def_property_readonly("downloads",&Source::downloads)
         .def("next",&Source::next)
         .def("seek",&Source::seek)
         .def("seek_pts", &Source::seek_pts, "pts"_a)

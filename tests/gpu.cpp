@@ -1,0 +1,192 @@
+#include <sisu360/cuda.hpp>
+#include <cuda_runtime_api.h>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <future>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string_view>
+#include <type_traits>
+#include <vector>
+
+namespace {
+using namespace sisu360;
+
+void check(bool ok, const char* message) {
+    if (!ok)
+        throw std::runtime_error(message);
+}
+
+void cuda_check(cudaError_t result) {
+    if (result != cudaSuccess)
+        throw std::runtime_error(cudaGetErrorString(result));
+}
+
+void reject(const Frame& frame, const View& view, DeviceTarget out, const char* message) {
+    try {
+        render_device(frame, view, out);
+    } catch (const std::invalid_argument&) {
+        return;
+    }
+    throw std::runtime_error(message);
+}
+
+void compare(const View& view, const Image& cpu, const Image& gpu) {
+    check(cpu.stride == gpu.stride && cpu.pixels.size() == gpu.pixels.size() && !cpu.pixels.empty(),
+          "image size mismatch");
+    const size_t step = view.bits / 8;
+    std::vector<double> errors;
+    errors.reserve(cpu.pixels.size() / step);
+    for (size_t i = 0; i < cpu.pixels.size(); i += step) {
+        uint16_t a = 0, b = 0;
+        std::memcpy(&a, cpu.pixels.data() + i, step);
+        std::memcpy(&b, gpu.pixels.data() + i, step);
+        errors.push_back(std::abs(a - b) / (step == 1 ? 1.0 : 257.0));
+    }
+    std::sort(errors.begin(), errors.end());
+    const auto p99 = errors[(errors.size() * 99 - 1) / 100];
+    std::cout << view.projection << " BGR" << view.bits << " p99=" << p99
+              << " max=" << errors.back() << " (8-bit units)\n";
+    check(p99 <= 2 && errors.back() <= 8, "GPU projection disagrees with NVDEC + CPU");
+}
+
+void check_target(const Frame& frame, const Frame& host, const View& view, const Image& image) {
+    const auto row = image.stride, pitch = row + 11, bytes = pitch * view.height;
+    const auto required = bytes - (pitch - row);
+    void* data = nullptr;
+    cuda_check(cudaMalloc(&data, bytes));
+    std::unique_ptr<void, decltype(&cudaFree)> memory(data, cudaFree);
+    cudaStream_t stream{};
+    cuda_check(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+    std::unique_ptr<std::remove_pointer_t<cudaStream_t>, decltype(&cudaStreamDestroy)> owner(
+        stream, cudaStreamDestroy);
+    const DeviceTarget out{data, pitch, required, 0, stream};
+    reject(host, view, out, "accepted a host frame");
+    reject(frame, view, {nullptr, pitch, bytes, 0, stream}, "accepted null pointer");
+    reject(frame, view, {data, row - 1, bytes, 0, stream}, "accepted short pitch");
+    reject(frame, view, {data, pitch, required - 1, 0, stream}, "accepted short output");
+    reject(frame, view, {data, pitch, bytes + 10000000, 0, stream}, "accepted inflated capacity");
+    reject(frame, view, {data, pitch, bytes, 1, stream}, "accepted wrong device");
+    std::vector<uint8_t> result(bytes);
+    reject(frame, view, {result.data(), pitch, bytes, 0, stream}, "accepted host memory");
+    View bad = view;
+    bad.bits = 10;
+    reject(frame, bad, out, "accepted unsupported format");
+    cuda_check(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal));
+    reject(frame, view, out, "accepted a capturing stream");
+    cudaGraph_t graph{};
+    cuda_check(cudaStreamEndCapture(stream, &graph));
+    cuda_check(cudaGraphDestroy(graph));
+
+    constexpr uint8_t sentinel = 143;
+    const auto verify = [&] {
+        for (int y = 0; y < view.height; ++y) {
+            const auto* p = result.data() + y * pitch;
+            check(std::memcmp(p, image.pixels.data() + y * row, row) == 0, "row mismatch");
+            check(std::all_of(p + row, p + pitch, [](uint8_t v) { return v == sentinel; }),
+                  "row padding overwritten");
+        }
+    };
+    for (auto target : {out, DeviceTarget{data, pitch, bytes, 0, nullptr}}) {
+        auto queue = static_cast<cudaStream_t>(target.stream);
+        cuda_check(cudaMemsetAsync(data, sentinel, bytes, queue));
+        render_device(frame, view, target);
+        cuda_check(cudaStreamQuery(queue));
+        cuda_check(cudaMemcpy(result.data(), data, bytes, cudaMemcpyDeviceToHost));
+        verify();
+    }
+    std::fill(result.begin(), result.end(), sentinel);
+    frame.render_into(view, result.data(), pitch, required);
+    verify();
+}
+
+void check_limit(Source& source) {
+    std::vector<Frame> held;
+    for (int i = 0; i < 8; ++i)
+        held.push_back(source.next().value());
+    const auto count = source.decoded();
+    try {
+        source.next();
+        throw std::logic_error("accepted a ninth retained frame");
+    } catch (const std::runtime_error& error) {
+        if (std::string_view(error.what()) != "CUDA retained frame limit reached")
+            throw;
+    }
+    check(source.decoded() == count, "exhaustion consumed a frame");
+    const auto previous = held.back().pts();
+    held.pop_back();
+    const auto next = source.next().value();
+    check(source.decoded() == count + 1 && next.pts() > previous,
+          "failed to resume after releasing a frame");
+}
+
+void run(const std::filesystem::path& path) {
+    Options options;
+    options.layout = "equirect";
+    options.backend = "cuda";
+    auto source = open(path, options);
+    check(source.info().backend == "cuda", "CUDA backend not selected");
+    check_limit(source);
+    options.backend = "nvdec";
+    auto reference = open(path, options);
+    check(reference.info().backend == "nvdec", "NVDEC backend not selected");
+    const auto first = source.seek(0).value();
+    const auto host = reference.next().value();
+    check(host.pts() == first.pts(), "first frame PTS mismatch");
+    const auto count = source.decoded();
+    reject(first, View{}, {}, "accepted an empty target");
+    const View sample{97, 55};
+    const auto before = first.render(sample);
+    check(source.decoded() == count, "render triggered another decode");
+    const auto second = source.next().value();
+    const auto other = reference.next().value();
+    check(second.pts() == other.pts() && first.pts() < second.pts(), "second frame PTS mismatch");
+    check(source.seek(0).value().pts() == first.pts(), "seek while retaining frames failed");
+    check(source.next().value().pts() == second.pts(), "seek did not preserve the next PTS");
+    while (const auto next = source.next()) {
+        check(next->pts() == reference.next().value().pts(), "decoder timelines differ");
+    }
+    check(!source.next() && !reference.next(), "unstable or premature end of stream");
+    check(source.downloads() == 0, "CUDA backend downloaded a full decoded frame");
+    check(reference.downloads() == reference.decoded() && reference.downloads() > 0,
+          "NVDEC reference did not download each decoded frame");
+    source.close();
+    reference.close();
+    check(first.render(sample).pixels == before.pixels, "retained frame changed after close");
+    compare(sample, other.render(sample), second.render(sample));
+    for (auto projection : {"rectilinear", "panini", "stereographic", "fisheye"}) {
+        for (int bits : {8, 16}) {
+            View view{321, 181, 137.3, -17, 7, 130, projection, "camera", bits};
+            const auto gpu =
+                std::async(std::launch::async, [&] { return first.render(view); }).get();
+            compare(view, host.render(view), gpu);
+            check_target(first, host, view, gpu);
+        }
+    }
+}
+} // namespace
+
+int main(int argc, char** argv) try {
+    check(argc == 2 || (argc == 3 && std::string_view(argv[2]) == "preinitialized"),
+          "expected a synthetic 2:1 NVDEC fixture path and optional preinitialized");
+    if (argc == 2) {
+        run(argv[1]);
+    } else {
+        // A consumer may already own allocations in the primary context.
+        cuda_check(cudaSetDevice(0));
+        void* data = nullptr;
+        cuda_check(cudaMalloc(&data, 1));
+        std::unique_ptr<void, decltype(&cudaFree)> memory(data, cudaFree);
+        cuda_check(cudaMemset(data, 42, 1));
+        run(argv[1]);
+        uint8_t value{};
+        cuda_check(cudaMemcpy(&value, data, 1, cudaMemcpyDeviceToHost));
+        check(value == 42, "caller allocation changed after closing the decoder");
+    }
+    return 0;
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+}

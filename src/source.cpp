@@ -6,10 +6,40 @@
 extern "C" {
 #include <libavutil/pixdesc.h>
 #include <libavutil/spherical.h>
+#ifdef SISU360_CUDA
+#include <libavutil/hwcontext_cuda.h>
+#endif
 }
 
 namespace sisu360 {
 namespace {
+#ifdef SISU360_CUDA
+AVBufferRef* primary_cuda_device() {
+    // FFmpeg's AV_CUDA_USE_PRIMARY_CONTEXT requests blocking sync and rejects
+    // other flags on an active context. Preserve the caller's scheduling policy.
+    static const CUdevice device = [] {
+        CUdevice id;
+        if (cuInit(0) != CUDA_SUCCESS || cuDeviceGet(&id, 0) != CUDA_SUCCESS)
+            throw std::runtime_error("CUDA device 0 unavailable");
+        return id;
+    }();
+    auto* ref = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_CUDA);
+    if (!ref) throw std::runtime_error("cannot allocate FFmpeg CUDA device");
+    auto* ctx = reinterpret_cast<AVHWDeviceContext*>(ref->data);
+    auto* cuda = static_cast<AVCUDADeviceContext*>(ctx->hwctx);
+    if (cuDevicePrimaryCtxRetain(&cuda->cuda_ctx, device) != CUDA_SUCCESS) {
+        av_buffer_unref(&ref);
+        throw std::runtime_error("cannot retain CUDA primary context");
+    }
+    // The last frame can outlive the source and be released on a different thread.
+    ctx->free = [](AVHWDeviceContext*) { cuDevicePrimaryCtxRelease(device); };
+    const int result = av_hwdevice_ctx_init(ref);
+    if (result < 0) av_buffer_unref(&ref);
+    check(result, "initialize FFmpeg CUDA device");
+    return ref;
+}
+#endif
+
 int64_t start_of(const AVStream* s) { return s->start_time==AV_NOPTS_VALUE?0:s->start_time; }
 
 int64_t add_ticks(int64_t pts, int64_t ticks) {
@@ -29,6 +59,8 @@ struct Track {
     AVPacket* packet=nullptr;
     AVStream* stream=nullptr;
     bool draining=false, device=false, probed=false;
+    bool keep_device = false;
+    uint64_t downloads = 0;
     Picture pending;
     int64_t previous = AV_NOPTS_VALUE;
     ~Track() {
@@ -61,7 +93,8 @@ struct Track {
         require(stream && stream->time_base.num>0 && stream->time_base.den>0,"missing video track or time base");
         return count;
     }
-    void start(AVBufferRef* gpu) {
+    void start(AVBufferRef* gpu, bool resident) {
+        keep_device = resident;
         const AVCodec* codec=avcodec_find_decoder(stream->codecpar->codec_id);
         require(codec,"no decoder");
         decoder=avcodec_alloc_context3(codec);
@@ -102,9 +135,10 @@ struct Track {
                 previous = f->pts;
                 ++count;
                 require(!device || f->format==AV_PIX_FMT_CUDA,"NVDEC unavailable for codec");
-                if (device) {
+                if (device && !keep_device) {
                     auto host=picture();
                     check(av_hwframe_transfer_data(host.get(),f.get(),0),"download decoded surface");
+                    ++downloads;
                     check(av_frame_copy_props(host.get(),f.get()),"copy surface properties");
                     return host;
                 }
@@ -226,11 +260,15 @@ std::array<Sample, 2> sample_clocks(Track& track, int count) {
 struct Source::Impl {
     std::shared_ptr<Metadata> m=std::make_shared<Metadata>();
     Track tracks[2];
+    // Enforce a limit before advancing either decoder. Retained frames own
+    // their surfaces independently and can still be rendered after close.
+    std::array<std::weak_ptr<const FrameData>, 8> resident_frames;
     uint64_t count=0;
     bool ended=false;
     Impl(const std::filesystem::path& path, const Options& opt, bool headers_only = false) {
         Info& i=m->info;
-        require(opt.backend=="cpu" || opt.backend=="auto" || opt.backend=="nvdec","unknown backend");
+        const bool resident = opt.backend == "cuda";
+        require(opt.backend=="cpu" || opt.backend=="auto" || opt.backend=="nvdec" || resident,"unknown backend");
         require(opt.lens=="auto" || opt.lens=="bare" || opt.lens=="guard" || opt.lens=="nd","unknown lens profile");
         i.proxy=!opt.proxy.empty();
         i.tracks=tracks[0].inspect(i.proxy?opt.proxy:path,0,headers_only);
@@ -326,18 +364,31 @@ struct Source::Impl {
         }
         if (headers_only) return;
         AVBufferRef* device=nullptr;
-        if (opt.backend!="cpu") {
+        if (resident) {
+#ifdef SISU360_CUDA
+            device = primary_cuda_device();
+#else
+            throw std::invalid_argument("CUDA projection was disabled at build time");
+#endif
+        } else if (opt.backend!="cpu") {
             int result=av_hwdevice_ctx_create(&device,AV_HWDEVICE_TYPE_CUDA,nullptr,nullptr,0);
             if (opt.backend=="nvdec") check(result,"NVDEC device");
             if (result<0) i.fallback="CUDA device unavailable";
         }
-        i.backend=device?"nvdec":"cpu";
-        try { for(int k=0;k<i.tracks;k++) tracks[k].start(device); }
+        i.backend=resident?"cuda":(device?"nvdec":"cpu");
+        try { for(int k=0;k<i.tracks;k++) tracks[k].start(device, resident); }
         catch (...) { av_buffer_unref(&device); throw; }
         av_buffer_unref(&device);
     }
     std::optional<Frame> read(std::optional<int64_t> target = {}) {
         if (!target && ended) return {};
+        auto slot = resident_frames.end();
+        if (m->info.backend == "cuda") {
+            slot = std::find_if(resident_frames.begin(), resident_frames.end(),
+                                [](const auto& frame) { return frame.expired(); });
+            if (slot == resident_frames.end())
+                throw std::runtime_error("CUDA retained frame limit reached");
+        }
         ended = true; // An error must never leave a partially advanced pair usable.
         const auto base = tracks[0].stream->time_base;
         std::array<int64_t, 2> ticks{};
@@ -363,6 +414,7 @@ struct Source::Impl {
                          "lens timestamp mismatch");
         }
         if (m->info.tracks == 2 && m->front) std::swap(d->pic[0], d->pic[1]);
+        if (slot != resident_frames.end()) *slot = d;
         ended = false;
         return Frame(d);
     }
@@ -385,6 +437,10 @@ Source::~Source()=default;
 void Source::close(){impl_.reset();}
 const Info& Source::info() const {require(bool(impl_),"closed source");return impl_->m->info;}
 uint64_t Source::decoded() const {info();return impl_->count;}
+uint64_t Source::downloads() const {
+    info();
+    return impl_->tracks[0].downloads + impl_->tracks[1].downloads;
+}
 std::optional<Frame> Source::next(){info();return impl_->read();}
 std::optional<Frame> Source::seek(double t){info();return impl_->seek(t);}
 std::optional<Frame> Source::seek_pts(int64_t pts){info();return impl_->read(pts);}

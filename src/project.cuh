@@ -1,0 +1,169 @@
+// Projection conventions adapted from reframe360.
+#pragma once
+#include "math.hpp"
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+
+#ifdef SISU360_CUDA
+#include <cuda.h>
+#include "sisu360/cuda.hpp"
+#endif
+
+namespace sisu360 {
+#ifdef SISU360_CUDA
+void project_cuda(const Job&, CUcontext, CUstream, const DeviceTarget&);
+void project_cuda_to_host(const Job&, CUcontext, CUstream, void*, size_t);
+#endif
+
+// The CPU and GPU kernels evaluate the same output pixel from the original planes.
+S360_HD inline float bounded(float v, float low, float high) {
+    return v < low ? low : v > high ? high : v;
+}
+
+S360_HD inline Vec ray(const Job& j, int x, int y) {
+    float u = (2 * x + 1 - j.width) * j.scale, v = (2 * y + 1 - j.height) * j.scale;
+    float r2 = u * u + v * v;
+    switch (j.projection) {
+    case 0:
+        return Vec{u, v, 1}.unit();
+    case 1:
+        return Vec{2 * u, 2 * v, 1 - r2} * (1 / (1 + r2));
+    case 2:
+        return Vec{2 * u, 2 * v, 1 - u * u}.unit();
+    default: {
+        float r = sqrtf(r2);
+        if (r == 0)
+            return {0, 0, 1};
+        float angle = fminf(pi, r);
+        return {u * sinf(angle) / r, v * sinf(angle) / r, cosf(angle)};
+    }
+    }
+}
+S360_HD inline float sample(const Surface& s, int ch, float u, float v, int offset, int width,
+                            bool wrap) {
+    int div = ch ? 2 : 1, plane = ch && s.packed ? 1 : ch;
+    width /= div;
+    float x = (u + .5f) / div - .5f;
+    float y = bounded((v + .5f) / div - .5f, 0.f, float(s.height / div - 1));
+    if (!wrap)
+        x = bounded(x, 0.f, float(width - 1));
+    int ix = int(floorf(x)), iy = int(y);
+    float fx = x - ix, fy = y - iy;
+    int a = ix < 0 ? width - 1 : ix, b = ix + 1 == width ? (wrap ? 0 : ix) : ix + 1;
+    auto row = [&](int r) {
+        auto p = s.planes[plane] + ptrdiff_t(r) * s.pitch[plane];
+        auto at = [&](int col) -> float {
+            int k = col + offset / div;
+            if (s.packed && ch)
+                k = 2 * k + ch - 1;
+            return s.depth == 8
+                       ? p[k]
+                       : float(reinterpret_cast<const uint16_t*>(p)[k] >> (s.packed ? 6 : 0)) *
+                             .25f;
+        };
+        return at(a) * (1 - fx) + at(b) * fx;
+    };
+    return row(iy) * (1 - fy) + row(iy + 1 < s.height / div ? iy + 1 : iy) * fy;
+}
+S360_HD inline bool finite_coordinate(float value) {
+#ifdef __CUDA_ARCH__
+    return isfinite(value);
+#else
+    return std::isfinite(value);
+#endif
+}
+
+S360_HD inline Vec pixel(const Surface& s, float u, float v, int offset, int w, bool wrap = false) {
+    if (!finite_coordinate(u) || !finite_coordinate(v))
+        return {};
+    float y = sample(s, 0, u, v, offset, w, wrap);
+    float cb = sample(s, 1, u, v, offset, w, wrap) - 128;
+    float cr = sample(s, 2, u, v, offset, w, wrap) - 128;
+    float chroma = s.full ? (s.depth == 10 ? 255.75f : 255.f) : 224.f;
+    y = s.full ? y / chroma : (y - 16) / 219;
+    float b = y + 2 * (1 - s.kb) * cb / chroma, r = y + 2 * (1 - s.kr) * cr / chroma;
+    return {b, (y - s.kb * b - s.kr * r) / (1 - s.kr - s.kb), r};
+}
+S360_HD inline Vec lens_pixel(const Job& j, Vec direction, int k) {
+    const Lens& l = j.lens[k];
+    Vec p = l.transform * direction;
+    float x = p.x / (p.z + l.mirror), y = p.y / (p.z + l.mirror), r = x * x + y * y;
+    auto d = l.d;
+    float radial = 1 + r * (d[0] + r * (d[1] + r * (d[2] + r * (d[3] + r * d[4]))));
+    float tx = d[5] + d[7] * r, ty = d[6] + d[8] * r;
+    float u = x * radial + (r + 2 * x * x) * tx + 2 * x * y * ty + r * (d[9] + r * d[11]);
+    float v = y * radial + (r + 2 * y * y) * ty + 2 * x * y * tx + r * (d[10] + r * d[12]);
+    float e = l.cover;
+    if (e != 1) {
+        float a = acosf(bounded(p.z, -1.f, 1.f)) * 2 / pi;
+        e -= .0052f * (1 - a * a);
+    }
+    auto& s = j.surface[k];
+    return pixel(s, l.cx + l.fx * u * e, l.cy + l.fy * v * e,
+                 s.width == s.height ? 0 : k * s.height, s.height);
+}
+S360_HD inline Vec eac(const Job& j, Vec p) {
+    float ax = fabsf(p.x), ay = fabsf(p.y), az = fabsf(p.z), a, b;
+    int offset, track;
+    if (ax >= ay && ax >= az) {
+        track = 0;
+        offset = p.x < 0 ? 0 : 2720;
+        a = p.x < 0 ? p.z : -p.z;
+        b = p.y;
+    } else if (ay >= az) {
+        track = 1;
+        offset = p.y > 0 ? 0 : 2720;
+        a = p.y > 0 ? -p.z : p.z;
+        b = -p.x;
+    } else {
+        track = p.z < 0;
+        offset = 1376;
+        a = track ? -p.y : p.x;
+        b = track ? -p.x : p.y;
+    }
+    auto& s = j.surface[track];
+    float d = fmaxf(ax, fmaxf(ay, az));
+    float u = (.5f + 2 / pi * atan2f(a, d)) * (offset == 1376 ? 1344 : 1312) - .5f;
+    float v = (.5f + 2 / pi * atan2f(b, d)) * 1344 - .5f;
+    if (offset == 1376)
+        return pixel(s, u, v, offset, 1344);
+    if (u < 624)
+        return pixel(s, u, v, offset, 688);
+    if (u >= 687)
+        return pixel(s, u - 624, v, offset + 688, 688);
+    float t = (u - 624) / 63;
+    return pixel(s, u, v, offset, 688) * (1 - t) + pixel(s, u - 624, v, offset + 688, 688) * t;
+}
+S360_HD inline Vec project(const Job& j, Vec p) {
+    if (j.layout == 2)
+        return eac(j, p);
+    if (j.layout == 0) {
+        auto& s = j.surface[0];
+        return pixel(s, (.5f + atan2f(p.x, p.z) / (2 * pi)) * s.width - .5f,
+                     (.5f + asinf(bounded(p.y, -1.f, 1.f)) / pi) * s.height - .5f, 0, s.width,
+                     true);
+    }
+    constexpr float seam = .025f;
+    if (fabsf(p.z) >= seam)
+        return lens_pixel(j, p, p.z < 0);
+    float t = .5f + .5f * p.z / seam;
+    return lens_pixel(j, p, 0) * t + lens_pixel(j, p, 1) * (1 - t);
+}
+
+S360_HD inline void write_pixel(const Job& j, int x, int y, uint8_t* out) {
+    Vec color = project(j, j.view * ray(j, x, y));
+    float channels[] = {color.x, color.y, color.z};
+    for (float c : channels) {
+        c = bounded(c, 0.f, 1.f);
+        if (j.bits == 8)
+            *out++ = uint8_t(c * 255 + .5f);
+        else {
+            uint16_t value = uint16_t(c * 65535 + .5f);
+            // Host and device targets permit odd row strides.
+            memcpy(out, &value, 2);
+            out += 2;
+        }
+    }
+}
+} // namespace sisu360

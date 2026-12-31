@@ -116,6 +116,7 @@ def benchmark(args):
         if not times:
             raise ValueError("no frames to measure after warmup")
         decoded = src.decoded
+        downloads = getattr(src, "downloads", None)
     seeks = cold_seeks(args, info.duration) if args.seek_seed is not None else None
     peak = peak_rss_bytes()
     decode, render, render_decodes = np.array(times).T
@@ -126,6 +127,8 @@ def benchmark(args):
         numpy=np.__version__, model=info.model, layout=info.layout, proxy=info.proxy,
         tracks=info.tracks, source_width=info.width, source_height=info.height,
         source_fps=info.fps, lens=info.lens, backend=info.backend, fallback=info.fallback,
+        decoded_frame_downloads=downloads,
+        expected_host_output_downloads=(len(times) + args.warmup) * len(args.yaw) if info.backend == "cuda" else 0,
         width=args.width, height=args.height, bits=args.bits, views=len(args.yaw),
         pattern=args.pattern, yaw=args.yaw, pitch=args.pitch, fov=args.fov,
         projection=args.projection, output_bytes_per_frame=(

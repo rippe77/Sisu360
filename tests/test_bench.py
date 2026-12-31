@@ -35,6 +35,7 @@ def test_stages_and_warmup(command):
     assert result["complete"] and result["frames"] == 3
     assert result["decoded"] == 5 and result["warmup_decoded"] == 2
     assert result["backend"] == "cpu" and result["layout"] == "equirect"
+    assert result["decoded_frame_downloads"] == result["expected_host_output_downloads"] == 0
     assert result["pattern"] == "fixed" and result["views"] == 2
     assert result["open_ms"] > 0 and result["seek0_ms"] > 0
     assert result["peak_rss_bytes"] > 0

@@ -37,6 +37,7 @@ struct Image {
 };
 struct FrameData;
 class Frame {
+    friend struct FrameAccess;
     std::shared_ptr<const FrameData> data_;
 public:
     explicit Frame(std::shared_ptr<const FrameData> data);
@@ -57,6 +58,8 @@ public:
     void close();
     const Info& info() const;
     uint64_t decoded() const;
+    // Number of successful explicit transfers of decoded hardware frames to host.
+    uint64_t downloads() const;
     std::optional<Frame> next();
     std::optional<Frame> seek(double seconds);
     // Absolute presentation timestamp in info().num / info().den seconds per tick.

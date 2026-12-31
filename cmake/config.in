@@ -1,5 +1,8 @@
 @PACKAGE_INIT@
 include(CMakeFindDependencyMacro)
+if(@SISU360_CUDA@)
+  find_dependency(CUDAToolkit)
+endif()
 include("${CMAKE_CURRENT_LIST_DIR}/FFmpeg.cmake")
 if(@OpenMP_CXX_FOUND@)
   find_dependency(OpenMP COMPONENTS CXX)
