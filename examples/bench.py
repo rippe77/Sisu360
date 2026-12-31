@@ -44,7 +44,8 @@ def summarize(samples_ms):
 def views_at(args, index):
     offset = index if args.pattern == "moving" else 0
     return [s.View(args.width, args.height, yaw=yaw + offset, pitch=args.pitch,
-                   fov=args.fov, projection=args.projection, bits=args.bits)
+                   fov=args.fov, projection=args.projection, stabilization=args.stabilization,
+                   bits=args.bits)
             for yaw in args.yaw]
 
 

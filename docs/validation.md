@@ -94,7 +94,9 @@ Check the FPV endpoints on held-out turns before accepting the smoothing window.
 
 ## Experimental X4 holds
 
-With the `fe085fa` Windows CUDA wheel use the same device, bare profile and 30 + 300 protocol as above. Add `--projection stereographic --stabilization world`. Moving uses a 90° field and one degree of yaw per frame. Four uses 110° and −5° pitch. These are through NumPy, without UI, encoding or audio. Decode counters showed no full input downloads and no extra decode for additional views.
+**Timing correction.** Through `dda57a0`, `examples/bench.py` opened the motion track and reported the selected hold but omitted the hold when constructing each view. These historical timings and the allocation comparison below used **camera** projection. The paired image comparison and encoded video scripts passed the requested hold independently.
+
+The `fe085fa` Windows CUDA wheel ran the same device, bare profile and 30 + 300 protocol as above with `--projection stereographic --stabilization world`. Moving uses a 90° field and one degree of yaw per frame. Four uses 110° and −5° pitch. These are through NumPy, without UI, encoding or audio. Decode counters showed no full input downloads and no extra decode for additional views.
 
 | Source | Work | Range of instants/s | Median run p50 / p95 ms | Peak RSS MiB |
 |---|---|---:|---:|---:|
@@ -172,7 +174,7 @@ Scratch stress checks compared exact outputs from 120 concurrent mixed-depth vie
 
 ### Real X4 repeat
 
-On Windows compare the `2bd1196` CUDA build and the optimized build based on `476bbfe`. Use the same confirmed pair, `--stabilization world --projection stereographic`, 30 warmup and 300 timed frames, moving at 1080p or four 360p views. Alternate before/after, after/before, before/after in fresh processes. No concurrent builds or media jobs. Each row gives the throughput range and medians across the three p50 and p95 measurements. No full input downloads or extra decodes were detected.
+On Windows compare the `2bd1196` CUDA build and the optimized build based on `476bbfe`. The old benchmark used camera-relative projections with motion loaded despite requesting `--stabilization world --projection stereographic`. Use the same confirmed pair, 30 warmup and 300 timed frames, moving at 1080p or four 360p views. Alternate before/after, after/before, before/after in fresh processes. No concurrent builds or media jobs. Each row gives the throughput range and medians across the three p50 and p95 measurements. No full input downloads or extra decodes were detected.
 
 | Input and work | Before instants/s | After instants/s | Before p95 ms | After p95 ms | Render p50 ms before → after | Peak process MiB before → after |
 |---|---:|---:|---:|---:|---:|---:|

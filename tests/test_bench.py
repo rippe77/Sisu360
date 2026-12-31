@@ -75,6 +75,15 @@ def test_legacy_text_output(command):
     assert "p50/p95" in output
 
 
+@pytest.mark.parametrize("hold", ["world", "camera_heading", "fpv"])
+def test_requested_hold_reaches_every_view(monkeypatch, hold):
+    monkeypatch.setattr("sisu360.View", lambda *args, **kwargs: kwargs)
+    args = SimpleNamespace(pattern="moving", width=96, height=54, yaw=[0, 90], pitch=0,
+                           fov=90, bits=8, projection="rectilinear", stabilization=hold)
+    views = runpy.run_path(str(BENCH))["views_at"](args, 3)
+    assert [v.get("stabilization") for v in views] == [hold, hold]
+
+
 def test_rejects_repeated_decoding():
     sample = runpy.run_path(str(BENCH))["sample"]
 
