@@ -120,7 +120,7 @@ size_t row_size(const View& v) {
 }
 
 Image Frame::render(const View& v) const {
-    Image im{v.width,v.height,v.bits,row_size(v)};
+    Image im{v.width, v.height, v.bits, row_size(v), {}};
     im.pixels.resize(im.stride*im.height);
     render_into(v,im.data(),im.stride,im.pixels.size());
     return im;
@@ -149,7 +149,9 @@ void Frame::render_into(const View& v,void* dst,size_t stride,size_t bytes) cons
         require(f.width==info().width && f.height==info().height,"source dimensions changed");
         j.surface[k]=surface(f);
     }
-    #pragma omp parallel for schedule(static) if(v.width*v.height>=64000)
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) if(v.width*v.height>=64000)
+#endif
     for(int y=0;y<v.height;y++) {
         auto out=static_cast<uint8_t*>(dst)+stride*y;
         for(int x=0;x<v.width;x++) {
