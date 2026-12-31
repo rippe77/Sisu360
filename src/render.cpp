@@ -157,10 +157,11 @@ Image Frame::render(const View& v) const {
 }
 void Frame::render_into(const View& v, void* dst, size_t stride, size_t bytes) const {
     validate_target(v, dst, stride, bytes);
-    const Job j = prepare(*data_, v);
+    const auto& input = data();
+    const Job j = prepare(input, v);
 #ifdef SISU360_CUDA
-    if (data_->pic[0]->format == AV_PIX_FMT_CUDA) {
-        const auto& device = cuda_source(*data_);
+    if (input.pic[0]->format == AV_PIX_FMT_CUDA) {
+        const auto& device = cuda_source(input);
         project_cuda_to_host(j, device.cuda_ctx, device.stream, dst, stride);
         return;
     }
@@ -183,7 +184,7 @@ void Frame::render_into(const View& v, void* dst, size_t stride, size_t bytes) c
 
 #ifdef SISU360_CUDA
 struct FrameAccess {
-    static const FrameData& get(const Frame& frame) { return *frame.data_; }
+    static const FrameData& get(const Frame& frame) { return frame.data(); }
 };
 
 void GpuProfile::render(const Frame& frame, const View& v, void* dst, size_t stride,

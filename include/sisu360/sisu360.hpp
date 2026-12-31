@@ -37,9 +37,11 @@ struct Image {
     uint8_t* data() { return pixels.data(); }
 };
 struct FrameData;
+// Copies retain the same picture. A moved-from frame rejects access until reassigned.
 class Frame {
     friend struct FrameAccess;
     std::shared_ptr<const FrameData> data_;
+    const FrameData& data() const;
 public:
     explicit Frame(std::shared_ptr<const FrameData> data);
     int64_t pts() const;
@@ -48,6 +50,8 @@ public:
     Image render(const View&) const;
     void render_into(const View&, void* dst, size_t stride, size_t bytes) const;
 };
+// Serialize access to a source, including close. A frame retains its metadata
+// after the source closes. Copy the Source::info() result if needed beyond close.
 class Source {
     struct Impl;
     friend Info inspect(const std::filesystem::path&, const Options&);

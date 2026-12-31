@@ -3,6 +3,7 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 void write_sphere(const std::filesystem::path& path) {
@@ -43,6 +44,27 @@ void check_padding(const sisu360::Frame& frame, int bits) {
     }
     throw std::runtime_error("short buffer accepted");
 }
+
+template<class Function>
+void expect_invalid(Function action) {
+    try {
+        action();
+    } catch (const std::invalid_argument&) {
+        return;
+    }
+    throw std::runtime_error("invalid handle accepted");
+}
+
+void check_lifetime(sisu360::Frame frame) {
+    auto keep = std::move(frame);
+    expect_invalid([&] { (void)frame.pts(); });
+    expect_invalid([&] { (void)frame.info(); });
+    expect_invalid([&] { (void)frame.seconds(); });
+    expect_invalid([&] { (void)frame.render({1, 1}); });
+    if (keep.pts() != 0 || keep.seconds() != 0) throw std::runtime_error("lost retained frame");
+    frame = keep;
+    check_padding(frame, 8);
+}
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -52,6 +74,7 @@ int main(int argc, char** argv) try {
         return 1;
     } catch (const std::runtime_error&) {
     }
+    expect_invalid([] { (void)sisu360::Frame(nullptr); });
     write_sphere(argv[1]);
     sisu360::Options options;
     options.layout = "equirect";
@@ -60,7 +83,13 @@ int main(int argc, char** argv) try {
     if (!frame || frame->pts() != 0 || source.decoded() != 1) return 1;
     check_padding(*frame, 8);
     if (source.decoded() != 1) return 1;
-    source.close();
+    auto moved = std::move(source);
+    expect_invalid([&] { (void)source.next(); });
+    moved.close();
+    moved.close();
+    expect_invalid([&] { (void)moved.info(); });
+    expect_invalid([&] { (void)moved.seek_pts(0); });
+    check_lifetime(*frame);
     check_padding(*frame, 16);
     return 0;
 } catch (const std::exception& e) {

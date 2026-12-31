@@ -559,9 +559,15 @@ Info inspect(const std::filesystem::path& path, const Options& opt) {
     Source::Impl probe(path, opt, true);
     return probe.m->info;
 }
-Frame::Frame(std::shared_ptr<const FrameData> d):data_(std::move(d)){}
-int64_t Frame::pts() const{return data_->pts;}
-const Info& Frame::info() const{return data_->meta->info;}
+Frame::Frame(std::shared_ptr<const FrameData> d) : data_(std::move(d)) {
+    require(bool(data_), "null frame");
+}
+const FrameData& Frame::data() const {
+    require(bool(data_), "empty frame");
+    return *data_;
+}
+int64_t Frame::pts() const { return data().pts; }
+const Info& Frame::info() const { return data().meta->info; }
 double Frame::seconds() const {
     const auto& i = info();
     const auto delta = static_cast<uint64_t>(pts()) - static_cast<uint64_t>(i.start_pts);
