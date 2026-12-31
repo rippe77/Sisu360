@@ -85,8 +85,10 @@ S360_HD inline Vec pixel(const Surface& s, float u, float v, int offset, int w, 
     float b = y + 2 * (1 - s.kb) * cb / chroma, r = y + 2 * (1 - s.kr) * cr / chroma;
     return {b, (y - s.kb * b - s.kr * r) / (1 - s.kr - s.kb), r};
 }
-S360_HD inline Vec lens_pixel(const Job& j, Vec direction, int k) {
-    const Lens& l = j.lens[k];
+struct LensPoint {
+    float u, v;
+};
+S360_HD inline LensPoint project_lens(const Lens& l, Vec direction) {
     Vec p = l.transform * direction;
     float x = p.x / (p.z + l.mirror), y = p.y / (p.z + l.mirror), r = x * x + y * y;
     auto d = l.d;
@@ -99,9 +101,27 @@ S360_HD inline Vec lens_pixel(const Job& j, Vec direction, int k) {
         float a = acosf(bounded(p.z, -1.f, 1.f)) * 2 / pi;
         e -= .0052f * (1 - a * a);
     }
-    auto& s = j.surface[k];
-    return pixel(s, l.cx + l.fx * u * e, l.cy + l.fy * v * e,
-                 s.width == s.height ? 0 : k * s.height, s.height);
+    return {l.cx + l.fx * u * e, l.cy + l.fy * v * e};
+}
+S360_HD inline Vec lens_pixel(const Job& j, Vec direction, int k) {
+    const auto& s = j.surface[k];
+    const auto& lens = j.lens[k];
+    const auto& poses = j.pose[k];
+    auto point = project_lens(lens, j.rolling ? poses[8] * direction : direction);
+    if (j.rolling) {
+        // The sensor row determines the exposure time, which in turn moves that row.
+        // Start from the middle and refine twice, independently for each lens.
+        for (int pass = 0; pass < 2; ++pass) {
+            if (!finite_coordinate(point.v))
+                return {};
+            const float row = bounded(point.v / s.height, 0.f, 1.f) * 16;
+            const int a = row < 16 ? int(row) : 15;
+            const Vec first = poses[a] * direction;
+            const Vec second = poses[a + 1] * direction;
+            point = project_lens(lens, first + (second - first) * (row - a));
+        }
+    }
+    return pixel(s, point.u, point.v, s.width == s.height ? 0 : k * s.height, s.height);
 }
 S360_HD inline Vec eac(const Job& j, Vec p) {
     float ax = fabsf(p.x), ay = fabsf(p.y), az = fabsf(p.z), a, b;
@@ -145,9 +165,10 @@ S360_HD inline Vec project(const Job& j, Vec p) {
                      true);
     }
     constexpr float seam = .025f;
-    if (fabsf(p.z) >= seam)
-        return lens_pixel(j, p, p.z < 0);
-    float t = .5f + .5f * p.z / seam;
+    const float z = j.rolling ? (j.pose[0][8] * p).z : p.z;
+    if (fabsf(z) >= seam)
+        return lens_pixel(j, p, z < 0);
+    float t = .5f + .5f * z / seam;
     return lens_pixel(j, p, 0) * t + lens_pixel(j, p, 1) * (1 - t);
 }
 

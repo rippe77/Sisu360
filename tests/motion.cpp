@@ -1,5 +1,7 @@
 #include "motion.hpp"
-#include "sisu360/sisu360.hpp"
+#include "detail.hpp"
+#include <cstring>
+#include <numbers>
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -189,10 +191,98 @@ void invalid_motion() {
     for (double bad : {0., -.01, .04, std::numeric_limits<double>::quiet_NaN()})
         corrupt([bad](auto& d) { d.replace(d.config.exposures[1].offset + 40, bad); });
 }
+Picture ramp(bool reverse) {
+    auto f = picture();
+    f->format = AV_PIX_FMT_YUV420P;
+    f->width = f->height = 180;
+    f->color_range = AVCOL_RANGE_JPEG;
+    check(av_frame_get_buffer(f.get(), 32), "allocate synthetic frame");
+    for (int k = 0; k < 3; ++k)
+        for (int y = 0; y < (k ? 90 : 180); ++y)
+            std::memset(f->data[k] + f->linesize[k] * y,
+                        k         ? 128
+                        : reverse ? 255 - y
+                                  : y,
+                        k ? 90 : 180);
+    return f;
+}
+
+double render(const Frame& frame, const char* hold, double yaw) {
+    View v;
+    v.yaw = yaw;
+    v.width = v.height = 1;
+    v.bits = 16;
+    v.stabilization = hold;
+    const auto image = frame.render(v);
+    std::uint16_t luma;
+    std::memcpy(&luma, image.pixels.data(), sizeof(luma));
+    return luma / 257.;
+}
+
+Frame held(int frame_number, const std::shared_ptr<const Metadata>& meta) {
+    auto data = std::make_shared<FrameData>();
+    data->meta = meta;
+    data->pts = meta->info.start_pts + 1001 * frame_number;
+    data->pic[0] = ramp(false);
+    data->pic[1] = ramp(true);
+    return Frame(data);
+}
+
+void projection() {
+    const TestFile data;
+    auto m = std::make_shared<Metadata>();
+    auto& info = m->info;
+    info.width = info.height = 180;
+    info.tracks = 2;
+    info.layout = "insta";
+    info.start_pts = data.info.start_pts;
+    for (int k = 0; k < 2; ++k) {
+        auto& lens = m->lens[k];
+        lens.cx = lens.cy = lens.fx = lens.fy = 90;
+        lens.mirror = lens.cover = 1;
+        lens.transform = rz(pi / 2) * ry(k * pi);
+    }
+    try {
+        render(held(0, m), "world", 0);
+        throw std::runtime_error("world view accepted without motion");
+    } catch (const std::invalid_argument&) {
+    }
+    m->motion = std::make_shared<const X4Motion>(data.read());
+    info.imu = true;
+    double worst = 0;
+    for (int n : {0, 5, 15, 29}) {
+        const auto frame = held(n, m);
+        require(std::abs(render(frame, "camera", 0) - 90) < .003, "camera coordinates changed");
+        for (auto hold : {"fpv", "camera_heading"}) {
+            const auto view = render(frame, hold, 0);
+            require(render(frame, hold, 0) == view, "unstable held view");
+            require(view != render(frame, "world", 0), "hold had no effect");
+        }
+        for (int side : {0, 1}) {
+            const double dt = (n * 100100 / 3) * 1e-6 - side * .0009 - (n % 2 ? .002 : 0);
+            for (int angle = -85; angle <= 85; ++angle) {
+                // Analytic sensor row for a distortion-free stereographic lens,
+                // solved to convergence independently of the 17-sample interpolation.
+                double row = 90;
+                for (int i = 0; i < 20; ++i) {
+                    const double relative = angle - 125 * .016 * (row / 180 - .5);
+                    row = 90 + 90 * std::tan(relative * std::numbers::pi / 360);
+                }
+                const double expected = side ? 255 - row : row;
+                const double actual = render(frame, "world", angle + side * 180 + dt * 125);
+                worst = std::max(worst, std::abs(actual - expected));
+            }
+        }
+    }
+    std::cout << "worst rolling reprojection: " << worst << " px\n";
+    require(worst < .005, "wrong row pose");
+}
+
 } // namespace
 
 int main() try {
     timed_rows();
+    projection();
     shared_exposure();
     invalid_motion();
     std::cout << "synthetic X4 motion records passed\n";

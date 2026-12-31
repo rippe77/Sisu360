@@ -1,4 +1,5 @@
 #include "detail.hpp"
+#include "motion.hpp"
 #include <algorithm>
 #include <array>
 #include <limits>
@@ -365,6 +366,21 @@ struct Source::Impl {
                                           : "Unverified model, mode, rate, lens or layout.");
         }
         if (headers_only) return;
+        if (opt.motion) {
+            require(i.layout == "insta" && !i.capabilities.empty(), "unverified motion profile");
+            if (i.tracks == 2) {
+                const auto* other = tracks[1].stream;
+                require(s->nb_frames == other->nb_frames && s->duration == other->duration &&
+                            av_cmp_q(s->avg_frame_rate, other->avg_frame_rate) == 0,
+                        "motion requires matched lens clocks");
+            }
+            // Experimental lag from the reference renderer. X4 timing is not verified.
+            m->motion = read_x4_motion(path, i, s->nb_frames, .0005);
+            i.imu = true;
+            i.warnings.emplace_back("Experimental stabilization. X4 sensor lag unverified.");
+            if (m->motion->shared_shutter())
+                i.warnings.emplace_back("Experimental common shutter. No separate rear exposure table.");
+        }
         AVBufferRef* device=nullptr;
         if (resident) {
 #ifdef SISU360_CUDA

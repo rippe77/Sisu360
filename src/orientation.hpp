@@ -1,5 +1,6 @@
 #pragma once
 #include "math.hpp"
+#include <array>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -28,16 +29,20 @@ struct MotionQuaternion {
     MotionQuaternion interpolate(MotionQuaternion other, double share) const;
 };
 
+enum class Hold { world, camera_heading, fpv };
+
 // Camera basis +X right, +Y down, +Z forward. World heading zero is the
 // horizontal projection of the front lens at its first exposure center.
 class OrientationTrack {
   public:
     OrientationTrack(std::span<const MotionSample> samples, double first_exposure_s);
 
-    Mat camera_to_world(double seconds) const;
-    Mat world_to_camera(double seconds) const;
+    // For camera_heading and fpv, the world basis follows the selected hold.
+    Mat camera_to_world(double seconds, Hold hold = Hold::world) const;
+    Mat world_to_camera(double seconds, Hold hold = Hold::world) const;
     // Use the exposure center and readout duration of the selected lens.
-    Mat pose_at(double center_s, double normalized_row, double readout_s) const;
+    Mat pose_at(double center_s, double normalized_row, double readout_s,
+                Hold hold = Hold::world) const;
 
   private:
     struct Key {
@@ -46,5 +51,11 @@ class OrientationTrack {
     };
     std::vector<Key> keys_;
     Mat heading_;
+    std::vector<double> followed_;
+    // Store only the normalized high-frequency residual, four floats per IMU sample.
+    std::vector<std::array<float, 4>> fpv_;
+    void smooth_fpv();
+    void smooth_heading();
+    MotionQuaternion rotation(double seconds, bool fpv = false) const;
 };
 } // namespace sisu360

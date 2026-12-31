@@ -17,6 +17,7 @@ struct View {
 struct Options {
     std::string layout="auto", backend="cpu", lens="auto";
     std::filesystem::path proxy;
+    bool motion = false;
 };
 struct Info {
     std::string layout, model, color, calibration, backend, fallback, lens;

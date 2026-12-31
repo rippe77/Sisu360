@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <numbers>
 #include <stdexcept>
 
 namespace sisu360 {
@@ -15,6 +17,9 @@ constexpr size_t fit_window = size_t(60 / bucket_s);
 constexpr double gravity_sigma_s = 15;
 constexpr double gravity_noise_g = .18;
 constexpr double gyro_error_rad_s = .007;
+constexpr double fpv_step_s = .02;
+constexpr double fpv_sigma_s = .25;
+constexpr double heading_sigma_s = 1.2;
 
 void check(bool valid, const char* message) {
     if (!valid)
@@ -39,6 +44,30 @@ MotionQuaternion compose(MotionQuaternion a, MotionQuaternion b) {
                        a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
                        a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
                        a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w});
+}
+
+double dot(MotionQuaternion a, MotionQuaternion b) {
+    return a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+// Hold the endpoint values beyond the clip for the two follow filters.
+// Gravity estimation instead uses only actual observations.
+template <typename Add> void gaussian(size_t count, double width, Add add) {
+    const auto radius = static_cast<std::ptrdiff_t>(std::ceil(3 * width));
+    std::vector<double> weights(static_cast<size_t>(2 * radius + 1));
+    double sum = 0;
+    for (auto j = -radius; j <= radius; ++j) {
+        const double t = double(j) / width;
+        const double w = std::exp(-.5 * t * t);
+        weights[j + radius] = w;
+        sum += w;
+    }
+    for (double& value : weights)
+        value /= sum;
+    const auto last = static_cast<std::ptrdiff_t>(count - 1);
+    for (std::ptrdiff_t i = 0; i <= last; ++i)
+        for (auto j = -radius; j <= radius; ++j)
+            add(i, std::clamp<std::ptrdiff_t>(i + j, 0, last), weights[j + radius]);
 }
 
 MotionQuaternion increment(Vec omega, double dt) {
@@ -263,6 +292,8 @@ OrientationTrack::OrientationTrack(std::span<const MotionSample> samples, double
                 bucket.trust = std::exp(-error * error) / (1 + rate.dot(rate) / (.61f * .61f));
             steps.push_back(bucket);
         }
+        if (pass == 0)
+            smooth_fpv(); // Only raw integrated gyro, before gravity and bias fitting.
         if (pass < 2)
             bias = fit_bias(steps, bias, pass > 0);
     }
@@ -278,25 +309,97 @@ OrientationTrack::OrientationTrack(std::span<const MotionSample> samples, double
     const Vec forward = camera_to_world(first_exposure_s).c;
     check(std::hypot(forward.x, forward.z) > 1e-6f, "first exposure has no horizontal heading");
     heading_ = ry(-std::atan2(forward.x, forward.z));
+    smooth_heading();
 }
 
-Mat OrientationTrack::camera_to_world(double seconds) const {
+void OrientationTrack::smooth_fpv() {
+    const double origin = keys_.front().seconds;
+    const double duration = keys_.back().seconds - origin;
+    const size_t count = size_t(duration / fpv_step_s) + 1;
+    std::vector<MotionQuaternion> grid(count);
+    for (size_t i = 0; i < count; ++i) {
+        auto q = rotation(std::min(origin + double(i) * fpv_step_s, keys_.back().seconds));
+        if (i && dot(q, grid[i - 1]) < 0)
+            q = {-q.w, -q.x, -q.y, -q.z};
+        grid[i] = q;
+    }
+    std::vector<MotionQuaternion> smooth(count, {0, 0, 0, 0});
+    gaussian(count, fpv_sigma_s / fpv_step_s, [&](size_t i, size_t j, double weight) {
+        smooth[i].w += grid[j].w * weight;
+        smooth[i].x += grid[j].x * weight;
+        smooth[i].y += grid[j].y * weight;
+        smooth[i].z += grid[j].z * weight;
+    });
+    for (size_t i = 0; i < count; ++i)
+        smooth[i] = dot(smooth[i], smooth[i]) > 1e-12 ? normalized(smooth[i]) : grid[i];
+    fpv_.reserve(keys_.size());
+    for (const auto& key : keys_) {
+        const double t = (key.seconds - origin) / fpv_step_s;
+        const size_t a = std::min(size_t(t), count - 1);
+        const size_t b = std::min(a + 1, count - 1);
+        const auto base = smooth[a].interpolate(smooth[b], t - double(a));
+        const auto q = compose({base.w, -base.x, -base.y, -base.z}, key.pose);
+        fpv_.push_back({float(q.w), float(q.x), float(q.y), float(q.z)});
+    }
+}
+
+void OrientationTrack::smooth_heading() {
+    const double origin = keys_.front().seconds;
+    const double duration = keys_.back().seconds - origin;
+    std::vector<double> yaw(size_t(duration / bucket_s) + 1);
+    double previous = 0;
+    for (size_t i = 0; i < yaw.size(); ++i) {
+        const double t = std::min(origin + (double(i) + .5) * bucket_s, keys_.back().seconds);
+        const Vec forward = rotation(t).matrix().c;
+        if (std::hypot(forward.x, forward.z) < 1e-6f)
+            return; // No reliable heading when pointing straight up or down.
+        const double angle = std::atan2(double(forward.x), double(forward.z));
+        previous += std::remainder(angle - previous, 2 * std::numbers::pi);
+        yaw[i] = previous;
+    }
+    followed_.resize(yaw.size());
+    gaussian(yaw.size(), heading_sigma_s / bucket_s,
+             [&](size_t i, size_t j, double weight) { followed_[i] += weight * yaw[j]; });
+}
+
+MotionQuaternion OrientationTrack::rotation(double seconds, bool fpv) const {
     check(!keys_.empty() && seconds >= keys_.front().seconds && seconds <= keys_.back().seconds,
           "orientation outside motion coverage");
     const auto next = std::lower_bound(keys_.begin(), keys_.end(), seconds,
                                        [](const Key& k, double t) { return k.seconds < t; });
+    const auto at = [&](const Key& key) {
+        if (!fpv)
+            return key.pose;
+        const auto& q = fpv_[&key - keys_.data()];
+        return normalized({q[0], q[1], q[2], q[3]});
+    };
     if (next->seconds == seconds)
-        return heading_ * next->pose.matrix();
+        return at(*next);
     const auto& prev = *(next - 1);
     const double share = (seconds - prev.seconds) / (next->seconds - prev.seconds);
-    return heading_ * prev.pose.interpolate(next->pose, share).matrix();
+    return at(prev).interpolate(at(*next), share);
 }
 
-Mat OrientationTrack::world_to_camera(double seconds) const {
-    return camera_to_world(seconds).inv();
+Mat OrientationTrack::camera_to_world(double seconds, Hold hold) const {
+    const auto pose = rotation(seconds, hold == Hold::fpv).matrix();
+    if (hold == Hold::world)
+        return heading_ * pose;
+    if (hold == Hold::fpv)
+        return pose;
+    check(hold == Hold::camera_heading && !followed_.empty(), "unreliable camera heading");
+    const double t = std::max(0., (seconds - keys_.front().seconds) / bucket_s - .5);
+    const size_t a = std::min(size_t(t), followed_.size() - 1);
+    const size_t b = std::min(a + 1, followed_.size() - 1);
+    const double yaw = std::lerp(followed_[a], followed_[b], t - double(a));
+    return ry(float(std::remainder(-yaw, 2 * std::numbers::pi))) * pose;
 }
 
-Mat OrientationTrack::pose_at(double center_s, double normalized_row, double readout_s) const {
-    return world_to_camera(row_time(center_s, normalized_row, readout_s));
+Mat OrientationTrack::world_to_camera(double seconds, Hold hold) const {
+    return camera_to_world(seconds, hold).inv();
+}
+
+Mat OrientationTrack::pose_at(double center_s, double normalized_row, double readout_s,
+                              Hold hold) const {
+    return world_to_camera(row_time(center_s, normalized_row, readout_s), hold);
 }
 } // namespace sisu360

@@ -173,11 +173,11 @@ double X4Motion::center(std::int64_t pts, int side) const {
     return centers_[delta / ticks_][side];
 }
 
-void X4Motion::pose_rows(std::int64_t pts, Mat (&rows)[2][17]) const {
+void X4Motion::pose_rows(std::int64_t pts, Mat (&rows)[2][17], Hold hold) const {
     for (int side = 0; side < 2; ++side) {
         const double mid = center(pts, side);
         for (int row = 0; row <= 16; ++row)
-            rows[side][row] = track_.pose_at(mid, row / 16., readout_);
+            rows[side][row] = track_.pose_at(mid, row / 16., readout_, hold);
     }
 }
 } // namespace sisu360

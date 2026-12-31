@@ -88,8 +88,8 @@ PYBIND11_MODULE(_sisu360,m) {
         py::gil_scoped_release release;
         return sisu360::inspect(path, {layout, backend, lens, proxy});
     }, "path"_a, "layout"_a="auto", "backend"_a="cpu", "lens"_a="auto", "proxy"_a="");
-    m.def("open",[](std::filesystem::path path,std::string layout,std::string backend,std::string lens,std::filesystem::path proxy){
+    m.def("open",[](std::filesystem::path path,std::string layout,std::string backend,std::string lens,std::filesystem::path proxy, bool motion){
         py::gil_scoped_release release;
-        return std::make_unique<PythonSource>(sisu360::open(path, {layout, backend, lens, proxy}));
-    },"path"_a,"layout"_a="auto","backend"_a="cpu","lens"_a="auto","proxy"_a="");
+        return std::make_unique<PythonSource>(sisu360::open(path, {layout, backend, lens, proxy, motion}));
+    },"path"_a,"layout"_a="auto","backend"_a="cpu","lens"_a="auto","proxy"_a="", "motion"_a=false);
 }

@@ -1,4 +1,5 @@
 #include "detail.hpp"
+#include "motion.hpp"
 #include "project.cuh"
 
 #ifdef SISU360_CUDA
@@ -81,7 +82,6 @@ float radians(double degrees) {
 
 Job prepare(const FrameData& data, const View& v) {
     const auto& info = data.meta->info;
-    require(v.stabilization == "camera", "only camera-relative rendering is available");
     require(std::isfinite(v.yaw) && std::isfinite(v.pitch) && std::isfinite(v.roll),
             "invalid angle");
     Job j{};
@@ -104,6 +104,20 @@ Job prepare(const FrameData& data, const View& v) {
     j.scale = (j.projection == 3 ? half : tanf(j.projection == 0 ? half : half / 2)) / v.width;
     j.layout = info.layout == "insta" ? 1 : info.layout == "max_eac" ? 2 : 0;
     j.view = ry(radians(v.yaw)) * rx(radians(v.pitch)) * rz(radians(v.roll));
+    if (v.stabilization != "camera") {
+        require(bool(data.meta->motion), "motion not requested");
+        Hold hold;
+        if (v.stabilization == "world")
+            hold = Hold::world;
+        else if (v.stabilization == "camera_heading")
+            hold = Hold::camera_heading;
+        else if (v.stabilization == "fpv")
+            hold = Hold::fpv;
+        else
+            throw std::invalid_argument("unknown stabilization");
+        data.meta->motion->pose_rows(data.pts, j.pose, hold);
+        j.rolling = true;
+    }
     for (int k = 0; k < 2; k++) {
         j.lens[k] = data.meta->lens[k];
         auto& f = *data.pic[k % info.tracks];

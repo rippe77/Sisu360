@@ -1,5 +1,6 @@
 // Camera conventions and optical model adapted from reframe360.
 #include "detail.hpp"
+#include "motion.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cstring>
@@ -33,6 +34,7 @@ uint64_t varint(Bytes& b) {
 struct Fields {
     std::map<uint64_t,uint64_t> number;
     std::map<uint64_t,std::string> text;
+    std::map<uint64_t, double> real;
     explicit Fields(Bytes b) {
         while (!b.empty()) {
             auto tag=varint(b), id=tag>>3;
@@ -46,13 +48,13 @@ struct Fields {
                 default:throw std::invalid_argument("invalid camera wire type");
             }
             require(n<=b.size(),"truncated camera metadata");
+            if ((tag & 7) == 1 && (id == 25 || id == 28)) real[id] = read<double>(b, 0);
             if ((tag&7)==2) text[id]=std::string(reinterpret_cast<const char*>(b.data()),n);
             b=b.subspan(n);
         }
     }
 };
-std::vector<uint8_t> header(const std::filesystem::path& path) {
-    std::ifstream in(path,std::ios::binary|std::ios::ate);
+std::vector<uint8_t> header(std::ifstream& in, MotionInput* motion = nullptr) {
     auto end=in.tellg();
     if (end<78) return {};
     std::array<uint8_t,78> foot;
@@ -65,15 +67,40 @@ std::vector<uint8_t> header(const std::filesystem::path& path) {
     std::vector<uint8_t> dir(n);
     in.seekg(-78LL-n,std::ios::end);
     require(bool(in.read(reinterpret_cast<char*>(dir.data()),n)),"short camera directory");
-    for(size_t p=0;p<n;p+=10) if(dir[p]==1) {
-        auto size=read<uint32_t>(dir,p+2), offset=read<uint32_t>(dir,p+6);
-        require(size>0 && size<=1048576 && uint64_t(size)+offset<=total-n-78,"invalid camera metadata offset");
-        std::vector<uint8_t> data(size);
-        in.seekg(-int64_t(total)+offset,std::ios::end);
-        require(bool(in.read(reinterpret_cast<char*>(data.data()),size)),"short camera metadata");
-        return data;
+    const auto begin = std::streamoff(end) - total;
+    MotionRecord metadata;
+    for (size_t p = 0; p < n; p += 10) {
+        const auto kind = dir[p];
+        MotionRecord* record = nullptr;
+        if (kind == 1) record = &metadata;
+        if (motion && kind == 3) record = &motion->imu;
+        if (motion && kind == 4) record = &motion->exposures[0];
+        if (motion && kind == 12) record = &motion->exposures[1];
+        if (!record) continue;
+        const auto size = read<uint32_t>(dir, p + 2), offset = read<uint32_t>(dir, p + 6);
+        require(size && !record->bytes && uint64_t(size) + offset <= total - n - 78,
+                "invalid or duplicate camera record");
+        *record = {begin + offset, size};
+        if (!motion) break;
     }
-    throw std::invalid_argument("missing camera metadata");
+    require(metadata.bytes && metadata.bytes <= 1048576, "missing or excessive camera metadata");
+    if (motion) {
+        motion->begin = begin;
+        motion->end = std::streamoff(end) - n - 78;
+        for (auto r : {motion->imu, motion->exposures[0], motion->exposures[1]})
+            require(r.offset + r.bytes <= metadata.offset ||
+                        metadata.offset + metadata.bytes <= r.offset,
+                    "motion overlaps camera metadata");
+    }
+    std::vector<uint8_t> data(metadata.bytes);
+    in.seekg(metadata.offset);
+    require(bool(in.read(reinterpret_cast<char*>(data.data()), metadata.bytes)),
+            "short camera metadata");
+    return data;
+}
+std::vector<uint8_t> header(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    return header(in);
 }
 std::vector<float> numbers(std::string_view s) {
     std::vector<float> result;
@@ -116,6 +143,24 @@ std::string calibration_id(const std::string& coefficients, const std::string& c
 Fields message(const std::string& data) {
     return Fields(Bytes(reinterpret_cast<const uint8_t*>(data.data()), data.size()));
 }
+}
+
+std::shared_ptr<const X4Motion> read_x4_motion(const std::filesystem::path& path, const Info& info,
+                                               std::int64_t frames, double lag_s) {
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    MotionInput motion;
+    Fields f(header(in, &motion));
+    require(f.text[2] == info.model && f.real.contains(25) && f.real.contains(28),
+            "missing X4 motion timing");
+    auto ranges = message(f.text[65]);
+    motion.first_us = f.number[24];
+    motion.readout_ms = f.real.at(25);
+    motion.delay_ms = f.real.at(28);
+    motion.raw = f.number[62];
+    motion.g = ranges.number[1];
+    motion.dps = ranges.number[2];
+    motion.lag_s = lag_s;
+    return std::make_shared<const X4Motion>(X4Motion::read(in, motion, info, frames));
 }
 
 bool insta(Metadata& m,const std::filesystem::path& path,const Options& opt) {
