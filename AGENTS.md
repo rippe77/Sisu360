@@ -6,4 +6,6 @@ Use English in the repository. Use Finnish with the owner. Never commit private 
 
 ## Git workflow
 
+Use the owner's GitHub noreply address for both author and committer when creating commits for this project. Check both identities before committing. Keep any Git identity settings local to this repository.
+
 Commit and push whenever a meaningful unit of work is complete, including a verified intermediate step within a larger task. Commit more often when useful. Run the relevant checks, review the staged diff and include only changes that belong to that unit. Push to the current branch's configured upstream and verify that the push succeeded. If the push is blocked, keep the local commit and report the blocker.
