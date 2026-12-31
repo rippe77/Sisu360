@@ -42,3 +42,19 @@ python -m pytest -q -rs tests/check_consumer_inspection.py tests/check_preview_c
 Run `python -m pytest -q tests/test_mixed.py` with FFmpeg and FFprobe available. The test trims three artificial source files and projects the middle ten pictures across ±180°. It combines five flat, ten spherical and five flat frames at 30000/1001 with the source PCM. Guard impulses sit just outside the half-open cuts. Verify every decoded timestamp and source ID, the lossless BGR result and the 32,032-sample mono audio timeline at 48 kHz. A Windows trial placed the two impulses at samples 8,008 and 24,024 exactly. The seven cases passed on Windows and Linux including injected missing or duplicate pictures, timestamp faults, a lost impulse and an excessive delay.
 
 The fixture uses external FFmpeg, FFV1, PCM and NUT. Production encoder integration, original-only delivery and audio behavior after lossy compression remain open.
+
+## Inspection checkpoint
+
+[SisuCutAI revision fb62de6](https://github.com/rippe77/sisucutai/commit/fb62de6) adds the optional top-level setting `native_inspector = "sisu360"`. It probes an X4 original and companion and preserves the existing alignment check, asset ID and lens question. On failure it reports the issue. It retains a previously accepted inventory if an existing native entry would be rejected. MAX still needs the legacy inspector to determine the oriented tail. Remove the setting or use `"legacy"` for rollback. Neither setting changes the renderer.
+
+On Windows the upstream baseline passed 675 tests. The adapter passed 702 tests and both offline acceptance checks with and without Sisu360 0.1.0. Keep the consumer's FFmpeg with libx264 first on PATH for its CLI rehearsal. Point `FFMPEG_ROOT` to the matching Sisu360 runtime for extension loading. The LGPL development FFmpeg lacked libx264 and failed fixture generation when first on PATH.
+
+The 27 adapter tests and four manual checks passed on Windows and in a Debian 13 test container using the consumer source, templates, example configuration and package manifests. The Windows test also exercised `inspect_pair` against the confirmed bare X4 pair with separate FFprobe clocks. No existing project was opened. Full consumer platform compatibility and actual renderer replacement are outside these tests.
+
+On Linux use a disposable environment with both packages' test dependencies. From the Sisu360 checkout run
+
+```sh
+export PYTHONPATH="$SISUCUTAI_SOURCE/src:$PWD/tests:$PWD/examples"
+python -m pytest -q -rs tests/check_consumer_inspection.py tests/check_preview_consumer.py \
+    "$SISUCUTAI_SOURCE/tests/test_sisu360_adapter.py"
+```
