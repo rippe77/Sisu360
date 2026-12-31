@@ -1,5 +1,6 @@
-"""Local parity check for a confirmed bare X4 pair or an original MAX at 30000/1001."""
+"""Local parity check for a confirmed bare X4 pair or an original MAX."""
 
+from fractions import Fraction
 import os
 
 import numpy as np
@@ -8,11 +9,14 @@ import sisu360 as s
 
 
 @pytest.mark.skipif(os.getenv("SISU360_TEST_CUDA") != "1", reason="optional GPU fixture tests")
-@pytest.mark.parametrize("role", ["original", "proxy", "max"])
+@pytest.mark.parametrize("role", ["original", "proxy", "max", "original_24", "proxy_24"])
 def test_local_camera_gpu(role):
     is_max = role == "max"
-    path = os.getenv("SISU360_MAX" if is_max else "SISU360_ORIGINAL")
-    proxy = os.getenv("SISU360_PROXY") if role == "proxy" else ""
+    suffix = "_24" if role.endswith("_24") else ""
+    rate = Fraction(24) if suffix else Fraction(30000, 1001)
+    use_proxy = role.startswith("proxy")
+    path = os.getenv("SISU360_MAX" if is_max else "SISU360_ORIGINAL" + suffix)
+    proxy = os.getenv("SISU360_PROXY" + suffix) if use_proxy else ""
     if not path or proxy is None:
         pytest.skip("local camera fixture unavailable")
     options = dict(lens="auto" if is_max else "bare", motion=True, proxy=proxy)
@@ -24,12 +28,12 @@ def test_local_camera_gpu(role):
              for hold in holds for yaw, pitch in directions]
     with s.open(path, backend="nvdec", **options) as host, s.open(path, backend="cuda", **options) as gpu:
         info = host.info
-        assert info.fps == pytest.approx(30000/1001)
+        assert info.fps == pytest.approx(float(rate))
         assert info.model == ("GoPro MAX" if is_max else "Insta360 X4")
         assert info.duration == gpu.info.duration
-        assert info.proxy == gpu.info.proxy == (role == "proxy")
+        assert info.proxy == gpu.info.proxy == use_proxy
         frames = round(info.duration * info.fps)
-        ticks, remainder = divmod(info.den * 1001, info.num * 30000)
+        ticks, remainder = divmod(info.den * rate.denominator, info.num * rate.numerator)
         assert ticks and not remainder and frames > 2
         for index in (0, frames // 2, frames - 1):
             pts = info.start_pts + index * ticks

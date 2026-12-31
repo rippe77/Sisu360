@@ -53,6 +53,7 @@ struct TestFile {
         info.den = 30'000;
         info.fps = 30'000. / 1001;
         info.start_pts = -400'000;
+        config.rate = {30'000, 1001};
         config.first_us = first;
         config.raw = 1;
         config.g = 32;
@@ -121,6 +122,51 @@ void timed_rows() {
     close(data.read().center(data.info.start_pts + 3003, 0), .0965 + .033366 - .002);
 }
 
+void clock_24() {
+    TestFile data;
+    data.config.rate = {24, 1};
+    data.info.fps = 24;
+    data.info.den = 24'000;
+    // The movie clock changes independently of the exposure clock.
+    reject([&] { data.read(); });
+    data.config.first_us -= 30'000;
+    for (const auto& lens : data.config.exposures)
+        for (int n = -2; n < count; ++n)
+            data.replace(lens.offset + (n + 2) * 16, data.config.first_us + n * 1'000'000 / 24);
+    // Allow a 40 ms shutter at 24 fps. Exercise the longer period without
+    // extrapolating past the last IMU sample.
+    for (const auto& lens : data.config.exposures)
+        data.replace(lens.offset + 40, .04);
+    data.config.readout_ms = 40;
+    data.config.delay_ms = 35;
+    data.config.lag_s = .04;
+    const auto motion = data.read();
+    Mat rows[2][17];
+    for (int n : {29, 0, 1, 23, 24, 5}) {
+        const auto pts = data.info.start_pts + 1000 * n;
+        motion.pose_rows(pts, rows);
+        const double center = .065 + (n * 1'000'000 / 24) * 1e-6 -
+                              (n == 0 ? .02 : .005 + (n % 2 ? .002 : 0));
+        close(motion.center(pts, 0), center, 1e-12);
+        close(rows[0][0].c.x, -std::sin((center - .045 - .020) * turn));
+        close(rows[0][16].c.x, -std::sin((center - .045 + .020) * turn));
+    }
+    reject([&] { motion.center(data.info.start_pts + 1001, 0); });
+    for (double fps : {24'000. / 1001, 24.000000001, 25., 30., 30'000. / 1001}) {
+        data.info.fps = fps;
+        reject([&] { data.read(); });
+    }
+    data.info.fps = 24;
+    data.info.den = 1000;
+    reject([&] { data.read(); });
+    data.info.den = 24'000;
+    data.config.readout_ms = 42;
+    reject([&] { data.read(); });
+    data.config.readout_ms = 40;
+    data.replace(data.config.exposures[0].offset + 40, .042);
+    reject([&] { data.read(); });
+}
+
 void shared_exposure() {
     TestFile data;
     auto& m = data.config;
@@ -162,6 +208,10 @@ void invalid_motion() {
     corrupt([](auto& d) { d.info.model = "Insta360 X5"; });
     corrupt([](auto& d) { d.info.mode = "timelapse"; });
     corrupt([](auto& d) { d.info.fps = 30; });
+    corrupt([](auto& d) { d.config.rate = {30, 1}; });
+    corrupt([](auto& d) { d.config.rate = {24'000, 1001}; });
+    corrupt([](auto& d) { d.config.rate = {0, 0}; });
+    corrupt([](auto& d) { d.config.rate = {-30'000, -1001}; });
     corrupt([](auto& d) { d.info.num = 0; });
     corrupt([](auto& d) { d.info.den = 1000; });
     corrupt([](auto& d) { d.config.raw = 0; });
@@ -301,6 +351,7 @@ int main() try {
     projection();
     shared_exposure();
     invalid_motion();
+    clock_24();
     std::cout << "synthetic X4 motion records passed\n";
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

@@ -10,7 +10,6 @@
 
 namespace sisu360 {
 namespace {
-constexpr double fps = 30'000. / 1001;
 constexpr std::uint64_t tolerance_us = 1000;
 constexpr std::uint32_t imu_stride = 20, shutter_stride = 16;
 // Cap both the raw record sizes and their expanded trajectories before allocation.
@@ -26,21 +25,22 @@ std::uint64_t distance_us(std::uint64_t a, std::uint64_t b) {
     return a < b ? b - a : a - b;
 }
 
-std::uint64_t ticks_per_frame(const Info& info) {
+std::uint64_t ticks_per_frame(const Info& info, X4Rate rate) {
     check(info.model == "Insta360 X4" && info.mode == "standard" && info.lens == "bare" &&
-              info.num > 0 && info.den > 0 && std::abs(info.fps - fps) < 1e-8,
+              info.num > 0 && info.den > 0 && (rate.matches(24, 1) || rate.matches(30'000, 1001)) &&
+              info.fps == double(rate.num) / rate.den,
           "unverified motion profile");
-    const auto numerator = std::uint64_t(info.den) * 1001;
-    const auto denominator = std::uint64_t(info.num) * 30'000;
+    const auto numerator = std::uint64_t(info.den) * rate.den;
+    const auto denominator = std::uint64_t(info.num) * rate.num;
     check(numerator % denominator == 0, "nonintegral frame clock");
     return numerator / denominator;
 }
 
-void validate(const MotionInput& m, std::int64_t frames) {
+void validate(const MotionInput& m, std::int64_t frames, double period) {
     check(frames > 0 && frames <= max_frames, "invalid motion frame count");
     check(m.raw == 1 && m.g == 32 && m.dps == 2000, "unverified motion encoding or units");
-    check(m.first_us != 0 && std::abs(m.delay_ms) < 1000 / fps && m.readout_ms > 0 &&
-              m.readout_ms <= 1000 / fps && m.lag_s >= 0 && m.lag_s < 1 / fps,
+    check(m.first_us != 0 && std::abs(m.delay_ms) < 1000 * period && m.readout_ms > 0 &&
+              m.readout_ms <= 1000 * period && m.lag_s >= 0 && m.lag_s < period,
           "invalid motion timing");
     check(m.begin >= 0 && m.end > m.begin, "invalid motion region");
     const auto& lenses = m.exposures;
@@ -96,8 +96,9 @@ Vec axes(const char* src, float unit) {
 
 X4Motion X4Motion::read(std::istream& file, const MotionInput& m, const Info& info,
                         std::int64_t frames) {
-    const auto ticks = ticks_per_frame(info);
-    validate(m, frames);
+    const auto ticks = ticks_per_frame(info, m.rate);
+    const double period = double(m.rate.den) / m.rate.num;
+    validate(m, frames, period);
     const float gyro_unit = float(m.dps) * rad / 32768;
     const float force_unit = float(m.g) / 32768;
     const double readout = m.readout_ms * .001;
@@ -113,7 +114,7 @@ X4Motion X4Motion::read(std::istream& file, const MotionInput& m, const Info& in
         previous = stamp;
         const double seconds = double(stamp - origin) * 1e-6;
         // Bound the solver's time-domain buffers independently of the IMU byte count.
-        check(seconds <= double(frames) / fps + 60, "excessive IMU duration");
+        check(seconds <= double(frames) * period + 60, "excessive IMU duration");
         samples.push_back({seconds, axes(p + 14, gyro_unit), axes(p + 8, force_unit)});
     });
 
@@ -136,7 +137,7 @@ X4Motion X4Motion::read(std::istream& file, const MotionInput& m, const Info& in
             if (n == 0)
                 check(distance_us(stamp, m.first_us) <= tolerance_us, "first exposure mismatch");
             else
-                check(stamp > last && std::abs(double(stamp - last) - 1e6 / fps) <= tolerance_us,
+                check(stamp > last && std::abs(double(stamp - last) - 1e6 * period) <= tolerance_us,
                       "irregular exposure cadence");
             last = stamp;
             if (n == centers.size())
@@ -148,7 +149,7 @@ X4Motion X4Motion::read(std::istream& file, const MotionInput& m, const Info& in
                     check(distance_us(stamp, front[n]) <= tolerance_us, "lens exposure mismatch");
             }
             const double duration = little_endian<double>(p + 8);
-            check(duration > 0 && duration <= 1 / fps, "invalid shutter duration");
+            check(duration > 0 && duration <= period, "invalid shutter duration");
             const double mid = exposure_time(stamp, origin, m.delay_ms, m.lag_s, duration);
             check(mid >= .5 * readout && mid + .5 * readout <= samples.back().seconds,
                   "incomplete IMU coverage");

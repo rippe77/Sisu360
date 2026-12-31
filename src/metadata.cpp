@@ -181,13 +181,14 @@ LegacyIdentity legacy_identity(Bytes data) {
 }
 
 std::shared_ptr<const X4Motion> read_x4_motion(const std::filesystem::path& path, const Info& info,
-                                               std::int64_t frames, double lag_s) {
+                                               X4Rate rate, std::int64_t frames, double lag_s) {
     std::ifstream in(path, std::ios::binary | std::ios::ate);
     MotionInput motion;
-    Fields f(header(in, &motion));
+    motion.rate = rate;
+    Fields f(header(in, &motion), {2, 24, 25, 28, 62, 65});
     require(f.text[2] == info.model && f.real.contains(25) && f.real.contains(28),
             "missing X4 motion timing");
-    auto ranges = message(f.text[65]);
+    auto ranges = message(f.text[65], {1, 2});
     motion.first_us = f.number[24];
     motion.readout_ms = f.real.at(25);
     motion.delay_ms = f.real.at(28);
@@ -219,18 +220,18 @@ bool insta(Metadata& m,const std::filesystem::path& path,const Options& opt) {
         m.info.lens = "unknown";
         return true;
     }
-    Fields f(data);
+    Fields f(data, {2, 22, 24, 25, 26, 27, 28, 54, 62, 65, 68, 80, 104, 111});
     auto& i=m.info;
     i.layout="insta";i.model=f.text[2];i.color=f.text[22];
     require(i.model=="Insta360 X4" || i.model=="Insta360 X4 Air" || i.model=="Insta360 X5" ||
             i.model=="Insta360 X6","unsupported Insta360 model");
-    const auto mode = message(f.text[26]);
+    const auto mode = message(f.text[26], {1});
     require(mode.number.contains(1) && mode.number.at(1) == 0, "unsupported camera mode");
     i.mode = "standard";
     require(f.number[80] == 1 || f.number[80] == 2, "unknown lens track order");
     if(i.proxy) {
-        Fields p(header(opt.proxy));
-        const auto proxy_mode = message(p.text[26]);
+        Fields p(header(opt.proxy), {2, 24, 26});
+        const auto proxy_mode = message(p.text[26], {1});
         require(f.number[24] && f.number[24]==p.number[24] && i.model==p.text[2] &&
                 proxy_mode.number.contains(1) && proxy_mode.number.at(1) == mode.number.at(1), "proxy capture mismatch");
     }
@@ -238,7 +239,12 @@ bool insta(Metadata& m,const std::filesystem::path& path,const Options& opt) {
     auto setting=f.number[68], detected=f.number[104];
     bool covered=setting==4 || setting==5 || setting==7 || setting==8 || setting==9 || setting==12 ||
                  detected==1 || detected==2 || (detected>=4 && detected<=8);
-    if(opt.lens!="auto") covered=opt.lens!="bare";
+    if (opt.lens != "auto") {
+        const bool selected = opt.lens != "bare";
+        if (selected != covered)
+            i.warnings.emplace_back("Lens override differs from the camera accessory flags.");
+        covered = selected;
+    }
     i.lens=covered?"covered":"bare";
     float cover=covered?(i.model=="Insta360 X4"?1.015f:i.model=="Insta360 X5"?1.024f:1.0225f):1.f;
     // A lens count, two complete coefficient sets, and an optional trailing
@@ -250,7 +256,7 @@ bool insta(Metadata& m,const std::filesystem::path& path,const Options& opt) {
             "missing dual-lens factory calibration");
     i.calibration=compact?"factory19":"factory27";
     auto& w=f.text[27];
-    Fields window = message(w);
+    Fields window = message(w, {3});
     require(window.number[3] > 0 && window.number[3] <= 65536, "missing or invalid sensor crop");
     i.calibration_id = calibration_id(f.text[compact ? 54 : 111], w, m.front,
                                       opt.lens == "auto" ? i.lens : opt.lens);

@@ -353,6 +353,8 @@ struct Source::Impl {
         require(std::isfinite(i.fps) && i.fps>0,"unknown frame rate");
         i.duration = end_of(s) ? s->duration * av_q2d(s->time_base) : 0;
         bool native_profile = true;
+        bool x4_motion_profile = false;
+        const X4Rate rate{s->avg_frame_rate.num, s->avg_frame_rate.den};
         if (insta(*m,path,opt)) {
             if (i.model == "Insta360 X3") {
                 require(headers_only, "X3 is inspection-only");
@@ -380,7 +382,9 @@ struct Source::Impl {
                             other->codecpar->codec_id == o->codecpar->codec_id &&
                             av_cmp_q(other->time_base, o->time_base) == 0 &&
                             start_of(other) == start_of(o) && other->duration == o->duration &&
-                            other->nb_frames == o->nb_frames, "proxy original tracks differ");
+                            other->nb_frames == o->nb_frames &&
+                            av_cmp_q(other->avg_frame_rate, o->avg_frame_rate) == 0,
+                            "proxy original tracks differ");
                 }
                 auto native = sample_clocks(original, 2);
                 auto packed = sample_clocks(tracks[0], 1);
@@ -435,11 +439,15 @@ struct Source::Impl {
                 i.warnings.emplace_back("Experimental MAX layout. Only initial metadata checked. Orientation unverified.");
             }
         } else {
-            const bool known = native_profile && i.model == "Insta360 X4" && i.mode == "standard" && i.lens == "bare" &&
-                               ((i.proxy && i.width == 1664 && s->codecpar->codec_id == AV_CODEC_ID_H264) ||
-                                (i.tracks == 2 && i.width == 3840 && s->codecpar->codec_id == AV_CODEC_ID_HEVC)) &&
-                               av_cmp_q(s->avg_frame_rate, AVRational{30000, 1001}) == 0;
-            if (known && !i.proxy) {
+            const bool x4 = native_profile && i.model == "Insta360 X4" && i.mode == "standard" &&
+                            i.lens == "bare" &&
+                            ((i.proxy && i.width == 1664 && s->codecpar->codec_id == AV_CODEC_ID_H264) ||
+                             (i.tracks == 2 && i.width == 3840 && s->codecpar->codec_id == AV_CODEC_ID_HEVC));
+            const bool known = x4 && rate.matches(30'000, 1001);
+            // The 24 fps clock is experimental. Never infer a bare lens for it
+            // from camera flags or advertise new capabilities at inspection.
+            x4_motion_profile = known || (x4 && rate.matches(24, 1) && opt.lens == "bare");
+            if ((known || (opt.motion && x4_motion_profile)) && !i.proxy) {
                 auto samples = sample_clocks(tracks[0], 2);
                 require(av_cmp_q(s->time_base, tracks[1].stream->time_base) == 0 &&
                         samples[0] == samples[1], "lens sample PTS mismatch");
@@ -453,7 +461,7 @@ struct Source::Impl {
         }
         if (headers_only) return;
         if (opt.motion && !m->max_motion) {
-            require(i.layout == "insta" && !i.capabilities.empty(), "unverified motion profile");
+            require(x4_motion_profile, "unverified motion profile");
             if (i.tracks == 2) {
                 const auto* other = tracks[1].stream;
                 require(s->nb_frames == other->nb_frames && s->duration == other->duration &&
@@ -461,7 +469,9 @@ struct Source::Impl {
                         "motion requires matched lens clocks");
             }
             // Experimental lag from the reference renderer. X4 timing is not verified.
-            m->motion = read_x4_motion(path, i, s->nb_frames, .0005);
+            m->motion = read_x4_motion(path, i, rate, s->nb_frames, .0005);
+            if (rate.matches(24, 1))
+                i.warnings.emplace_back("Experimental X4 24 fps motion. Timing and geometry unverified.");
             i.imu = true;
             i.warnings.emplace_back("Experimental stabilization. X4 sensor lag unverified.");
             if (m->motion->shared_shutter())

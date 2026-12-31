@@ -14,8 +14,18 @@ struct MotionRecord {
     std::uint32_t bytes = 0;
 };
 
+// Preserve the exact container rate through motion validation. A guessed or
+// rounded display rate is not evidence that the exposure clock matches.
+struct X4Rate {
+    int num = 0, den = 0;
+    bool matches(int n, int d) const {
+        return num > 0 && den > 0 && std::int64_t(num) * d == std::int64_t(den) * n;
+    }
+};
+
 // Original-file offsets. [begin, end) excludes the directory and footer.
 struct MotionInput {
+    X4Rate rate;
     std::streamoff begin = 0, end = 0;
     MotionRecord imu;
     std::array<MotionRecord, 2> exposures;
@@ -48,5 +58,5 @@ class X4Motion {
 };
 
 std::shared_ptr<const X4Motion> read_x4_motion(const std::filesystem::path&, const Info&,
-                                               std::int64_t frames, double lag_s);
+                                               X4Rate, std::int64_t frames, double lag_s);
 } // namespace sisu360

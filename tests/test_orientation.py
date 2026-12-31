@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import sisu360 as s
 
-from fixtures_camera import fields, metadata, varint
+from fixtures_camera import append_camera, fields, metadata, varint
 from sphere import sphere
 from test_time import encode
 
@@ -23,8 +23,7 @@ def test_requires_motion_data(tmp_path):
         s.open(p, layout="equirect", motion=True)
 
 
-@pytest.fixture(scope="module")
-def video(tmp_path_factory):
+def native_video(tmp_path_factory, rate, timescale):
     if not shutil.which("ffmpeg"):
         pytest.skip("Synthetic native test requires FFmpeg")
     encoders = subprocess.check_output(["ffmpeg", "-v", "error", "-encoders"])
@@ -37,26 +36,38 @@ def video(tmp_path_factory):
         pytest.skip("Synthetic native test requires libx265 or libkvazaar")
     root = tmp_path_factory.mktemp("motion")
     track = encode(root / "test", "one.mp4", "-f", "lavfi", "-i",
-                   "color=gray:size=3840x3840:rate=30000/1001", "-frames:v", 3, *codec)
+                   f"color=gray:size=3840x3840:rate={rate}", "-frames:v", 3, *codec)
     return encode(track, "both.mp4", "-i", track, "-map", "0:v", "-map", "0:v",
-                  "-c", "copy").read_bytes()
+                  "-c", "copy", "-video_track_timescale", timescale).read_bytes()
 
 
-def trailer(change):
+@pytest.fixture(scope="module")
+def video(tmp_path_factory):
+    return native_video(tmp_path_factory, "30000/1001", 30000)
+
+
+@pytest.fixture(scope="module")
+def video24(tmp_path_factory):
+    return native_video(tmp_path_factory, "24", 24000)
+
+
+def trailer(change, *, fps24=False, covered=False):
     def fixed(k, v):
         return varint(k * 8 + 1) + struct.pack("<d", v)
 
     start = 1_000_000
     header = metadata({24: start + 100_000, 62: int(change != "encoded"),
-                       65: fields({1: 32, 2: 2000})}, side=3840)
+                       65: fields({1: 32, 2: 2000}), 104: int(covered)}, side=3840)
     header += fixed(25, 16.)
     if change != "delay":
         header += fixed(28, 2.)
     imu = b"".join(struct.pack("<Q6H", start + i * 1000, 31744, 32768, 32768, 34816, 32768, 32768)
                    for i in range(310))
 
+    period = 125000 if fps24 else 100100  # One third of this many microseconds per frame.
+
     def shutter(side):
-        return b"".join(struct.pack("<Qd", start + 100_000 + 100100*n//3 + side*100,
+        return b"".join(struct.pack("<Qd", start + 100_000 + period*n//3 + side*100,
                                     .01 + .002*side + .004*(n % 2)) for n in range(-2, 3))
 
     parts = [(3, imu), (1, header), (4, shutter(0)), (12, shutter(1))]
@@ -94,7 +105,9 @@ def check_holds(path, proxy=""):
     views = [s.View(96, 54, yaw=179, stabilization=k) for k in HOLDS]
     with s.open(path, proxy=proxy, lens="bare", motion=True) as source:
         assert source.info.imu and source.decoded == 0
-        frame = source.seek_pts(source.info.start_pts + 1001)
+        ticks = round(source.info.den / source.info.num / source.info.fps)
+        frame = source.seek_pts(source.info.start_pts + ticks)
+        assert frame.pts == source.info.start_pts + ticks
         count = source.decoded
         images = frame.render_views(views)
         assert count == source.decoded and len(images) == 4
@@ -117,6 +130,54 @@ def test_motion_records(tmp_path, video, change):
     else:
         with pytest.raises(ValueError):
             s.open(path, lens="bare", motion=True)
+
+
+@pytest.mark.parametrize("covered", [False, True])
+def test_experimental_24(tmp_path, video24, covered):
+    path = tmp_path / "synthetic.mp4"
+    path.write_bytes(video24 + trailer("one_table", fps24=True, covered=covered))
+    info = s.inspect(path)
+    assert (info.num, info.den, info.fps) == (1, 24000, 24)
+    assert info.lens == ("covered" if covered else "bare")
+    assert not info.capabilities and not info.imu
+    with pytest.raises(ValueError, match="motion"):
+        s.open(path, motion=True)
+    warnings = check_holds(path)
+    assert any("24 fps" in w for w in warnings)
+    assert any("common shutter" in w for w in warnings)
+    path.write_bytes(video24 + trailer("ok"))
+    with pytest.raises(ValueError, match="cadence"):
+        s.open(path, lens="bare", motion=True)
+
+
+def test_reject_23976(tmp_path, tmp_path_factory):
+    path = tmp_path / "unsupported.mp4"
+    video = native_video(tmp_path_factory, "24000/1001", 24000)
+    path.write_bytes(video + trailer("ok", fps24=True))
+    with pytest.raises(ValueError, match="motion"):
+        s.open(path, lens="bare", motion=True)
+
+
+def test_experimental_24_proxy(tmp_path, video24):
+    encoders = subprocess.check_output(["ffmpeg", "-v", "error", "-encoders"])
+    if b"libx264" in encoders:
+        codec = ["-c:v", "libx264", "-preset", "ultrafast"]
+    elif b"libopenh264" in encoders:
+        codec = ["-c:v", "libopenh264"]
+    else:
+        pytest.skip("Synthetic native proxy test requires libx264 or libopenh264")
+    path = tmp_path / "synthetic.mp4"
+    path.write_bytes(video24 + trailer("ok", fps24=True))
+    for frames in (3, 4):
+        proxy = encode(path, f"packed{frames}.mp4", "-f", "lavfi", "-i",
+                       "color=gray:size=1664x832:rate=24", "-frames:v", frames, *codec,
+                       "-video_track_timescale", 24000)
+        append_camera(proxy, {24: 1_100_000}, side=832)
+        if frames == 3:
+            assert any("24 fps" in w for w in check_holds(path, proxy))
+        else:
+            with pytest.raises(ValueError, match="proxy timeline mismatch"):
+                s.open(path, proxy=proxy, lens="bare", motion=True)
 
 
 def test_local_motion():
