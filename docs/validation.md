@@ -4,6 +4,8 @@ Keep the [original measurements](feasibility.md) as a separate baseline. These o
 
 [Manual run 53045865209](https://github.com/rippe77/Sisu360/actions/runs/53045865209) on `476bbfe` passed MSVC, clang-cl, GCC and Clang, with CUDA compilation on the primary pair. GPU execution ran locally only.
 
+[Manual run 53047351009](https://github.com/rippe77/Sisu360/actions/runs/53047351009) on `511f858` passed the same four hosted jobs. The optional GPU runtime job remained disabled.
+
 ## GPU ownership and transfers
 
 [Manual run 53041049429](https://github.com/rippe77/Sisu360/actions/runs/53041049429) on `85b43bf` passed four CPU jobs including optional CUDA compilation on MSVC and GCC. The hosted GPU runtime job was skipped. Local Windows and WSL2 GPU CTests passed on the same laptop with an RTX A1000 6 GB and driver 621.47. See the [toolchain commands](../README.md#optional-nvidia-build).
@@ -19,6 +21,8 @@ Using the installed Linux library from the `61b63ca` code, trace a short externa
 Each transfer size above occurred 12 times. Both CUDA modes ran 12 projection kernels. NVDEC still performed device-side conversion and copies. The trace establishes the host boundary for this fixture only. Investigate device-side layout conversion before claiming zero-copy decoding. Windows transfer tracing and GPU peak allocation remain open.
 
 ## Matched reference diagnostic
+
+The installed SisuCutAI paths for X4 and MAX both selected reframe360 0.6.8 with SHA256 `ff76bc68334ba10d7b613d42dc4c5f96107622d9b78c05555be66a3fcfee10dd`. The binary's exact source revision remains unknown. Results below use this deployed binary through the legacy consumer. The source at fork commit `9695556` is a design reference. No separate upstream performance claim is made.
 
 On Windows, `828232d` recovered the original X4 pair with zero calls to FFmpeg stream discovery during inspection. The original and LRV use different nested capture settings but the same standard submode and capture stamp. The two factory calibration lengths in the reference include an optional trailing number. The parser now rejects shifted values and extra tokens while accepting the trailing field.
 
@@ -66,6 +70,14 @@ On the original, median decode latency was about 16 ms. Rendering and delivering
 An independent lossless HEVC chart checks six faces including local axes, 12 edges, eight corners and the duplicate columns at either end of the outer-face overlaps in both limited and full BT.709 range. The reader checks the first GPMF device and its attitude channels before accepting the two timed strips. Only the auxiliary strip can have an all-zero display matrix. A nonidentity rotation is rejected.
 
 On Windows the optional `SISU360_MAX` test inspected one original GoPro Max and rendered six 160 × 90 cardinal views at the beginning, midpoint and last frame without decoding again for each view. The auxiliary matrix exception was required for this file. The video and SHUT channels contain 596 frames while CORI, GRAV and IORI each have 595 rows with continuous counters. Inverse rotation of the gravity observations had 2.34° peak deviation from the first direction. This is diagnostic evidence only. Independent orientation, footage across seams and proxy mapping remain open.
+
+### Gyroscope-weighted MAX trial
+
+On the original file the raw gyroscope had continuous packet counters and an observed rate between 791.95 and 792.03 Hz. Validate packet clocks, counts, numeric scale and sensor axes. Downweight unreliable gravity observations during turns using the previous gyro sample on the camera clock, with the fork's provisional 10 ms lag. Keep CORI, GRAV and IORI on their frame indices. If the entire gyro track is absent, use uniform gravity weights and warn. Reject partial data.
+
+Repeating the 12-frame world diagnostics at frames 0, 297 and 583 with CPU projection and the same deployed NVDEC / NVENC reference gave MAE 1.921, 1.870 and 1.843. Worst frame p95 was 6 for all three and lowest frame correlation 0.99903. This is a material improvement over the uniform-weight trial. Maximum single channel differences of 45, 88 and 112 still require spatial inspection. Confirm the lag and horizon on independently measured motion before qualifying a profile.
+
+The installed Windows CUDA build reproduced those three rows. Additional world views at frame 0, yaw +90°, −90° and 180°, had MAE 2.431, 1.559 and 1.415. All results are development diagnostics on a single original.
 
 ## Experimental X4 holds
 

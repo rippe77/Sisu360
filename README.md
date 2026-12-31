@@ -153,7 +153,7 @@ print(frame.pts, frame.time_base, gray.shape)
 
 ### Experimental GoPro MAX originals
 
-For a 5.6K MAX original use `sisu360.inspect(path)` to check strip geometry, timing and initial GPMF evidence. No proxy or MAX2 profile is available. Plain `open` exposes the common video interval. Set `motion=True` to validate the full sensor timeline and request a `world` view. IMU presence indicates a loaded trajectory, without a quality guarantee. In a verified one-sample tail mismatch this option trims the uncovered instant and adds a warning. Read `source.info.duration` after opening. There is no pose extrapolation. Use the optional `SISU360_MAX` fixture for `python -m pytest -q tests/test_max.py`.
+For a 5.6K MAX original use `sisu360.inspect(path)` to check strip geometry, timing and initial GPMF evidence. No proxy or MAX2 profile is available. Plain `open` exposes the common video interval. Set `motion=True` to validate the full sensor timeline and request a `world` view. IMU presence indicates a loaded trajectory, without a quality guarantee. When a validated GYRO track is present, rapid turns reduce the weight of gravity measurements. The experimental lag is 10 ms. Without that track gravity receives uniform weight and the source reports a warning. In a verified one-sample tail mismatch this option trims the uncovered instant and adds a warning. Read `source.info.duration` after opening. There is no pose extrapolation. Use the optional `SISU360_MAX` fixture for `python -m pytest -q tests/test_max.py`.
 
 ### Experimental X4 stabilization
 

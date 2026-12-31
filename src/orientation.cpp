@@ -236,23 +236,40 @@ MotionQuaternion MotionQuaternion::interpolate(MotionQuaternion other, double sh
         {a * w + b * other.w, a * x + b * other.x, a * y + b * other.y, a * z + b * other.z});
 }
 
-void level_attitudes(std::span<Mat> rotations, std::span<const Vec> up, double frame_s) {
+void level_attitudes(std::span<Mat> rotations, std::span<const Vec> up, double frame_s,
+                     std::span<const Vec> rates) {
     check(!up.empty() && rotations.size() == up.size() && frame_s > 0 && frame_s <= bucket_s,
           "invalid frame attitude clock");
+    check(rates.empty() || rates.size() == up.size(), "invalid MAX gyro sample count");
     // The camera has already estimated gravity. Average the residual in the
     // carried frame without integrating gyro again or inferring yaw from tilt.
     std::vector<Bucket> steps;
+    double total = 0;
     for (size_t i = 0; i < up.size();) {
         const auto first = i;
         const double end = double(steps.size() + 1) * bucket_s;
         Bucket step;
+        Vec rate{};
         do {
+            if (!rates.empty())
+                rate = rate + rates[i];
             step.force = step.force + up[i++];
         } while (i < up.size() && double(i) * frame_s < end);
-        step.force = step.force * (1.f / float(i - first));
+        const float mean = 1.f / float(i - first);
+        step.force = step.force * mean;
         step.trust = 1;
+        if (!rates.empty()) {
+            rate = rate * mean;
+            const float error = (std::sqrt(step.force.dot(step.force)) - 1) / .08f;
+            step.trust = std::exp(-error * error - rate.dot(rate) / (.61f * .61f));
+        }
+        total += step.trust;
         steps.push_back(step);
     }
+    // When the entire clip is turning, keep a small baseline of evidence.
+    if (total < 1)
+        for (auto& step : steps)
+            step.trust += .001f;
     const auto corrections = gravity_corrections(steps);
     const Mat initial = corrections.front().matrix() * rotations.front().inv();
     // At a pole the right axis still defines a local heading.

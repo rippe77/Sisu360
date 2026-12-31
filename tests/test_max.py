@@ -245,6 +245,34 @@ def test_local_max():
         assert source.next() is None
 
 
+def gyro_packet(offset, change):
+    # 95 samples in 120 ms. The raw clock starts 0.5 ms after CORI.
+    stamp = 1000500 + offset * 40000
+    if change == "gyro-shift":
+        stamp += 41000
+    if offset and change in ("gyro-rate", "gyro-short", "gyro-backwards"):
+        stamp -= {"gyro-rate": 80000, "gyro-short": 60000, "gyro-backwards": 120001}[change]
+    total = 10000 + (1 + offset // 3) * 95 + int(bool(offset) and change == "gyro-count")
+    clock = field(b"STMP", b"J", struct.pack(">Q", stamp), 8)
+    clock += field(b"TSMP", b"L", struct.pack(">I", total), 4)
+    axes = np.eye(3)
+    if change == "gyro-mirror":
+        axes[0, 0] = -1
+    if change == "gyro-nan":
+        axes[2, 1] = np.nan
+    scale = field(b"SCAL", b"s", struct.pack(">h", 1000), 2)
+    matrix = field(b"MTRX", b"f", axes.astype(">f4").tobytes(), 36)
+    samples = np.zeros((95, 3), dtype=">i2")
+    if offset and change == "gyro-burst":
+        # At 120/160/200 ms the last readings at or before each exposure,
+        # corrected for the 10 ms lag, are indices 7, 39 and 70.
+        samples[[7, 39, 70], 1] = 4000
+    if change == "gyro-busy":
+        samples[:, 1] = 8000
+    key = b"JUNK" if offset and change == "gyro-missing" else b"GYRO"
+    return field(b"STRM", b"\0", clock + scale + matrix + field(key, b"s", samples.tobytes(), 6))
+
+
 def motion_packet(offset, change):
     # CORI transforms a fixed heading to the moving camera. Include quaternion
     # sign changes and both poles. GRAV expresses down in that same camera.
@@ -265,6 +293,9 @@ def motion_packet(offset, change):
         rotations[4] = (0, 0, 0, 0)
     if change == "null-gravity":
         gravity[4] = (0, 0, 0)
+    if change.startswith("gyro-"):
+        rotations = [one] * 6
+        gravity = [down] * 3 + [(0, 9397, 3420)] * 3
 
     def channel(key, rows):
         delay = 1001 if offset and change == "drift" and key == b"GRAV" else 0
@@ -278,6 +309,8 @@ def motion_packet(offset, change):
 
     name = b"Other Max" if offset and change == "switched" else b"GoPro Max"
     payload = field(b"DVNM", b"c", name) + channel(b"CORI", rotations) + channel(b"GRAV", gravity)
+    if change.startswith("gyro-"):
+        payload += gyro_packet(offset, change)
     if change in ("image-roll", "image-pitch"):
         turn = (9962, 0, 0, 872) if change == "image-roll" else (9962, 872, 0, 0)
         payload += channel(b"IORI", [one] * 3 + [turn] * 3)
@@ -351,6 +384,8 @@ def test_max_reference_basis(tmp_path, strips, change, pitch, roll):
 @pytest.mark.parametrize("change", [
     "switched", "drift", "lost-sample", "short", "null-rotation", "null-gravity", "image-pitch",
     "tail-late", "tail-misaligned", "tail-no-image", "shifted-counter",
+    "gyro-shift", "gyro-rate", "gyro-backwards", "gyro-short", "gyro-count", "gyro-missing",
+    "gyro-mirror", "gyro-nan",
 ])
 def test_invalid_motion(tmp_path, strips, change):
     path = moving_chart(tmp_path, strips, change)
@@ -375,3 +410,18 @@ def test_unoriented_tail(tmp_path, strips, change):
         assert source.seek(source.info.duration) is None
         assert source.seek_pts(9 * 3600 - 1).pts == 8 * 3600
         assert source.next() is None
+
+
+@pytest.mark.parametrize("change", ["gyro-still", "gyro-burst", "gyro-busy"])
+def test_gyro_weights_gravity(tmp_path, strips, change):
+    path = moving_chart(tmp_path, strips, change)
+    with s.open(path, motion=True) as source:
+        frame = source.next()
+        camera = frame.render(s.View(47, 31))
+        world = frame.render(s.View(47, 31, stabilization="world"))
+        if change == "gyro-burst":
+            # Only the tilted observations coincide with rapid turns.
+            np.testing.assert_allclose(world, camera, atol=1, rtol=0)
+        else:
+            # Equal reliability throughout, including the low-trust fallback.
+            assert np.mean(np.abs(camera.astype(float) - world)) > 1

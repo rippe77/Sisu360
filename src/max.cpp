@@ -70,20 +70,41 @@ struct Channel {
         return MotionQuaternion{w / n, x / n, y / n, z / n}.matrix();
     }
 
+    Vec vector(size_t i) const {
+        return {float(component(i, 0)), float(component(i, 1)), float(component(i, 2))};
+    }
+
     Vec down(size_t i) const {
-        const Vec v{float(component(i, 0)), float(component(i, 1)), float(component(i, 2))};
+        const Vec v = vector(i);
         require(std::abs(std::sqrt(v.dot(v)) - 1) <= .02f, "invalid MAX gravity");
         return v.unit();
     }
 };
 
-// Non-owning views into one demuxed packet. Only the derived rotations survive.
+// Non-owning views into one demuxed packet.
 struct Sensors {
-    Channel camera, gravity, image, shutter;
+    Channel camera, gravity, image, shutter, gyro;
+    Mat gyro_axes;
 };
 
+Mat gyro_axes(const Field& matrix) {
+    require(matrix.type == 'f' && matrix.data.size() == 36, "invalid MAX gyro matrix");
+    auto axis = [&](size_t i) {
+        return std::bit_cast<float>(std::uint32_t(unsigned_value(matrix.data.substr(i * 4, 4))));
+    };
+    const Vec x{axis(0), axis(1), axis(2)}, y{axis(3), axis(4), axis(5)},
+        z{axis(6), axis(7), axis(8)};
+    auto unit = [](Vec v) { return std::abs(std::sqrt(v.dot(v)) - 1) < .05f; };
+    require(unit(x) && unit(y) && unit(z) && std::abs(x.dot(y)) < .05f &&
+                std::abs(y.dot(z)) < .05f && std::abs(z.dot(x)) < .05f &&
+                std::abs(x.cross(y).dot(z) - 1) < .05f,
+            "invalid MAX gyro axes");
+    // MTRX stores rows from sensor to body. Camera axes are -Y, -X, -Z.
+    return Mat{y * -1.f, x * -1.f, z * -1.f}.inv();
+}
+
 void channel(Bytes bytes, Sensors& sensors, bool motion) {
-    Field stamp, scale, counter, rows;
+    Field stamp, scale, counter, rows, matrix;
     bool duplicate = false;
     while (!bytes.empty()) {
         const auto field = take(bytes);
@@ -97,8 +118,10 @@ void channel(Bytes bytes, Sensors& sensors, bool motion) {
             assign(scale);
         else if (field.key == "TSMP")
             assign(counter);
+        else if (motion && field.key == "MTRX")
+            assign(matrix);
         else if (field.key == "CORI" || field.key == "GRAV" ||
-                 (motion && (field.key == "IORI" || field.key == "SHUT")))
+                 (motion && (field.key == "IORI" || field.key == "SHUT" || field.key == "GYRO")))
             assign(rows);
     }
     if (rows.key.empty())
@@ -106,9 +129,10 @@ void channel(Bytes bytes, Sensors& sensors, bool motion) {
     auto& out = rows.key == "CORI"   ? sensors.camera
                 : rows.key == "GRAV" ? sensors.gravity
                 : rows.key == "IORI" ? sensors.image
+                : rows.key == "GYRO" ? sensors.gyro
                                      : sensors.shutter;
     const bool shutter = rows.key == "SHUT";
-    const auto width = shutter ? 4u : rows.key == "GRAV" ? 6u : 8u;
+    const auto width = shutter ? 4u : (rows.key == "GRAV" || rows.key == "GYRO") ? 6u : 8u;
     require(!duplicate && !out.count() && rows.type == (shutter ? 'f' : 's') &&
                 rows.width == width && !rows.data.empty(),
             "invalid MAX sensor rows");
@@ -125,6 +149,8 @@ void channel(Bytes bytes, Sensors& sensors, bool motion) {
                 "invalid MAX sensor counter");
         out.total = unsigned_value(counter.data);
     }
+    if (rows.key == "GYRO")
+        sensors.gyro_axes = gyro_axes(matrix);
     out.rows = rows.data;
     out.width = width;
     out.timestamp = unsigned_value(stamp.data);
@@ -162,6 +188,60 @@ Sensors sensors(Bytes bytes, bool motion) {
     return result;
 }
 
+// Keep at most one raw packet while waiting for the next STMP to establish
+// its sample interval. The output holds one angular velocity per video frame.
+struct GyroClock {
+    std::vector<Vec> pending, rates;
+    std::optional<std::uint64_t> total;
+    std::uint64_t stamp = 0;
+    double base_s = 0, step_s = 1. / 800;
+
+    void sample(size_t frames, double frame_s, double until_s) {
+        size_t row = 0;
+        while (rates.size() < frames && double(rates.size()) * frame_s < until_s) {
+            const double t = double(rates.size()) * frame_s;
+            while (row + 1 < pending.size() && base_s + double(row + 1) * step_s <= t)
+                ++row;
+            rates.push_back(pending[row]);
+        }
+    }
+
+    void append(const Channel& c, Mat axes, std::uint64_t origin, size_t frames, double frame_s) {
+        const double us = c.timestamp >= origin ? double(c.timestamp - origin)
+                                                : -double(origin - c.timestamp);
+        // The reference estimates 10 ms from the raw gyro to the image. CORI
+        // and GRAV are already frame-synchronous and must never be shifted.
+        const double next = us / 1e6 - .010;
+        if (pending.empty()) {
+            require(std::abs(us) <= 1e6 * frame_s && (!c.total || *c.total >= c.count()),
+                    "invalid MAX gyro start");
+        } else {
+            require(c.timestamp > stamp, "non-increasing MAX gyro clock");
+            require(c.total.has_value() == total.has_value() &&
+                        (!total || *c.total == *total + c.count()),
+                    "inconsistent MAX gyro counter");
+            step_s = double(c.timestamp - stamp) / (1e6 * double(pending.size()));
+            require(step_s >= .5 / 800 && step_s <= 2. / 800, "invalid MAX gyro rate");
+            sample(frames, frame_s, next);
+        }
+        stamp = c.timestamp;
+        total = c.total;
+        base_s = next;
+        pending.resize(c.count());
+        for (size_t i = 0; i < c.count(); ++i)
+            pending[i] = axes * c.vector(i);
+    }
+
+    std::span<const Vec> finish(size_t frames, double frame_s) {
+        if (pending.empty())
+            return {};
+        const double last = base_s + double(pending.size() - 1) * step_s;
+        require(last + frame_s >= double(frames - 1) * frame_s, "incomplete MAX gyro coverage");
+        sample(frames, frame_s, std::numeric_limits<double>::infinity());
+        return std::span<const Vec>(rates).first(frames);
+    }
+};
+
 // CORI/GRAV and optional IORI must describe the same rows within each packet
 // for this profile. A counter may start midway through a recording chapter.
 struct Timeline {
@@ -171,6 +251,7 @@ struct Timeline {
     };
     std::shared_ptr<MaxMotion> motion = std::make_shared<MaxMotion>();
     std::vector<Vec> carried_up;
+    GyroClock gyro;
     std::vector<Boundary> packets;
     std::optional<std::uint64_t> origins[4];
     std::uint64_t start_us = 0;
@@ -215,6 +296,10 @@ struct Timeline {
             shutter = s.shutter.count() != 0;
         }
         const size_t count = s.camera.count(), at = motion->poses.size();
+        if (!packets.empty())
+            require(bool(s.gyro.count()) == !gyro.pending.empty(), "missing MAX gyro packet");
+        if (s.gyro.count())
+            gyro.append(s.gyro, s.gyro_axes, start_us, frames, period_s);
         require(s.gravity.count() == count && s.image.count() == (image ? count : 0) &&
                     bool(s.shutter.count()) == shutter,
                 "inconsistent MAX sensor packet");
@@ -281,7 +366,9 @@ struct Timeline {
         const size_t usable = std::min(frames, count);
         motion->poses.resize(usable);
         carried_up.resize(usable);
-        level_attitudes(motion->poses, carried_up, period_s);
+        const auto rates = gyro.finish(usable, period_s);
+        motion->gyro_weighted = !rates.empty();
+        level_attitudes(motion->poses, carried_up, period_s, rates);
         return motion;
     }
 };

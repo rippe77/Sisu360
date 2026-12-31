@@ -33,7 +33,8 @@ enum class Hold { world, camera_heading, fpv };
 
 // Level frame-synchronous rotations from a fixed reference to the stored
 // image. Each up vector is expressed in that same fixed reference.
-void level_attitudes(std::span<Mat> rotations, std::span<const Vec> up, double frame_s);
+void level_attitudes(std::span<Mat> rotations, std::span<const Vec> up, double frame_s,
+                     std::span<const Vec> rates = {});
 
 // Camera basis +X right, +Y down, +Z forward. World heading zero is the
 // horizontal projection of the front lens at its first exposure center.
