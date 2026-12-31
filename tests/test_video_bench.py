@@ -52,10 +52,12 @@ def encoder():
 @pytest.mark.parametrize("reuse", [False, True])
 def test_video_full_count(tmp_path, reuse):
     codec = encoder()
-    result = diagnostic(tmp_path, "--encoder", codec, *(["--reuse-output"] if reuse else []))
+    flags = ["--reuse-output", "--interpolation", "cubic"] if reuse else []
+    result = diagnostic(tmp_path, "--encoder", codec, *flags)
     assert result.returncode == 0, result.stderr
     stats = json.loads(result.stdout)
     assert stats.get("reuse_output", False) is reuse
+    assert stats["interpolation"] == ("cubic" if reuse else "bilinear") and stats["pixel_revision"] > 0
     assert stats["video_only"] and stats["frames"] == 4 and stats["decoded"] == 5
     assert stats["verified_s"] >= stats["encoded_s"] > 0
     assert stats["output_bytes"] > 0 and stats["encoder"] == codec

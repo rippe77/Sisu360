@@ -19,6 +19,8 @@ def test_installed_version_matches_sources():
     # source checkout so a stale wheel cannot mask a partial version bump.
     expected = version("sisu360")
     assert s.__version__ == expected
+    assert type(s.pixel_revision) is int and s.pixel_revision > 0
+    assert f"int pixel_revision = {s.pixel_revision};" in read("include/sisu360/sisu360.hpp")
     assert re.search(r"^project\(Sisu360\s+VERSION\s+" + re.escape(expected) + r"\s",
                      read("CMakeLists.txt"), re.MULTILINE)
     assert f'char version[] = "{expected}";' in read("include/sisu360/sisu360.hpp")

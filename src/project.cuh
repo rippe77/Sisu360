@@ -41,6 +41,15 @@ S360_HD inline Vec ray(const Job& j, int x, int y) {
     }
     }
 }
+// Uniform Catmull-Rom between b and c. Preserve intermediate overshoot until
+// the final BGR clamp, including when a second interpolation follows.
+S360_HD inline float cubic(float a, float b, float c, float d, float t) {
+    const float left = .5f * (c - a), right = .5f * (d - b);
+    const float delta = c - b;
+    return b + t * (left + t * ((3 * delta - 2 * left - right) +
+                                t * (left + right - 2 * delta)));
+}
+
 S360_HD inline float sample(const Surface& s, int ch, float u, float v, int offset, int width,
                             bool wrap) {
     int div = ch ? 2 : 1, plane = ch && s.packed ? 1 : ch;
@@ -52,6 +61,7 @@ S360_HD inline float sample(const Surface& s, int ch, float u, float v, int offs
     int ix = int(floorf(x)), iy = int(y);
     float fx = x - ix, fy = y - iy;
     int a = ix < 0 ? width - 1 : ix, b = ix + 1 == width ? (wrap ? 0 : ix) : ix + 1;
+    const bool cubic_luma = s.cubic && ch == 0;
     auto row = [&](int r) {
         auto p = s.planes[plane] + ptrdiff_t(r) * s.pitch[plane];
         auto at = [&](int col) -> float {
@@ -63,9 +73,19 @@ S360_HD inline float sample(const Surface& s, int ch, float u, float v, int offs
                        : float(reinterpret_cast<const uint16_t*>(p)[k] >> (s.packed ? 6 : 0)) *
                              .25f;
         };
+        if (cubic_luma) {
+            // a and b already wrap or clamp inside this lens or face.
+            const int prev = a > 0 ? a - 1 : (wrap ? width - 1 : a);
+            const int next = b + 1 < width ? b + 1 : (wrap ? 0 : b);
+            return cubic(at(prev), at(a), at(b), at(next), fx);
+        }
         return at(a) * (1 - fx) + at(b) * fx;
     };
-    return row(iy) * (1 - fy) + row(iy + 1 < s.height / div ? iy + 1 : iy) * fy;
+    const int below = iy + 1 < s.height / div ? iy + 1 : iy;
+    if (cubic_luma)
+        return cubic(row(iy ? iy - 1 : iy), row(iy), row(below),
+                     row(below + 1 < s.height ? below + 1 : below), fy);
+    return row(iy) * (1 - fy) + row(below) * fy;
 }
 S360_HD inline bool finite_coordinate(float value) {
 #ifdef __CUDA_ARCH__
@@ -128,7 +148,7 @@ S360_HD inline bool lens_pixel(const Job& j, Vec direction, int k, Vec& color) {
         }
     }
     // Test the final sensor position in lens-local coordinates, before any
-    // clamping for bilinear edge taps or offset into a packed proxy.
+    // clamping for filter taps or offset into a packed proxy.
     if (!(point.visible && point.u >= 0 && point.u < s.height && point.v >= 0 &&
           point.v < s.height))
         return false;

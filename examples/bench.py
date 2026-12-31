@@ -48,9 +48,10 @@ def summarize(samples_ms):
 
 def views_at(args, index):
     offset = index if args.pattern == "moving" else 0
+    options = {"interpolation": "cubic"} if getattr(args, "interpolation", None) == "cubic" else {}
     return [s.View(args.width, args.height, yaw=yaw + offset, pitch=args.pitch,
                    fov=args.fov, projection=args.projection, stabilization=args.stabilization,
-                   bits=args.bits)
+                   bits=args.bits, **options)
             for yaw in args.yaw]
 
 
@@ -168,6 +169,7 @@ def benchmark(args):
         expected_host_output_downloads=(len(times) + args.warmup) * len(args.yaw) if info.backend == "cuda" else 0,
         width=args.width, height=args.height, bits=args.bits, views=len(args.yaw),
         stabilization=args.stabilization, pattern=args.pattern, yaw=args.yaw, pitch=args.pitch, fov=args.fov,
+        pixel_revision=getattr(s, "pixel_revision", None), interpolation=args.interpolation,
         projection=args.projection, output_bytes_per_frame=(
             args.width * args.height * 3 * len(args.yaw) * (args.bits // 8)),
         requested_frames=args.frames, frames=len(times), complete=len(times) == args.frames,
@@ -194,6 +196,7 @@ def main():
     p.add_argument("--frames", type=int, default=30)
     p.add_argument("--width", type=int, default=1920, help="16:9 output width")
     p.add_argument("--bits", type=int, choices=(8, 16), default=8)
+    p.add_argument("--interpolation", choices=("bilinear", "cubic"), default="bilinear")
     p.add_argument("--projection", default="rectilinear")
     p.add_argument("--stabilization", default="camera", choices=("camera", "world", "camera_heading", "fpv"))
     group = p.add_mutually_exclusive_group()

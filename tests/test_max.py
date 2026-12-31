@@ -130,12 +130,12 @@ def mux(root, strips, change=""):
     return path
 
 
-def probe(face, across, down, full):
+def probe(face, across, down, full, interpolation="bilinear"):
     """Invert an equal-angle face at fractional coordinates, then aim a central ray."""
     normal, right, bottom = FACES[face]
     u, v = np.tan((np.array([across, down]) - 0.5) * np.pi / 2)
     x, y, z = normal + u * right + v * bottom
-    view = s.View(1, 1, yaw=np.degrees(np.arctan2(x, z)),
+    view = s.View(1, 1, interpolation=interpolation, yaw=np.degrees(np.arctan2(x, z)),
                   pitch=np.degrees(np.arctan2(-y, np.hypot(x, z))))
     level = 59 + 26 * face
     if face % 3 != 1:
@@ -171,8 +171,8 @@ def test_eac_chart(tmp_path, strips, full):
             points.extend(product((0.25, 0.75), repeat=2))
             if face % 3 != 1:
                 points.extend(((x + 0.5) / 1312, 0.5) for x in (623, 624, 625, 640, 671, 686, 687, 688))
-            for u, v in points:
-                view, expected = probe(face, u, v, full)
+            for (u, v), mode in product(points, ("bilinear", "cubic")):
+                view, expected = probe(face, u, v, full, mode)
                 np.testing.assert_allclose(frame.render(view)[0, 0], expected, atol=0.51, rtol=0,
                                            err_msg=f"face {face} at {u}, {v}")
         assert source.decoded == 2

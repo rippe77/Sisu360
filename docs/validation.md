@@ -381,3 +381,32 @@ Use Windows `31c665b` with the same X4 original and deployed reframe360 tool. Co
 On a second X4 original at 24/1, compare three fixed forward views of 12 frames starting at frame indices 0, 24 and 72. Camera-relative MAE was 1.981, 1.891 and 1.917 with worst frame p95 6 across all three. World MAE was 6.200, 5.804 and 6.048 with worst frame p95 27 and a peak of 200. Neither comparison establishes which renderer is closer to physical motion.
 
 For the 30000/1001 pair, running `examples/imu_drift.py --backend cuda --lens bare --frames 41 --stride 6` from the start and again over the last 241 frames yielded 0/40 and 4/40 accepted intervals on both the original and LRV. This cannot measure cumulative drift. Keep the tests for motion consistency and endpoint closure. Seek stationary landmarks on a different recording.
+
+## Independent motion checks in quieter intervals
+
+On Windows with `5552be1`, screen the 71 accepted 30000/1001 pairs using original gyro and accelerometer records. For each of the 66 long enough to sample, rank 8.5-second windows starting on whole seconds by angular speed RMS in degrees/s plus 100 times the RMS deviation of specific force magnitude from 1 g. Select one interval per recording and take the three lowest scores. This intentionally selects quiet motion and cannot represent general movement.
+
+Run `examples/imu_drift.py --backend cuda --lens bare --frames 41 --stride 6 --start-pts T` and repeat with `--proxy`. On the quietest interval both sources passed all 40 steps. Over 8.008 seconds the original gave estimated net yaw 0.225°, tilt 0.108° and discrepancy from a direct endpoint match 0.121°. The LRV gave 0.270°, 0.073° and 0.132° respectively. The other intervals passed only 25/40 and 39/40 on original, 24/40 and 39/40 on proxy, so they give no net estimates. Scene motion, projection, translation and tracking error can bias this independent check. It cannot certify absolute yaw, sensor lag or a level horizon.
+
+## Optional luma interpolation
+
+Set `view.interpolation = "cubic"` in C++ or pass `interpolation="cubic"` to Python `View`. In `examples/bench.py`, `compare.py` and `video_bench.py` use `--interpolation cubic`. The default remains bilinear. Both paths use the same chroma location and bilinear chroma. Rebuild C++ dependants for the new trailing field. Include `pixel_revision` and the selected interpolation in consumer cache keys. Invalidate pre-revision entries.
+
+On the synthetic 10-bit 33-cycle sinusoid sampled halfway between 256 columns, mean absolute luma error was 17.518 codes with bilinear and 2.082 with cubic. A cubic kernel can overshoot high-contrast edges. The tests cover the half-sample weights, clipping, wrap, sensor and EAC face boundaries, 8/10-bit inputs and 8/16-bit outputs. The Windows Main10 synthetic device test gave p99 zero and maximum 1 BGR8 code or 4 BGR16 codes across four projections and both filters. The test uses identical decoded NVDEC inputs. Linux CTest also passed the H.264 host and device tests.
+
+On the confirmed 30000/1001 X4 pair under Windows CUDA, run three pairs of 30 warmup and 300 timed frames in alternating order. Use world stabilization, stereographic projection, BGR8, output reuse and six OpenMP threads. Moving means one 1920 × 1080 view advancing one degree per instant. Analysis means four fixed 640 × 360 scout views. Each rate counts complete instants, including sequential decode, projection and host delivery. Latency columns report the median across runs. Memory is the maximum parent process RSS. All runs had zero full-input downloads and zero extra decodes to render more views.
+
+| Source | Workload | Filter | Instants/s range | Render p50 ms | Total p95 ms | Peak MiB |
+|---|---|---|---:|---:|---:|---:|
+| Original | Moving | Bilinear | 100.24–105.87 | 2.32 | 13.02 | 571.84 |
+| Original | Moving | Cubic | 102.14–103.35 | 2.38 | 13.39 | 571.91 |
+| Original | Analysis | Bilinear | 107.56–109.99 | 1.99 | 12.29 | 568.50 |
+| Original | Analysis | Cubic | 105.63–108.18 | 2.03 | 12.52 | 569.00 |
+| LRV | Moving | Bilinear | 741.03–752.88 | 1.18 | 1.48 | 218.52 |
+| LRV | Moving | Cubic | 663.08–688.55 | 1.31 | 1.76 | 218.21 |
+| LRV | Analysis | Bilinear | 979.04–1017.01 | 0.86 | 1.11 | 214.88 |
+| LRV | Analysis | Cubic | 943.64–959.56 | 0.91 | 1.13 | 215.10 |
+
+The original's ranges overlap. The LRV clearly exposes the higher projection cost. These results exclude UI, encoding, audio and cold starts.
+
+On the [encoded 1080p camera shot](#post-correction-video-comparison), cubic gave MAE 1.7575, worst frame p95 6, maximum 27 and PSNR 40.19 dB. The [three moving 640 × 360 camera comparisons](#moving-seam-and-wrap-comparisons) went the other way. Cubic gave MAE 2.900, 3.081 and 2.448, worst frame p95 9, 10 and 7 and temporal MAE 3.884, 4.187 and 3.262. Those reference clips include scaling and compression. Do not equate closeness to the encoded clip with sharper or more accurate details. Keep bilinear as default and assess aliasing and ringing separately before selecting a filter for delivery.

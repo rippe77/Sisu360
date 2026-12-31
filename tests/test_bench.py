@@ -32,6 +32,11 @@ def stats(command, *args):
     return result
 
 
+def test_cubic_selection(command):
+    result = stats(command, "--interpolation", "cubic", "--frames", "2")
+    assert result["interpolation"] == "cubic" and result["pixel_revision"] > 0
+
+
 def test_stages_and_warmup(command):
     result = stats(command, "--frames", "3", "--warmup", "2", "--views", "2")
     assert result["complete"] and result["frames"] == 3

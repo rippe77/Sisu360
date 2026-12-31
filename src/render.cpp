@@ -90,6 +90,8 @@ Job prepare(const FrameData& data, const View& v) {
     const auto& info = data.meta->info;
     require(std::isfinite(v.yaw) && std::isfinite(v.pitch) && std::isfinite(v.roll),
             "invalid angle");
+    require(v.interpolation == "bilinear" || v.interpolation == "cubic",
+            "unknown interpolation");
     Job j{};
     j.bits = v.bits;
     j.width = v.width;
@@ -136,6 +138,7 @@ Job prepare(const FrameData& data, const View& v) {
         require((f.format == AV_PIX_FMT_CUDA) == (data.pic[0]->format == AV_PIX_FMT_CUDA),
                 "inconsistent frame storage");
         j.surface[k] = surface(f);
+        j.surface[k].cubic = v.interpolation == "cubic";
     }
     return j;
 }

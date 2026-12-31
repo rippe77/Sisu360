@@ -79,12 +79,13 @@ def views(args):
         defaults = dict(yaw=0, pitch=0, roll=0, fov=90)
         defaults.update({k: v for k, v in fixed.items() if v is not None})
         rows = [defaults] * args.frames
+    options = {"interpolation": "cubic"} if args.interpolation == "cubic" else {}
     for row in rows:
         angles = {k: row[k] for k in fixed}
         require(all(type(v) in (float, int) and math.isfinite(v) for v in angles.values()),
                 "invalid angle")
         yield row.get("pts"), s.View(args.width, args.height, projection=args.projection,
-                                       stabilization=args.stabilization, **angles)
+                                       stabilization=args.stabilization, **angles, **options)
 
 
 def summarize_error(diff):
@@ -154,6 +155,7 @@ def compare(args):
         sisu360=s.__version__, backend=info.backend, layout=args.layout, proxy=args.proxy,
         width=args.width, height=args.height, projection=args.projection, moving=args.moving,
         stabilization=args.stabilization,
+        pixel_revision=getattr(s, "pixel_revision", None), interpolation=args.interpolation,
         reference_codec=stream["codec_name"], reference_format=stream["pix_fmt"],
         temporal_mae=(float(np.mean([m["temporal"]["mae"] for m in metrics[1:]]))
                       if len(metrics) > 1 else None),
@@ -173,6 +175,7 @@ def main():
     parser.add_argument("--height", type=int, default=360)
     parser.add_argument("--stabilization", default="camera", choices=("camera", "world", "camera_heading", "fpv"))
     parser.add_argument("--moving", action="store_true")
+    parser.add_argument("--interpolation", choices=("bilinear", "cubic"), default="bilinear")
     parser.add_argument("--projection", default="rectilinear",
                         choices=("rectilinear", "panini", "fisheye", "stereographic"))
     for name in ("yaw", "pitch", "roll", "fov"):

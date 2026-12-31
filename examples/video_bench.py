@@ -109,6 +109,8 @@ def run(args, path):
     start = clock()
     timings = []
     image = None
+    interpolation = getattr(args, "interpolation", "bilinear")
+    options = {"interpolation": "cubic"} if interpolation == "cubic" else {}
     with s.open(os.environ["SISU360_ORIGINAL"], backend=args.backend, layout=args.layout,
                 lens=args.lens or "auto", motion=args.stabilization != "camera") as source:
         info = source.info
@@ -123,7 +125,7 @@ def run(args, path):
                 for i in range(args.frames):
                     view = s.View(args.width, args.height, bits=16, yaw=args.yaw + args.step * i,
                                   fov=args.fov, projection=args.projection,
-                                  stabilization=args.stabilization)
+                                  stabilization=args.stabilization, **options)
                     a = clock()
                     frame = source.seek_pts(args.start_pts) if i == 0 else source.next()
                     require(frame is not None, "source ended early")
@@ -157,6 +159,7 @@ def run(args, path):
                 start_pts=args.start_pts, width=args.width, height=args.height,
                 projection=args.projection, stabilization=args.stabilization, fov=args.fov,
                 yaw=args.yaw, step=args.step, video_only=True, decoded=decoded, downloads=downloads,
+                pixel_revision=getattr(s, "pixel_revision", None), interpolation=interpolation,
                 reuse_output=args.reuse_output,
                 decode=summarize(decode), render=summarize(render), write=summarize(write),
                 input_latency=summarize(decode + render + write), output_bytes=path.stat().st_size,
@@ -178,6 +181,7 @@ def main():
     parser.add_argument("--yaw", type=float, default=0)
     parser.add_argument("--step", type=float, default=0)
     parser.add_argument("--fov", type=float, default=90)
+    parser.add_argument("--interpolation", choices=("bilinear", "cubic"), default="bilinear")
     parser.add_argument("--projection", default="stereographic")
     parser.add_argument("--stabilization", default="camera")
     parser.add_argument("--reuse-output", action="store_true",

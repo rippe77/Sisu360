@@ -107,10 +107,12 @@ py::tuple profile_views(const Frame& frame, std::vector<View> views, py::object 
 
 PYBIND11_MODULE(_sisu360,m) {
     m.attr("__version__")=version;
+    m.attr("pixel_revision") = pixel_revision;
     py::class_<View>(m,"View")
-        .def(py::init<int,int,double,double,double,double,std::string,std::string,int>(),
+        .def(py::init<int,int,double,double,double,double,std::string,std::string,int,std::string>(),
              "width"_a=1280,"height"_a=720,"yaw"_a=0,"pitch"_a=0,"roll"_a=0,"fov"_a=90,
-             "projection"_a="rectilinear","stabilization"_a="camera","bits"_a=8);
+             "projection"_a="rectilinear","stabilization"_a="camera","bits"_a=8,
+             "interpolation"_a="bilinear");
     py::class_<Info>(m,"Info")
 #define FIELD(name) .def_readonly(#name,&Info::name)
         FIELD(layout) FIELD(model) FIELD(color) FIELD(calibration) FIELD(backend) FIELD(fallback)

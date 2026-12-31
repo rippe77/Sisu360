@@ -8,11 +8,14 @@
 
 namespace sisu360 {
 inline constexpr char version[] = "0.1.0";
+// Increment when rendering semantics change, independently of the package version.
+inline constexpr int pixel_revision = 1;
 struct View {
     int width=1280, height=720;
     double yaw=0, pitch=0, roll=0, fov=90;
     std::string projection="rectilinear", stabilization="camera";
     int bits=8;
+    std::string interpolation = "bilinear"; // "cubic" applies Catmull-Rom to luma only.
 };
 struct Options {
     std::string layout="auto", backend="cpu", lens="auto";

@@ -47,7 +47,7 @@ void compare(const View& view, const Image& cpu, const Image& gpu) {
     }
     std::sort(errors.begin(), errors.end());
     const auto p99 = errors[(errors.size() * 99 - 1) / 100];
-    std::cout << view.projection << " BGR" << view.bits << " p99=" << p99
+    std::cout << view.projection << " " << view.interpolation << " BGR" << view.bits << " p99=" << p99
               << " max=" << errors.back() << " (8-bit units)\n";
     check(p99 <= 2 && errors.back() <= 8, "GPU projection disagrees with NVDEC + CPU");
 }
@@ -158,11 +158,13 @@ void run(const std::filesystem::path& path) {
     compare(sample, other.render(sample), second.render(sample));
     for (auto projection : {"rectilinear", "panini", "stereographic", "fisheye"}) {
         for (int bits : {8, 16}) {
-            View view{321, 181, 137.3, -17, 7, 130, projection, "camera", bits};
-            const auto gpu =
-                std::async(std::launch::async, [&] { return first.render(view); }).get();
-            compare(view, host.render(view), gpu);
-            check_target(first, host, view, gpu);
+            for (auto filter : {"bilinear", "cubic"}) {
+                View view{321, 181, 137.3, -17, 7, 130, projection, "camera", bits, filter};
+                const auto gpu =
+                    std::async(std::launch::async, [&] { return first.render(view); }).get();
+                compare(view, host.render(view), gpu);
+                check_target(first, host, view, gpu);
+            }
         }
     }
 }

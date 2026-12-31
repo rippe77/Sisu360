@@ -57,6 +57,13 @@ def run(directory, *options, error=None):
     return json.loads(result.stdout)
 
 
+def test_cubic_selection(tmp_path):
+    reference(tmp_path, [46, 47, 48])
+    result = run(tmp_path, "--fov", "5", "--interpolation", "cubic")
+    assert result["interpolation"] == "cubic" and result["pixel_revision"] > 0
+    assert result["mae"] == 0
+
+
 def test_fixed_view_and_local_difference(tmp_path):
     reference(tmp_path, [46, 47, 48], blemish=True)
     stats = run(tmp_path, "--fov", "5")
