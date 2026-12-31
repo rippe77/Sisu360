@@ -4,7 +4,7 @@ Experimental standalone C++20 library for projecting several virtual cameras fro
 
 **Continue development** with the [implementation plan](docs/superpowers/plans/2026-12-31-sisu360.md), [design and compatibility matrix](docs/superpowers/specs/2026-12-31-sisu360.md) and [initial measurements](docs/feasibility.md). See [development evidence](docs/validation.md) for profiling and reference checks.
 
-- Tested on one X4 recording, camera-relative view, bare lenses, original and matched LRV. A static blend uses only lenses that cover the ray after row correction. Experimental stabilization is opt-in. Automatic seam fitting and grading remain open.
+- Tested bare X4 originals and matched LRVs at 30000/1001 and 24/1. [Inventory and exclusions](docs/support.md#x4-evidence) distinguish inspection, motion loading and image tests. A static blend uses only lenses that cover the ray after row correction. Experimental stabilization is opt-in. Automatic seam fitting and grading remain open.
 - Synthetic equirectangular tests cover axes, wrap, poles, seeking and retained frames. MAX EAC is experimental. X3 inspection is limited to metadata and pairing. See [recording evidence](docs/support.md). No capability is production-qualified.
 - CPU projection directly samples YUV420 surfaces. The `nvdec` backend downloads decoded frames. The optional `cuda` backend projects from device memory.
 
@@ -159,11 +159,13 @@ For a 5.6K MAX original use `sisu360.inspect(path)` to check strip geometry, tim
 
 ### Experimental X4 stabilization
 
-Keep the default camera-relative mode for ordinary opens. For the confirmed bare X4 standard 30000/1001 profile, request motion loading with `Options::motion = true` or `sisu360.open(path, lens="bare", motion=True)`. A matching LRV uses the original's IMU and exposure tables. The solver runs once at open. Invalid sensor ranges, incomplete coverage and mismatched clocks raise errors. A retained frame shares the immutable trajectory.
+Keep the default camera-relative mode for ordinary opens. For a confirmed bare X4 standard original at 30000/1001 or exactly 24 fps, request motion loading with `Options::motion = true` or `sisu360.open(path, lens="bare", motion=True)`. A matching LRV uses the original's IMU and exposure tables. The solver runs once at open. Invalid sensor ranges, incomplete coverage and mismatched clocks raise errors. A retained frame shares the immutable trajectory.
 
 Set `View.stabilization` in C++ or pass `stabilization=` to the Python view constructor. `camera` uses camera coordinates without rolling correction. `world` levels against estimated gravity with zero yaw at the first exposed frame. `camera_heading` follows a smoothed horizontal heading. `fpv` removes high-frequency rotation using the raw gyro and retains banking. The latter three modes compensate sensor readout. They currently share the same conservative gravity and initial-heading requirements. Use `--stabilization` in the benchmark and comparison tools to select a matching mode.
 
-`Info.imu` reports a loaded trajectory. Experimental holds remain absent from the advertised capabilities until the X4 lag, horizon, drift, lens timing and visual comparisons are independently verified. An absent rear exposure table uses the common front timing with a warning. A malformed table fails. The assumed 0.5 ms lag needs an X4 measurement.
+`Info.imu` reports a loaded trajectory. Experimental holds remain absent from the advertised capabilities until the X4 lag, horizon, drift, lens timing and visual comparisons are independently verified. An absent rear exposure table uses the common front timing with a warning. A malformed table fails. The assumed 0.5 ms lag needs an X4 measurement. At 24/1, motion requires an explicit bare profile. Inspection advertises no new capability. An explicit profile that conflicts with the accessory flags produces a warning. A proxy with different timing remains ineligible.
+
+Use `python examples/imu_drift.py --lens bare --frames 21 --stride 6` on a local stationary scene with distant features to estimate residual motion. Set `SISU360_ORIGINAL` and optionally `SISU360_PROXY` with `--proxy`. OpenCV and NumPy are required. The report measures rotation relative to the first render. Inspect the accepted fraction and endpoint agreement before interpreting it.
 
 ### Reusable NumPy output
 

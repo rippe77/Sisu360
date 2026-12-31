@@ -1,16 +1,18 @@
 # Development evidence
 
+Sisu360 commit IDs here and in the plan refer to the current history. Earlier measurements and Actions logs predate the license cleanup in `8ee4bfc`. The corresponding source revisions differ only in the license file and direct references to it. Historical wheel hashes and run links describe the original artifacts. Rebuilding these revisions can produce different package bytes.
+
 Keep the [original measurements](feasibility.md) as a separate baseline. These observations concern development builds. A passing row does not qualify an entire camera or replace a legacy workflow.
 
-[Manual run 53045865209](https://github.com/rippe77/Sisu360/actions/runs/53045865209) on `476bbfe` passed MSVC, clang-cl, GCC and Clang, with CUDA compilation on the primary pair. GPU execution ran locally only.
+[Manual run 53045865209](https://github.com/rippe77/Sisu360/actions/runs/53045865209) on `99cc15a` passed MSVC, clang-cl, GCC and Clang, with CUDA compilation on the primary pair. GPU execution ran locally only.
 
-[Manual run 53047351009](https://github.com/rippe77/Sisu360/actions/runs/53047351009) on `511f858` passed the same four hosted jobs. The optional GPU runtime job remained disabled.
+[Manual run 53047351009](https://github.com/rippe77/Sisu360/actions/runs/53047351009) on `51f5a41` passed the same four hosted jobs. The optional GPU runtime job remained disabled.
 
 ## GPU ownership and transfers
 
-[Manual run 53041049429](https://github.com/rippe77/Sisu360/actions/runs/53041049429) on `85b43bf` passed four CPU jobs including optional CUDA compilation on MSVC and GCC. The hosted GPU runtime job was skipped. Local Windows and WSL2 GPU CTests passed on the same laptop with an RTX A1000 6 GB and driver 621.47. See the [toolchain commands](../README.md#optional-nvidia-build).
+[Manual run 53041049429](https://github.com/rippe77/Sisu360/actions/runs/53041049429) on `36dc51e` passed four CPU jobs including optional CUDA compilation on MSVC and GCC. The hosted GPU runtime job was skipped. Local Windows and WSL2 GPU CTests passed on the same laptop with an RTX A1000 6 GB and driver 621.47. See the [toolchain commands](../README.md#optional-nvidia-build).
 
-Using the installed Linux library from the `61b63ca` code, trace a short external C++ consumer with Nsight Systems 2026.5.2 on Debian 13 under WSL2. Run `nsys profile --trace=cuda --sample=none --cpuctxsw=none` once per mode. Use the GPU CTest 512 × 256 H.264 fixture, read 12 sequential frames and request one 320 × 180 BGR8 view each time. For device output allocate one 172,800-byte target before the loop and leave it on the device. Group the SQLite export's `CUPTI_ACTIVITY_KIND_MEMCPY` by direction and size.
+Using the installed Linux library from the `ae08d82` code, trace a short external C++ consumer with Nsight Systems 2026.5.2 on Debian 13 under WSL2. Run `nsys profile --trace=cuda --sample=none --cpuctxsw=none` once per mode. Use the GPU CTest 512 × 256 H.264 fixture, read 12 sequential frames and request one 320 × 180 BGR8 view each time. For device output allocate one 172,800-byte target before the loop and leave it on the device. Group the SQLite export's `CUPTI_ACTIVITY_KIND_MEMCPY` by direction and size.
 
 | Mode | Device to host per frame | Device to device per frame |
 |---|---:|---:|
@@ -24,7 +26,7 @@ Each transfer size above occurred 12 times. Both CUDA modes ran 12 projection ke
 
 The installed SisuCutAI paths for X4 and MAX both selected reframe360 0.6.8 with SHA256 `ff76bc68334ba10d7b613d42dc4c5f96107622d9b78c05555be66a3fcfee10dd`. The binary's exact source revision remains unknown. Results below use this deployed binary through the legacy consumer. The source at fork commit `9695556` is a design reference. No separate upstream performance claim is made.
 
-On Windows, `828232d` recovered the original X4 pair with zero calls to FFmpeg stream discovery during inspection. The original and LRV use different nested capture settings but the same standard submode and capture stamp. The two factory calibration lengths in the reference include an optional trailing number. The parser now rejects shifted values and extra tokens while accepting the trailing field.
+On Windows, `cd332bf` recovered the original X4 pair with zero calls to FFmpeg stream discovery during inspection. The original and LRV use different nested capture settings but the same standard submode and capture stamp. The two factory calibration lengths in the reference include an optional trailing number. The parser now rejects shifted values and extra tokens while accepting the trailing field.
 
 Use `examples/compare.py` with the original 0.4-second [reference settings](feasibility.md#reference-check), bare lens, 12 frames, start PTS 0. Relative PTS matched exactly at 30000/1001. Reduced visual checks of the first frame showed aligned forward views, with the largest differences around fine edges. All values below compare BGR8 to decoded H.264, including encoding and color conversion effects.
 
@@ -37,7 +39,7 @@ This comparison leaves local detail, motion, seam quality, horizon and timing el
 
 ## Initial sustained run
 
-Windows MSVC 19.44 Release, FFmpeg 8.1 and Python 3.13, same laptop and bare X4 pair as the original measurements. In `ffa5f5e` use `examples/bench.py --warmup 30 --frames 300 --json`, with `--pattern moving --width 1920` or `--analysis --width 640`. The latter produces four 640 × 360 images per instant. Each table row summarizes three fresh processes. No additional decode occurred during rendering.
+Windows MSVC 19.44 Release, FFmpeg 8.1 and Python 3.13, same laptop and bare X4 pair as the original measurements. In `6330476` use `examples/bench.py --warmup 30 --frames 300 --json`, with `--pattern moving --width 1920` or `--analysis --width 640`. The latter produces four 640 × 360 images per instant. Each table row summarizes three fresh processes. No additional decode occurred during rendering.
 
 **Confounded baseline.** The default OpenMP settings competed with concurrent compilation. Very high latency and large run-to-run variation preclude an optimization decision from these numbers. Repeat under controlled load and explicit thread counts.
 
@@ -54,7 +56,7 @@ Windows MSVC 19.44 Release, FFmpeg 8.1 and Python 3.13, same laptop and bare X4 
 
 ## Device-resident X4 pass
 
-Repeat the 30 + 300 protocol three times with the Windows `828232d` CUDA build on the same laptop, using device 0, NVCC 12.8.93, architecture 86 and BGR8 NumPy delivery. The earlier CPU results used uncontrolled scheduling. Do not divide these tables to estimate a speedup.
+Repeat the 30 + 300 protocol three times with the Windows `cd332bf` CUDA build on the same laptop, using device 0, NVCC 12.8.93, architecture 86 and BGR8 NumPy delivery. The earlier CPU results used uncontrolled scheduling. Do not divide these tables to estimate a speedup.
 
 | Source | Work | Range of instants/s | Median run p50 / p95 ms | Peak RSS MiB |
 |---|---|---:|---:|---:|
@@ -94,9 +96,9 @@ Check the FPV endpoints on held-out turns before accepting the smoothing window.
 
 ## Experimental X4 holds
 
-**Timing correction.** Through `dda57a0`, `examples/bench.py` opened the motion track and reported the selected hold but omitted the hold when constructing each view. These historical timings and the allocation comparison below used **camera** projection. The paired image comparison and encoded video scripts passed the requested hold independently.
+**Timing correction.** Through `a1782b4`, `examples/bench.py` opened the motion track and reported the selected hold but omitted the hold when constructing each view. These historical timings and the allocation comparison below used **camera** projection. The paired image comparison and encoded video scripts passed the requested hold independently.
 
-The `fe085fa` Windows CUDA wheel ran the same device, bare profile and 30 + 300 protocol as above with `--projection stereographic --stabilization world`. Moving uses a 90° field and one degree of yaw per frame. Four uses 110° and −5° pitch. These are through NumPy, without UI, encoding or audio. Decode counters showed no full input downloads and no extra decode for additional views.
+The `eff063c` Windows CUDA wheel ran the same device, bare profile and 30 + 300 protocol as above with `--projection stereographic --stabilization world`. Moving uses a 90° field and one degree of yaw per frame. Four uses 110° and −5° pitch. These are through NumPy, without UI, encoding or audio. Decode counters showed no full input downloads and no extra decode for additional views.
 
 | Source | Work | Range of instants/s | Median run p50 / p95 ms | Peak RSS MiB |
 |---|---|---:|---:|---:|
@@ -133,20 +135,20 @@ Against the consumer's original MAX export with NVDEC and NVENC, use the same ze
 
 ## Offline CPU wheel rehearsal
 
-With `tests/check_wheel.py`, tested replacement of a local `3205441` build by the `d2faea3` implementation, rollback, removal, clean install and removal in disposable Python 3.13 environments with NumPy 2.6.0. Both wheels were version 0.1.0. Each installation loaded the exact archived extension and wrapper, passed the synthetic sphere and required no Python OpenCV, consumer or reference package. The hashes identify local builds only.
+With `tests/check_wheel.py`, tested replacement of a local `cf53596` build by the `d7981bd` implementation, rollback, removal, clean install and removal in disposable Python 3.13 environments with NumPy 2.6.0. Both wheels were version 0.1.0. Each installation loaded the exact archived extension and wrapper, passed the synthetic sphere and required no Python OpenCV, consumer or reference package. The hashes identify local builds only.
 
 | System | Baseline SHA256 | Replacement SHA256 |
 |---|---|---|
 | Windows MSVC | `244b3b9e9d4e25779189ec58d0f8091dde02c35483fbd212d61f04be6f40c9ac` | `237ee98a1af9f8d235b0bed03e914ceeb60e312b5c3ef3f102434f3a4e87d6e3` |
 | Debian 13 GCC under WSL2 | `293e007cb4969deb66de9b27acece7ed60db4ac68bdb61a51bf2dc355c71dc05` | `d9840f8ac637eacfdcaeb1307f6cdd57b2b96ff60bcbd9e08cdf518cc13e22b2` |
 
-A separate Windows test used a local version-only 0.1.1 fixture based on `525a5e4` to exercise pip upgrade behavior. A deliberately inconsistent version failed the runtime probe and was rolled back to the baseline. This provides no evidence about future published version compatibility.
+A separate Windows test used a local version-only 0.1.1 fixture based on `f1319b7` to exercise pip upgrade behavior. A deliberately inconsistent version failed the runtime probe and was rolled back to the baseline. This provides no evidence about future published version compatibility.
 
 ## Encoded original diagnostic
 
 Run `python examples/video_bench.py --lens bare --rate 30000/1001 --frames 120 --start-pts 0 --step 0.25 --backend cuda --encoder h264_nvenc` with `SISU360_ORIGINAL` set to the confirmed bare X4 original. Use a temporary directory outside the source folder. The 1920 × 1080 stereographic view moves linearly from 0° yaw by 0.25° per frame at 90° FOV with zero pitch and roll. Compare with the consumer's original-only `camera.x4_clip` using the same two linear keys at indices 0 and 120, camera hold, Rec.709, no virtual shutter and no audio. The standalone script sends BGR16 through a pipe, verifies the format, frame count and every PTS, then deletes the temporary MP4. The NVENC settings follow the pinned fork's P6 HQ VBR CQ 18 with a 0.48 bit/pixel/frame ceiling. The deployed binary identifies itself as 0.6.8 and its exact revision is unknown.
 
-Windows, same laptop, native code as in `2bd1196`. Three alternating pairs in order reference first, Sisu360 first, reference first. Some development work was concurrent. The comparison includes a fresh Python process on the Sisu360 side and the legacy tool call from an already running consumer on the other. The legacy tool performed its own verification.
+Windows, same laptop, native code as in `375603e`. Three alternating pairs in order reference first, Sisu360 first, reference first. Some development work was concurrent. The comparison includes a fresh Python process on the Sisu360 side and the legacy tool call from an already running consumer on the other. The legacy tool performed its own verification.
 
 | Path | Wall seconds, in trial order | Median frames/s | Output MiB |
 |---|---|---:|---:|
@@ -174,7 +176,7 @@ Scratch stress checks compared exact outputs from 120 concurrent mixed-depth vie
 
 ### Real X4 repeat
 
-On Windows compare the `2bd1196` CUDA build and the optimized build based on `476bbfe`. The old benchmark used camera-relative projections with motion loaded despite requesting `--stabilization world --projection stereographic`. Use the same confirmed pair, 30 warmup and 300 timed frames, moving at 1080p or four 360p views. Alternate before/after, after/before, before/after in fresh processes. No concurrent builds or media jobs. Each row gives the throughput range and medians across the three p50 and p95 measurements. No full input downloads or extra decodes were detected.
+On Windows compare the `375603e` CUDA build and the optimized build based on `99cc15a`. The old benchmark used camera-relative projections with motion loaded despite requesting `--stabilization world --projection stereographic`. Use the same confirmed pair, 30 warmup and 300 timed frames, moving at 1080p or four 360p views. Alternate before/after, after/before, before/after in fresh processes. No concurrent builds or media jobs. Each row gives the throughput range and medians across the three p50 and p95 measurements. No full input downloads or extra decodes were detected.
 
 | Input and work | Before instants/s | After instants/s | Before p95 ms | After p95 ms | Render p50 ms before → after | Peak process MiB before → after |
 |---|---:|---:|---:|---:|---:|---:|
@@ -187,7 +189,7 @@ The four-view and LRV improvements exceeded the spread, with about 30 MiB extra 
 
 ### Corrected world-view repeat
 
-Run `examples/bench.py` from `977b961` with the same Windows CUDA builds (`2bd1196` and `c4da050`), motion data and paired order as in the camera-relative repeat. Pass `--stabilization world --projection stereographic --warmup 30 --frames 300 --json` and either `--pattern moving --width 1920` or `--analysis --width 640`. Check the decoded track count including warmup (660 or 330), no extra decode, no full input download and completion in every run. Results describe synchronous output to NumPy. Both wheels predate the later X4 gyro fit changes.
+Run `examples/bench.py` from `bd68715` with the same Windows CUDA builds (`375603e` and `72a0ec7`), motion data and paired order as in the camera-relative repeat. Pass `--stabilization world --projection stereographic --warmup 30 --frames 300 --json` and either `--pattern moving --width 1920` or `--analysis --width 640`. Check the decoded track count including warmup (660 or 330), no extra decode, no full input download and completion in every run. Results describe synchronous output to NumPy. Both wheels predate the later X4 gyro fit changes.
 
 | Input and work | Before instants/s | After instants/s | Median run p95 ms before → after | Render p50 ms before → after | Peak process MiB before → after |
 |---|---:|---:|---:|---:|---:|
@@ -214,7 +216,7 @@ Each parity test uses independent NVDEC sources with downloaded CPU or device-re
 
 ## Clean CPU and CUDA replacement trial
 
-Export tracked files from `462be7f` to an empty directory on both systems. Configure, build, run CTest and install `release` and `cuda-release` separately. Use GPU tests with native architecture 86, MSVC 19.44 with NVCC 12.8 on Windows and GCC 14.2 with NVCC 13.1 on Debian 13 under WSL2. Run `tests/check_install.py` against each prefix to require the OpenCV path, the explicitly disabled path and rejection when required but disabled. Build each Python 3.13 wheel from these sources and run the installed sphere and pytest suite. Both CUDA installations passed 152 tests with seven optional skips. The [manual compiler run](https://github.com/rippe77/Sisu360/actions/runs/53049260570) passed four CPU jobs and the optional CUDA compilation steps. GPU execution was local.
+Export tracked files from `01c48c8` to an empty directory on both systems. Configure, build, run CTest and install `release` and `cuda-release` separately. Use GPU tests with native architecture 86, MSVC 19.44 with NVCC 12.8 on Windows and GCC 14.2 with NVCC 13.1 on Debian 13 under WSL2. Run `tests/check_install.py` against each prefix to require the OpenCV path, the explicitly disabled path and rejection when required but disabled. Build each Python 3.13 wheel from these sources and run the installed sphere and pytest suite. Both CUDA installations passed 152 tests with seven optional skips. The [manual compiler run](https://github.com/rippe77/Sisu360/actions/runs/53049260570) passed four CPU jobs and the optional CUDA compilation steps. GPU execution was local.
 
 | System | CPU wheel SHA256 | CUDA wheel SHA256 |
 |---|---|---|
@@ -248,7 +250,7 @@ A local experiment fitted a two-lag recurrence to sensor-axis residuals. The 300
 
 ## Five paired video-only runs
 
-Repeat the [encoded original diagnostic](#encoded-original-diagnostic) with the Windows `a4a6ec6` CUDA build, SisuCutAI `fb62de6` and the same deployed reference. Use the same 120-frame camera-relative X4 shot, 1080p stereographic, 0.25° yaw step, H.264 NVENC and no audio. Alternate execution order, one process at a time, with no builds running. Use a previously accessed source, new process per invocation and no OS cache flush. Each reference time covers the legacy call from a running consumer. Each Sisu360 time includes Python startup and verification.
+Repeat the [encoded original diagnostic](#encoded-original-diagnostic) with the Windows `6cbcb6f` CUDA build, SisuCutAI `fb62de6` and the same deployed reference. Use the same 120-frame camera-relative X4 shot, 1080p stereographic, 0.25° yaw step, H.264 NVENC and no audio. Alternate execution order, one process at a time, with no builds running. Use a previously accessed source, new process per invocation and no OS cache flush. Each reference time covers the legacy call from a running consumer. Each Sisu360 time includes Python startup and verification.
 
 | First | Reference s | Sisu360 s | Saved s | Paired ratio |
 |---|---:|---:|---:|---:|
@@ -264,7 +266,7 @@ Median paired ratio 1.94, range 1.76–2.05. Median saving 5.092 seconds. Peak S
 
 With separate FFmpeg demuxers and decoders, the two X4 lens streams can advance independently until the PTS check. An instrumented Windows trial of four 360p views spent about 14.5 ms per pair submitting packets and 0.83 ms demuxing. Discarding unrelated streams reduced payload delivered by the demuxers from 581 to 290 MiB in 330 instants. It did not consistently improve speed. These counts do not measure disk traffic. With the two decoders overlapping, the median decode interval fell from 15.15 to 7.20 ms. Keep only the overlap on the two-track CUDA path. A single future limits overlap to one request. A deferred launch can still run serially.
 
-Repeat the [corrected world workload](#corrected-world-view-repeat) on Windows MSVC 19.44, CUDA 12.8, driver 621.47, RTX A1000 Laptop 6 GB. Use `examples/bench.py` from `c6e2ec4` with `--backend cuda --lens bare`, one process per run and the original or its verified LRV. Use BGR8, three repetitions in rotated order, 30 warmup and 300 timed instants each. Compare the installed serial `a4a6ec6` build and `c6e2ec4` with and without `--reuse-output`. The LRV uses a single decoder. The latency column gives the median of the three run p95 values.
+Repeat the [corrected world workload](#corrected-world-view-repeat) on Windows MSVC 19.44, CUDA 12.8, driver 621.47, RTX A1000 Laptop 6 GB. Use `examples/bench.py` from `c88194e` with `--backend cuda --lens bare`, one process per run and the original or its verified LRV. Use BGR8, three repetitions in rotated order, 30 warmup and 300 timed instants each. Compare the installed serial `6cbcb6f` build and `c88194e` with and without `--reuse-output`. The LRV uses a single decoder. The latency column gives the median of the three run p95 values.
 
 | Input | Allocation and decode | Instants/s | p95 ms | Peak process MiB |
 |---|---|---:|---:|---:|
@@ -309,3 +311,18 @@ A separate CUDA event run put median 4K host delivery at 13.449 ms fresh,
 6.260 ms reused and 2.030 ms pinned. These short synthetic diagnostics
 motivate an explicit option for large outputs. Host registration needs
 an independent lifetime and resource limit design before use in the library.
+
+## Sequential work and reopened random seeks
+
+For one diagnostic repeat of the Windows four-view world workload above, use `c88194e` without output reuse. Set `OMP_NUM_THREADS=6` and add `--seek-seed 43 --seeks 30`. Each backend gets the same 30 random times. Reopen the source for each seek and include motion loading. Do not clear the OS file cache. Each row includes 30 initial and 300 timed sequential instants followed by 30 separate open, seek and render measurements. Some background build and synthetic work overlapped the last CPU random requests. Recheck under isolated load before interpreting CPU tail latency.
+
+| Source | Backend | Sets/s | Sequential p50 / p95 ms | Peak MiB | Full input downloads during sequential work | Random total p50 / p95 ms | Random open / seek / render p50 ms |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Original | CPU | 4.50 | 213 / 316 | 625 | 0 | 4588 / 7510 | 110 / 4276 / 188 |
+| Original | NVDEC + CPU | 4.23 | 237 / 283 | 622 | 660 | 722 / 1202 | 99 / 453 / 168 |
+| Original | CUDA | 96.68 | 10.00 / 14.32 | 568 | 0 | 431 / 561 | 130 / 308 / 6 |
+| LRV | CPU | 5.98 | 163 / 234 | 78 | 0 | 442 / 502 | 191 / 79 / 160 |
+| LRV | NVDEC + CPU | 6.28 | 162 / 197 | 192 | 330 | 336 / 366 | 135 / 39 / 159 |
+| LRV | CUDA | 637.51 | 1.48 / 2.28 | 216 | 0 | 110 / 317 | 66 / 44 / 3 |
+
+Each original path decoded 694 track frames across the random requests and each LRV path decoded 347, about 11.6 instants per random request. Four renders needed zero additional decodes. Component medians need not sum to the median total. Selection and opening dominate random CUDA delivery. Compare reusing the source, grouping requests by presentation time and bounded sequential lookahead before caching images. A fast preview does not predict random access latency.

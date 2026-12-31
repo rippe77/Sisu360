@@ -5,15 +5,26 @@ This [development evidence](validation.md) applies to observed configurations on
 | Input | Evidence | Still required |
 |---|---|---|
 | Stitched 2:1 equirectangular | Synthetic projection, timing, pixel and installed-consumer tests. Select the layout explicitly for untagged media. | Broader color and metadata fixtures |
-| X4 standard, bare, 30000/1001 | One original and matching LRV on Windows and Linux under WSL2, camera-relative and experimental motion. CPU and CUDA image checks. | Reference and independent quality, lag, seam movement, sustained consumer tests |
-| X4 at 24 fps, accessories, HDR, LOG and other modes | Unqualified | Original pairs, mode-specific timing, optics and color tests |
+| X4 standard, bare, 30000/1001 | 72 motion tracks and 71 matching LRVs on Windows. One pair with image checks on both platforms. CPU and CUDA image checks. | Reference and independent quality, lag, seam movement, sustained consumer tests |
+| X4 standard, bare, 24/1 | Experimental motion, 16 originals and 12 matching LRVs. One pair with image checks on both platforms. | Clock and pose accuracy, additional optics and color checks |
+| X4 accessories, HDR, LOG and other modes | Unqualified | Original pairs, mode-specific timing, optics and color tests |
 | X3 paired original | Footer v3 inspection only. One real 2880 × 2880 pair with submode 12. | Mode identification, LRV, optics, clock, motion, render and quality |
 | X3 packed and companion roles | Synthetic inspection only | Complete original recordings and companions |
 | X4 Air, X5 and X6 | Unverified | Separate native evidence per profile |
-| GoPro MAX original 5.6K | Synthetic equal-angle chart, one real pair of strips and experimental world, heading and FPV on Windows and WSL2 | Sensor lag, independent landmarks, held-out motion and seams |
+| GoPro MAX original 5.6K | Synthetic equal-angle chart, three originals on Windows and one also on WSL2, experimental world, heading and FPV | Sensor lag, independent landmarks, held-out motion and seams |
 | MAX LRV, MAX2 | Unsupported | Independent layout and sensor evidence |
 
 Treat every combination absent from the table as untested. See the [migration guide](migration.md) before trying a new binary or changing a consumer environment.
+
+## X4 evidence
+
+With `a0652f4` on Windows, the installed package opened the original motion track of 88 confirmed bare-lens X4 standard recordings. All used a common shutter table. Seven camera accessory indications disagreed with the physical profile (six at 24 fps). Use explicit `lens="bare"` only with independent confirmation. The flag discrepancy now produces a warning. Duplicate identity, timing, crop or calibration fields fail validation.
+
+Of 88 proposed companions, 83 matched calibration, capture, header timing and initial presentation samples. Motion loading succeeded for each accepted pair. The five rejected LRVs start at the expected tick but are longer than their originals, by one frame at 30000/1001 and by 173, 181, 182 and 187 frames at 24/1. Do not truncate or offset these companions without independent alignment evidence. A successful match still needs full timeline and quality checks.
+
+For one local pair per rate set `SISU360_ORIGINAL`, `SISU360_PROXY`, `SISU360_ORIGINAL_24`, `SISU360_PROXY_24` and `SISU360_TEST_CUDA=1`. Run `python -m pytest -q tests/test_camera_gpu.py`. The start, midpoint and last covered frame each exercise eight directions in four modes, with CPU and GPU projection on NVDEC pictures. The 24/1 pair passed on both Windows and Linux under WSL2. Its clock uses 1000 ticks at 1/24000. The synthetic suite rejects a 24000/1001 recording, a nonintegral cadence and a mismatched exposure table.
+
+In a separate Windows CPU decode versus CUDA check on all 16 originals and 12 accepted proxies at 24/1, each source had three targets, four holds and four directions. All 576 proxy comparisons agreed within one BGR8 code. One original failed with mismatched lens PTS at its final target. A second original showed a maximum difference of 236 codes there. Strict software decoding also reported invalid HEVC data at these tails despite matching stream counts and no packet corruption flags. Both belonged to the group with rejected proxies. Do not treat successful motion initialization or header validation as a complete picture check.
 
 ## X3 inspection
 
