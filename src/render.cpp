@@ -3,6 +3,9 @@
 #include "max.hpp"
 #include "output.hpp"
 #include "project.cuh"
+extern "C" {
+#include <libavutil/pixdesc.h>
+}
 
 #ifdef SISU360_CUDA
 extern "C" {
@@ -49,6 +52,13 @@ Surface surface(const AVFrame& f) {
         s.pitch[k] = f.linesize[k];
     }
     s.full = f.color_range == AVCOL_RANGE_JPEG || format == AV_PIX_FMT_YUVJ420P;
+    // Keep centered sampling for unspecified or unknown locations.
+    int x, y;
+    if (f.chroma_location != AVCHROMA_LOC_UNSPECIFIED &&
+        av_chroma_location_enum_to_pos(&x, &y, f.chroma_location) == 0) {
+        s.chroma_x = float(x) / 256;
+        s.chroma_y = float(y) / 256;
+    }
     if (f.colorspace == AVCOL_SPC_BT470BG || f.colorspace == AVCOL_SPC_SMPTE170M) {
         s.kr = .299f;
         s.kb = .114f;

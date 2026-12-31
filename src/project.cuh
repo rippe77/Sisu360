@@ -45,8 +45,8 @@ S360_HD inline float sample(const Surface& s, int ch, float u, float v, int offs
                             bool wrap) {
     int div = ch ? 2 : 1, plane = ch && s.packed ? 1 : ch;
     width /= div;
-    float x = (u + .5f) / div - .5f;
-    float y = bounded((v + .5f) / div - .5f, 0.f, float(s.height / div - 1));
+    float x = ch ? (u - s.chroma_x) * .5f : u;
+    float y = bounded(ch ? (v - s.chroma_y) * .5f : v, 0.f, float(s.height / div - 1));
     if (!wrap)
         x = bounded(x, 0.f, float(width - 1));
     int ix = int(floorf(x)), iy = int(y);

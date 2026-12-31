@@ -326,3 +326,25 @@ For one diagnostic repeat of the Windows four-view world workload above, use `c8
 | LRV | CUDA | 637.51 | 1.48 / 2.28 | 216 | 0 | 110 / 317 | 66 / 44 / 3 |
 
 Each original path decoded 694 track frames across the random requests and each LRV path decoded 347, about 11.6 instants per random request. Four renders needed zero additional decodes. Component medians need not sum to the median total. Selection and opening dominate random CUDA delivery. Compare reusing the source, grouping requests by presentation time and bounded sequential lookahead before caching images. A fast preview does not predict random access latency.
+
+## Paired repeat with decoder overlap and output reuse
+
+Use the [five-pair video protocol](#five-paired-video-only-runs) and `examples/video_bench.py --reuse-output` with the Windows `a0652f4` CUDA build, the same deployed reframe360 tool and the SisuCutAI `fb62de6` legacy clip call. Each invocation verifies 120 native 1080p camera-relative frames through H.264 NVENC. This is a previously accessed original without an OS cache flush. Keep the slower first pair in the results.
+
+| First | Reference s | Sisu360 s | Saved s | Paired ratio |
+|---|---:|---:|---:|---:|
+| Reference | 13.884 | 8.265 | 5.619 | 1.680 |
+| Sisu360 | 10.478 | 4.363 | 6.115 | 2.402 |
+| Reference | 11.329 | 4.507 | 6.822 | 2.514 |
+| Sisu360 | 10.188 | 4.510 | 5.678 | 2.259 |
+| Reference | 10.843 | 4.456 | 6.387 | 2.433 |
+
+Median paired ratio 2.40, median saving 6.115 seconds. Throughput through verification including startup was 14.52–27.51 fps. The Sisu360 process peaked below 578 MiB. All five runs decoded 240 lens pictures, with no full-picture downloads. An additional paired decode check of all 120 images gave MAE 1.7972, worst frame p95 6, maximum 33 and PSNR 39.91 dB, unchanged at the reported precision. The timed comparison predates chroma siting changes. No audio, stabilization, full consumer edit or independent quality sign-off is included.
+
+## Chroma sample positions
+
+The earlier kernel assumed that the chroma origin was half a luma pixel to the right and down. Six of nine synthetic position tests failed before correction, with a worst BGR8 error of 34 codes on a striped chart. The first sampled frames on both X4 original tracks, the X4 LRV and both MAX strips report left siting. This puts the first chroma sample at (0, 0.5) in luma coordinates.
+
+Run `python -m pytest -q tests/test_chroma.py` with FFmpeg and ffprobe. The independent BT.709 calculation works from decoded YUV, so it excludes encoder quantization. It checks all six H.264 positions and a midstream sequence change, with one BGR8 code of tolerance. Y4M covers JPEG, MPEG-2 and 10-bit unspecified siting. Set `SISU360_TEST_CUDA=1` for both NVDEC paths and additionally `SISU360_TEST_NVENC=1` for the six HEVC Main10 cases. Display conversion and camera grading need separate tests.
+
+Windows MSVC with CUDA 12.8 passed all eleven chroma tests including Main10. Linux GCC under WSL2 with CUDA 13.1 passed ten with Main10 encoding disabled. Both passed the nine local camera tests including host and device comparisons at the first, middle and last covered instants on an X4 pair at each rate and one MAX original.

@@ -152,6 +152,8 @@ struct Track {
                         "corrupt decoded video frame");
                 require(f->best_effort_timestamp!=AV_NOPTS_VALUE,"missing video PTS");
                 f->pts=f->best_effort_timestamp;
+                if (f->chroma_location == AVCHROMA_LOC_UNSPECIFIED)
+                    f->chroma_location = stream->codecpar->chroma_location;
                 require(f->pts > previous, "non-increasing video PTS");
                 require(f->duration >= 0, "negative frame duration");
                 previous = f->pts;

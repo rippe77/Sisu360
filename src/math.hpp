@@ -36,6 +36,8 @@ struct Surface {
     int pitch[3]{}, width=0,height=0,depth=8;
     bool packed=false, full=false;
     float kr=.2126f,kb=.0722f;
+    // Chroma origin relative to the first luma sample, in luma pixels.
+    float chroma_x=.5f, chroma_y=.5f;
 };
 struct Job {
     Surface surface[2];
