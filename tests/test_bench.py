@@ -71,6 +71,26 @@ def test_analysis_and_partial_sample(command):
     assert result["output_bytes_per_frame"] == 4 * 96 * 54 * 3
 
 
+def test_reuse_output(command):
+    result = stats(command, "--warmup", "0", "--frames", "4", "--analysis", "--bits", "16",
+                   "--pattern", "moving", "--reuse-output", "--seek-seed", "0", "--seeks", "3")
+    assert result["reuse_output"] is True and result["decoded"] == 4
+    assert result["seeks"]["render_decodes"] == 0
+
+
+def test_reuse_one_array_per_view():
+    sample = runpy.run_path(str(BENCH))["sample"]
+    first = [object(), object()]
+    writes = []
+    frame = SimpleNamespace(render_views=lambda views: first,
+                            render_into=lambda view, out: writes.append((view, out)))
+    src = SimpleNamespace(decoded=1, next=lambda: frame)
+    outputs = []
+    sample(src, [0, 90], outputs=outputs)
+    sample(src, [1, 91], outputs=outputs)
+    assert writes == [(1, first[0]), (91, first[1])]
+
+
 def test_gpu_profile_requires_cuda(command):
     run = subprocess.run([*command, "--gpu-profile", "--json"], capture_output=True, text=True)
     assert run.returncode and not run.stdout
@@ -110,7 +130,21 @@ def test_gpu_profile(tmp_path, dual):
             np.testing.assert_array_equal(actual, expected)
         assert src.downloads == 0 and src.decoded == 1
 
+    targets = [np.empty_like(image) for image in images]
+    for view, out, expected in zip(views, targets, images, strict=True):
+        frame.render_into(view, out)
+        np.testing.assert_array_equal(out, expected)
+        out.fill(0)
+    reused, _ = frame._profile_views(views, targets)
+    for actual, out, expected in zip(reused, targets, images, strict=True):
+        assert actual is out
+        np.testing.assert_array_equal(actual, expected)
+    with pytest.raises(ValueError, match="distinct"):
+        frame._profile_views([views[0]] * 2, [targets[0]] * 2)
+
     cmd = [sys.executable, str(BENCH), str(clip), "--layout", layout, "--lens", lens_name]
+    if dual:
+        cmd.append("--reuse-output")
     result = stats(cmd, "--gpu-profile", "--backend", "cuda", "--frames", "3", "--warmup", "1",
                    "--analysis", "--pattern", "moving", "--width", "99", "--bits", "16",
                    "--seek-seed", "77", "--seeks", "2")

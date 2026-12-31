@@ -52,13 +52,45 @@ py::array render(const Frame& frame, View view) {
     return render_image(view, [&](auto... target) { frame.render_into(view, target...); });
 }
 
+void write_output(const View& view, py::array& out, auto project) {
+    const auto stride = row_size(view);
+    const bool type_ok = view.bits == 8 ? py::isinstance<py::array_t<uint8_t>>(out)
+                                        : py::isinstance<py::array_t<uint16_t>>(out);
+    if (!type_ok || out.ndim() != 3 || out.shape(0) != view.height || out.shape(1) != view.width ||
+        out.shape(2) != 3 || !out.writeable() || !out.owndata() ||
+        !(out.flags() & py::array::c_style))
+        throw std::invalid_argument("expected an owning, writable, C-contiguous HxWx3 array "
+                                    "with matching native uint8 or uint16 depth");
+    // Prevent Python threads from forcibly resizing the caller's array
+    // during the write. Fresh, private images still release the GIL.
+    project(out.mutable_data(), stride, stride * view.height);
+}
+
+void render_into(const Frame& frame, View view, py::array out) {
+    write_output(view, out, [&](auto... target) { frame.render_into(view, target...); });
+}
+
 #ifdef SISU360_CUDA
-py::tuple profile_views(const Frame& frame, std::vector<View> views) {
+py::tuple profile_views(const Frame& frame, std::vector<View> views, py::object targets) {
     GpuProfile profile;
     py::list images;
+    if (!targets.is_none() && py::len(targets) != views.size())
+        throw std::invalid_argument("need one target per view");
     for (const auto& view : views) {
-        images.append(
-            render_image(view, [&](auto... target) { profile.render(frame, view, target...); }));
+        auto project = [&](auto... target) { profile.render(frame, view, target...); };
+        if (targets.is_none()) {
+            images.append(render_image(view, project));
+        } else {
+            py::object item = targets[py::int_(images.size())];
+            if (!py::isinstance<py::array>(item))
+                throw std::invalid_argument("expected a NumPy array");
+            for (auto previous : images)
+                if (previous.is(item))
+                    throw std::invalid_argument("each view needs a distinct output");
+            auto target = py::reinterpret_borrow<py::array>(item);
+            write_output(view, target, project);
+            images.append(target);
+        }
     }
     py::dict stats("kernel_ms"_a = profile.kernel_ms, "lens_flag_ms"_a = profile.lens_flag_ms,
                    "output_ms"_a = profile.output_ms, "output_bytes"_a = profile.output_bytes,
@@ -93,8 +125,12 @@ PYBIND11_MODULE(_sisu360,m) {
         .def_property_readonly("seconds",&Frame::seconds)
         .def_property_readonly("time_base",[](const Frame& f){return py::make_tuple(f.info().num,f.info().den);})
         .def("render",&render)
+        .def("render_into", &render_into, "view"_a, "out"_a.noconvert(),
+             "Write to an exclusive, writable, owning, C-contiguous HxWx3 NumPy array. "
+             "Use native uint8 or uint16 matching the view. This operation holds the GIL. "
+             "Keep the array private until return and discard its contents on failure.")
 #ifdef SISU360_CUDA
-        .def("_profile_views", &profile_views)
+        .def("_profile_views", &profile_views, "views"_a, "targets"_a = py::none())
 #endif
         .def("render_views",[](const Frame& f,std::vector<View> views){
             py::list result;
