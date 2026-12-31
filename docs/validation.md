@@ -348,3 +348,36 @@ The earlier kernel assumed that the chroma origin was half a luma pixel to the r
 Run `python -m pytest -q tests/test_chroma.py` with FFmpeg and ffprobe. The independent BT.709 calculation works from decoded YUV, so it excludes encoder quantization. It checks all six H.264 positions and a midstream sequence change, with one BGR8 code of tolerance. Y4M covers JPEG, MPEG-2 and 10-bit unspecified siting. Set `SISU360_TEST_CUDA=1` for both NVDEC paths and additionally `SISU360_TEST_NVENC=1` for the six HEVC Main10 cases. Display conversion and camera grading need separate tests.
 
 Windows MSVC with CUDA 12.8 passed all eleven chroma tests including Main10. Linux GCC under WSL2 with CUDA 13.1 passed ten with Main10 encoding disabled. Both passed the nine local camera tests including host and device comparisons at the first, middle and last covered instants on an X4 pair at each rate and one MAX original.
+
+## Post-correction video comparison
+
+Repeat the [same five pairs](#paired-repeat-with-decoder-overlap-and-output-reuse) with Windows CUDA `31c665b` and SisuCutAI `58c5b47`. Keep the camera-relative trajectory, 120 original frames at 30000/1001, 1080p H.264 NVENC and output reuse. Alternate order on a previously accessed source. Include startup and verification.
+
+| First | Reference s | Sisu360 s | Saved s | Paired ratio |
+|---|---:|---:|---:|---:|
+| Reference | 15.439 | 4.818 | 10.621 | 3.204 |
+| Sisu360 | 11.295 | 4.496 | 6.799 | 2.512 |
+| Reference | 10.325 | 4.471 | 5.854 | 2.309 |
+| Sisu360 | 13.357 | 4.723 | 8.634 | 2.828 |
+| Reference | 14.604 | 4.434 | 10.170 | 3.294 |
+
+Median paired ratio 2.83, median saving 8.634 seconds. Sisu360 delivered 24.91–27.06 fps through verification and used less than 578 MiB peak parent RSS. All five runs reported 240 lens pictures and zero full-input downloads. Reference timings varied substantially. The Sisu360 times overlap those before the correction, so the change in ratios cannot establish a performance gain from chroma handling.
+
+An additional verification pair gave BGR8 MAE 1.7964, worst frame p95 6 codes, maximum 31 and PSNR 39.92 dB. The minimum per-frame correlation sampled every 23rd channel value was 0.99234. This is a relative check against encoded reference frames. It does not qualify audio, motion compensation, a full edit or absolute quality.
+
+## Moving seam and wrap comparisons
+
+Use Windows `31c665b` with the same X4 original and deployed reframe360 tool. Compare direct CUDA output with decoded 640 × 360 NVENC reference clips at 90° stereographic FOV, pitch and roll zero. In `examples/compare.py`, use `--moving` and `SISU360_VIEWS` for 60 consecutive frames from PTS 0. Increase yaw by 0.25° per frame and wrap to [−180°, 180°). Use linear reference keys. The tile statistic is the highest mean absolute error across frames and a 4 × 4 grid. The temporal statistic compares successive changes, excluding the first frame.
+
+| Hold | Initial yaw | MAE | Worst frame p95 | Peak | Worst tile | Temporal MAE | Worst temporal p95 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Camera | 82.5° | 2.749 | 8 | 51 | 4.33 | 3.645 | 11 |
+| Camera | −97.5° | 2.928 | 9 | 84 | 6.62 | 3.946 | 12 |
+| Camera | 172.5° | 2.368 | 7 | 50 | 4.06 | 3.133 | 9 |
+| World | 82.5° | 6.935 | 31 | 146 | 17.74 | 9.970 | 44 |
+| World | −97.5° | 5.708 | 24 | 146 | 15.61 | 8.176 | 34 |
+| World | 172.5° | 5.839 | 29 | 174 | 18.17 | 8.334 | 42 |
+
+On a second X4 original at 24/1, compare three fixed forward views of 12 frames starting at frame indices 0, 24 and 72. Camera-relative MAE was 1.981, 1.891 and 1.917 with worst frame p95 6 across all three. World MAE was 6.200, 5.804 and 6.048 with worst frame p95 27 and a peak of 200. Neither comparison establishes which renderer is closer to physical motion.
+
+For the 30000/1001 pair, running `examples/imu_drift.py --backend cuda --lens bare --frames 41 --stride 6` from the start and again over the last 241 frames yielded 0/40 and 4/40 accepted intervals on both the original and LRV. This cannot measure cumulative drift. Keep the tests for motion consistency and endpoint closure. Seek stationary landmarks on a different recording.
