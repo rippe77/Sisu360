@@ -97,11 +97,28 @@ def test_bad_companion(pair):
     original, proxy = pair
     append_camera(original)
     base = proxy.read_bytes()
-    for change in ({24: 123457}, {2: "Insta360 X5"}, {24: None}):
+    for change in ({24: 123457}, {2: "Insta360 X5"}, {24: None}, {26: fields({1: 2})}):
         proxy.write_bytes(base + trailer(metadata(change)))
         for action in (s.inspect, s.open):
             with pytest.raises(ValueError, match="proxy"):
                 action(original, proxy=proxy)
+
+
+def test_factory_flag_and_proxy_mode(pair):
+    original, proxy = pair
+    compact = "_".join(map(str, [2] + ([1, 90, 90, 90, 90] + [0] * 11 + [360, 180, 0]) * 2))
+    base = original.read_bytes()
+    append_camera(proxy, {26: fields({1: 0, 2: 99})})
+    for key, text in [(54, compact), (111, "_".join(map(str, [2] + (
+            [1, 90, 90, 90, 90] + [0] * 19 + [360, 180, 0]) * 2)))]:
+        for tail in ("", "_123456"):
+            original.write_bytes(base + trailer(metadata({key: text + tail, 26: fields({1: 0, 2: 12})})))
+            assert s.inspect(original).calibration == ("factory19" if key == 54 else "factory27")
+            assert s.inspect(original, proxy=proxy).proxy
+        for bad in (text + "_1_2", text.replace("_90", "_bad", 1), text + "_nan", text + "_"):
+            original.write_bytes(base + trailer(metadata({key: bad})))
+            with pytest.raises(ValueError):
+                s.inspect(original)
 
 
 def test_invalid_metadata(pair):

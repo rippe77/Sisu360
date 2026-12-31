@@ -77,15 +77,16 @@ std::vector<uint8_t> header(const std::filesystem::path& path) {
 }
 std::vector<float> numbers(std::string_view s) {
     std::vector<float> result;
+    require(!s.empty() && s.back() != '_', "empty calibration field");
     while(!s.empty()) {
         auto end=s.find('_');
         auto part=s.substr(0,end);
         float x;
         auto r=std::from_chars(part.data(),part.data()+part.size(),x);
-        if (r.ec==std::errc{} && r.ptr==part.data()+part.size()) {
-            require(std::isfinite(x),"nonfinite calibration");
-            result.push_back(x);
-        }
+        require(r.ec == std::errc{} && r.ptr == part.data() + part.size() && std::isfinite(x),
+                "invalid calibration number");
+        require(result.size() < 56, "excessive calibration data");
+        result.push_back(x);
         if(end==s.npos) break;
         s.remove_prefix(end+1);
     }
@@ -131,8 +132,9 @@ bool insta(Metadata& m,const std::filesystem::path& path,const Options& opt) {
     require(f.number[80] == 1 || f.number[80] == 2, "unknown lens track order");
     if(i.proxy) {
         Fields p(header(opt.proxy));
+        const auto proxy_mode = message(p.text[26]);
         require(f.number[24] && f.number[24]==p.number[24] && i.model==p.text[2] &&
-                f.text[26] == p.text[26], "proxy capture mismatch");
+                proxy_mode.number.contains(1) && proxy_mode.number.at(1) == mode.number.at(1), "proxy capture mismatch");
     }
     m.front=f.number[80]==2?0:1;
     auto setting=f.number[68], detected=f.number[104];
@@ -141,10 +143,13 @@ bool insta(Metadata& m,const std::filesystem::path& path,const Options& opt) {
     if(opt.lens!="auto") covered=opt.lens!="bare";
     i.lens=covered?"covered":"bare";
     float cover=covered?(i.model=="Insta360 X4"?1.015f:i.model=="Insta360 X5"?1.024f:1.0225f):1.f;
-    auto nums=numbers(f.text[111]);
-    bool compact=nums.size()<55;
-    if(compact) nums=numbers(f.text[54]);
-    require(nums.size()==(compact?39:55) && nums[0]==2,"missing dual-lens factory calibration");
+    // A lens count, two complete coefficient sets, and an optional trailing
+    // factory flag. A corrupt long form must never shift or replace coefficients.
+    const bool compact = !f.text.contains(111);
+    const auto nums = numbers(f.text[compact ? 54 : 111]);
+    const size_t count = compact ? 39 : 55;
+    require((nums.size() == count || nums.size() == count + 1) && nums[0] == 2,
+            "missing dual-lens factory calibration");
     i.calibration=compact?"factory19":"factory27";
     auto& w=f.text[27];
     Fields window = message(w);

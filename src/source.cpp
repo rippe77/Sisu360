@@ -284,6 +284,7 @@ struct Source::Impl {
         if (!(i.fps > 0)) i.fps = av_q2d(s->avg_frame_rate);
         require(std::isfinite(i.fps) && i.fps>0,"unknown frame rate");
         i.duration = end_of(s) ? s->duration * av_q2d(s->time_base) : 0;
+        bool native_profile = true;
         if (insta(*m,path,opt)) {
             require((i.tracks==2 && i.width==i.height) || (i.tracks==1 && i.width==2*i.height),"unknown native lens layout");
             if (i.proxy) {
@@ -291,6 +292,7 @@ struct Source::Impl {
                 int n=original.inspect(path,0,true);
                 i.stream_probes += original.probed;
                 auto o=original.stream;
+                native_profile = o->codecpar->width == 3840 && o->codecpar->codec_id == AV_CODEC_ID_HEVC;
                 require(n==2 && o->codecpar->width>0 && o->codecpar->width==o->codecpar->height && i.tracks==1 &&
                         o->nb_frames>0 && o->nb_frames==s->nb_frames &&
                         av_cmp_q(o->time_base,s->time_base)==0 && start_of(o)==i.start_pts &&
@@ -346,7 +348,7 @@ struct Source::Impl {
         } else if (i.layout == "max_eac") {
             i.warnings.emplace_back("Experimental MAX strip layout. Model and orientation unverified.");
         } else {
-            const bool known = i.model == "Insta360 X4" && i.mode == "standard" && i.lens == "bare" &&
+            const bool known = native_profile && i.model == "Insta360 X4" && i.mode == "standard" && i.lens == "bare" &&
                                ((i.proxy && i.width == 1664 && s->codecpar->codec_id == AV_CODEC_ID_H264) ||
                                 (i.tracks == 2 && i.width == 3840 && s->codecpar->codec_id == AV_CODEC_ID_HEVC)) &&
                                av_cmp_q(s->avg_frame_rate, AVRational{30000, 1001}) == 0;
