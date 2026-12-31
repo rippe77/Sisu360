@@ -1,4 +1,5 @@
 #include "detail.hpp"
+#include "legacy.hpp"
 #include "motion.hpp"
 #include "max.hpp"
 #include <algorithm>
@@ -259,6 +260,69 @@ std::array<Sample, 2> sample_clocks(Track& track, int count) {
     }
     return samples;
 }
+
+std::string_view legacy_clock(const Track& track) {
+    const auto* s = track.stream;
+    const auto* p = s->codecpar;
+    const auto* creation = av_dict_get(track.format->metadata, "creation_time", nullptr, 0);
+    require(p->width > 0 && p->width <= 16384 && p->height > 0 && p->height <= 16384 &&
+                s->start_time != AV_NOPTS_VALUE && s->duration > 0 && s->nb_frames > 0 &&
+                s->avg_frame_rate.num > 0 && s->avg_frame_rate.den > 0 &&
+                creation && creation->value && *creation->value,
+            "incomplete legacy stream identity");
+    return creation->value;
+}
+
+void inspect_legacy(Info& info, const std::filesystem::path& path, const Options& opt,
+                    Track& selected) {
+    require(opt.layout == "auto" || opt.layout == info.layout, "layout mismatch");
+    require(info.tracks == 1, "ambiguous legacy stream selection");
+    Track original;
+    if (info.proxy) {
+        require(original.inspect(path, 0, true) == 1, "ambiguous legacy original");
+        info.stream_probes += original.probed;
+    }
+    Track& primary = info.proxy ? original : selected;
+    const auto creation = legacy_clock(primary);
+    const auto* s = primary.stream;
+    const auto* p = s->codecpar;
+    const bool split = p->width == p->height;
+    require(split || p->width == 2 * p->height, "invalid legacy projection shape");
+    const auto pts = sample_clocks(primary, 1)[0];
+    require(pts.front() == s->start_time, "legacy clock origin mismatch");
+    const auto compare = [&](Track& other, bool proxy) {
+        const auto* t = other.stream;
+        const auto* q = t->codecpar;
+        require(legacy_clock(other) == creation &&
+                    av_cmp_q(s->time_base, t->time_base) == 0 &&
+                    av_cmp_q(s->avg_frame_rate, t->avg_frame_rate) == 0 &&
+                    s->start_time == t->start_time && s->duration == t->duration &&
+                    s->nb_frames == t->nb_frames && pts == sample_clocks(other, 1)[0],
+                "legacy capture clock mismatch");
+        if (proxy)
+            require(q->width == 2 * q->height && q->height < p->height,
+                    "invalid legacy proxy shape");
+        else
+            require(p->width == q->width && p->height == q->height && p->codec_id == q->codec_id,
+                    "legacy lens streams differ");
+    };
+    if (split) {
+        Track rear;
+        require(rear.inspect(legacy::secondary(path), 0, true) == 1, "ambiguous secondary lens");
+        info.stream_probes += rear.probed;
+        compare(rear, false);
+        if (!info.proxy)
+            info.tracks = 2;
+    }
+    if (info.proxy) {
+        legacy::check_proxy_name(path, opt.proxy, split);
+        compare(selected, true);
+    }
+    info.warnings.emplace_back("X3 inspection only. Initial timing sampled. "
+                               "Optics, motion and rendering unverified.");
+    if (p->height == 1472 && av_q2d(s->avg_frame_rate) >= 99)
+        info.warnings.emplace_back("X3 3K high frame rate. A lens may lag by one frame.");
+}
 }
 
 struct Source::Impl {
@@ -290,6 +354,11 @@ struct Source::Impl {
         i.duration = end_of(s) ? s->duration * av_q2d(s->time_base) : 0;
         bool native_profile = true;
         if (insta(*m,path,opt)) {
+            if (i.model == "Insta360 X3") {
+                require(headers_only, "X3 is inspection-only");
+                inspect_legacy(i, path, opt, tracks[0]);
+                return;
+            }
             require((i.tracks==2 && i.width==i.height) || (i.tracks==1 && i.width==2*i.height),"unknown native lens layout");
             if (i.proxy) {
                 Track original;

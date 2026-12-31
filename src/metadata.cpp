@@ -1,10 +1,12 @@
 // Camera conventions and optical model adapted from reframe360.
 #include "detail.hpp"
+#include "legacy.hpp"
 #include "motion.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cstring>
 #include <fstream>
+#include <initializer_list>
 #include <map>
 #include <span>
 extern "C" {
@@ -35,10 +37,16 @@ struct Fields {
     std::map<uint64_t,uint64_t> number;
     std::map<uint64_t,std::string> text;
     std::map<uint64_t, double> real;
-    explicit Fields(Bytes b) {
+    explicit Fields(Bytes b, std::initializer_list<uint64_t> singular = {}) {
+        std::vector<uint64_t> seen;
         while (!b.empty()) {
             auto tag=varint(b), id=tag>>3;
             require(id != 0 && id < (1u << 29), "invalid metadata field");
+            if (std::find(singular.begin(), singular.end(), id) != singular.end()) {
+                require(std::find(seen.begin(), seen.end(), id) == seen.end(),
+                        "ambiguous camera metadata field");
+                seen.push_back(id);
+            }
             if (!(tag&7)) {number[id]=varint(b);continue;}
             size_t n=0;
             switch(tag&7) {
@@ -54,14 +62,18 @@ struct Fields {
         }
     }
 };
-std::vector<uint8_t> header(std::ifstream& in, MotionInput* motion = nullptr) {
+std::vector<uint8_t> header(std::ifstream& in, MotionInput* motion = nullptr, bool* old = nullptr) {
     auto end=in.tellg();
     if (end<78) return {};
     std::array<uint8_t,78> foot;
     in.seekg(-78,std::ios::end);
     require(bool(in.read(reinterpret_cast<char*>(foot.data()),78)),"cannot read footer");
-    if (std::memcmp(foot.data()+46,"8db42d694ccc418790edff439fe026bf",32) != 0) return {};
-    require(!foot[1],"legacy Insta360 trailer unsupported");
+    if (std::memcmp(foot.data()+46,insta_magic.data(),insta_magic.size()) != 0) return {};
+    if (foot[1]) {
+        require(old && !motion, "legacy Insta360 trailer unsupported");
+        *old = true;
+        return legacy::header(in, end, read<uint32_t>(foot, 38), read<uint32_t>(foot, 42));
+    }
     auto total=read<uint32_t>(foot,38), n=read<uint32_t>(foot,2);
     require(total<=end && total>=78 && n<=total-78 && n<=65536 && n%10==0,"invalid camera directory");
     std::vector<uint8_t> dir(n);
@@ -98,9 +110,9 @@ std::vector<uint8_t> header(std::ifstream& in, MotionInput* motion = nullptr) {
             "short camera metadata");
     return data;
 }
-std::vector<uint8_t> header(const std::filesystem::path& path) {
+std::vector<uint8_t> header(const std::filesystem::path& path, bool* old = nullptr) {
     std::ifstream in(path, std::ios::binary | std::ios::ate);
-    return header(in);
+    return header(in, nullptr, old);
 }
 std::vector<float> numbers(std::string_view s) {
     std::vector<float> result;
@@ -140,8 +152,31 @@ std::string calibration_id(const std::string& coefficients, const std::string& c
     return result;
 }
 
-Fields message(const std::string& data) {
-    return Fields(Bytes(reinterpret_cast<const uint8_t*>(data.data()), data.size()));
+Fields message(const std::string& data, std::initializer_list<uint64_t> singular = {}) {
+    return Fields(Bytes(reinterpret_cast<const uint8_t*>(data.data()), data.size()), singular);
+}
+
+struct LegacyIdentity {
+    uint64_t stamp;
+    std::string mode, color;
+};
+
+LegacyIdentity legacy_identity(Bytes data) {
+    Fields f(data, {2, 22, 24, 26, 27});
+    require(f.text[2] == "Insta360 X3" && f.number[24], "unverified legacy capture");
+    const auto submode = message(f.text[26], {1});
+    require(submode.number.contains(1), "missing legacy mode");
+    auto crop = message(f.text[27], {3, 4});
+    require(crop.number[3] && crop.number[3] <= 65536 && crop.number[3] == crop.number[4],
+            "unknown or partial legacy sensor window");
+    std::string mode;
+    switch (submode.number.at(1)) {
+    case 0: mode = "standard"; break;
+    case 6: mode = "active_hdr"; break;
+    case 12: mode = "unverified_12"; break;
+    default: throw std::invalid_argument("unsupported legacy capture mode");
+    }
+    return {f.number[24], mode, f.text[22]};
 }
 }
 
@@ -164,8 +199,26 @@ std::shared_ptr<const X4Motion> read_x4_motion(const std::filesystem::path& path
 }
 
 bool insta(Metadata& m,const std::filesystem::path& path,const Options& opt) {
-    auto data=header(path);
+    bool old = false;
+    auto data=header(path, &old);
     if(data.empty()) return false;
+    if (old) {
+        legacy::primary_name(path);
+        const auto id = legacy_identity(data);
+        if (m.info.proxy) {
+            bool old_proxy = false;
+            const auto payload = header(opt.proxy, &old_proxy);
+            require(old_proxy, "legacy proxy metadata missing");
+            const auto proxy = legacy_identity(payload);
+            require(proxy.stamp == id.stamp && proxy.mode == id.mode, "legacy proxy capture mismatch");
+        }
+        m.info.layout = "insta";
+        m.info.model = "Insta360 X3";
+        m.info.mode = id.mode;
+        m.info.color = id.color;
+        m.info.lens = "unknown";
+        return true;
+    }
     Fields f(data);
     auto& i=m.info;
     i.layout="insta";i.model=f.text[2];i.color=f.text[22];

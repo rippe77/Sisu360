@@ -5,7 +5,7 @@ Experimental standalone C++20 library for projecting several virtual cameras fro
 **Continue development** with the [implementation plan](docs/superpowers/plans/2026-12-31-sisu360.md), [design and compatibility matrix](docs/superpowers/specs/2026-12-31-sisu360.md) and [initial measurements](docs/feasibility.md). See [development evidence](docs/validation.md) for profiling and reference checks.
 
 - Tested on one X4 recording, camera-relative view, bare lenses, original and matched LRV. A static blend uses only lenses that cover the ray after row correction. Experimental stabilization is opt-in. Automatic seam fitting and grading remain open.
-- Synthetic equirectangular tests cover axes, wrap, poles, seeking and retained frames. MAX EAC is experimental. Other Insta360 models still need original recordings. No capability is production-qualified.
+- Synthetic equirectangular tests cover axes, wrap, poles, seeking and retained frames. MAX EAC is experimental. X3 inspection is limited to metadata and pairing. See [recording evidence](docs/support.md). No capability is production-qualified.
 - CPU projection directly samples YUV420 surfaces. The `nvdec` backend downloads decoded frames. The optional `cuda` backend projects from device memory.
 
 ## Build and install
