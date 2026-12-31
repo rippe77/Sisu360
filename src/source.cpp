@@ -1,5 +1,6 @@
 #include "detail.hpp"
 #include "motion.hpp"
+#include "max.hpp"
 #include <algorithm>
 #include <array>
 #include <limits>
@@ -74,6 +75,7 @@ struct Track {
         check(avformat_open_input(&format,reinterpret_cast<const char*>(filename.c_str()),nullptr,nullptr),"open media");
         // The MOV demuxer can defer MPEG-4 dimensions to bitstream parsing.
         // Let FFmpeg probe only incomplete headers during public inspection.
+        // MAX candidates need pixel type and color information from HEVC.
         probed = !headers_only;
         for (unsigned j = 0; j < format->nb_streams; ++j) {
             const auto* video = format->streams[j];
@@ -81,6 +83,7 @@ struct Track {
             if (p->codec_type == AVMEDIA_TYPE_VIDEO &&
                 !(video->disposition & AV_DISPOSITION_ATTACHED_PIC) &&
                 (!p->width || !p->height ||
+                 (p->codec_id == AV_CODEC_ID_HEVC && p->width == 4096 && p->height == 1344) ||
                  (!video->avg_frame_rate.num && !video->r_frame_rate.num)))
                 probed = true;
         }
@@ -320,11 +323,7 @@ struct Source::Impl {
         } else {
             require(!i.proxy,"proxy requires verified original calibration");
             if (i.tracks==2 && i.width==4096 && i.height==1344 && s->codecpar->codec_id==AV_CODEC_ID_HEVC) {
-                bool gpmf=false;
-                for (unsigned j=0;j<tracks[0].format->nb_streams;++j)
-                    gpmf |= tracks[0].format->streams[j]->codecpar->codec_tag==MKTAG('g','p','m','d');
-                require(gpmf,"MAX recording missing GPMF");
-                i.layout="max_eac"; i.model="GoPro MAX";
+                i.layout="max_eac";
             } else {
                 bool spherical = equirectangular(*s->codecpar);
                 require(i.tracks==1 && i.width==2*i.height && (opt.layout=="equirect" || spherical),"unrecognized recording (explicit equirect required for untagged 2:1)");
@@ -347,7 +346,12 @@ struct Source::Impl {
             i.mode = "stitched";
             i.capabilities.emplace_back("camera");
         } else if (i.layout == "max_eac") {
-            i.warnings.emplace_back("Experimental MAX strip layout. Model and orientation unverified.");
+            validate_max(*tracks[0].format, *s, *tracks[1].stream);
+            if (!headers_only)
+                check(av_seek_frame(tracks[0].format, s->index, i.start_pts, AVSEEK_FLAG_BACKWARD),
+                      "rewind MAX strip");
+            i.model = "GoPro MAX";
+            i.warnings.emplace_back("Experimental MAX layout. Only initial metadata checked. Orientation unverified.");
         } else {
             const bool known = native_profile && i.model == "Insta360 X4" && i.mode == "standard" && i.lens == "bare" &&
                                ((i.proxy && i.width == 1664 && s->codecpar->codec_id == AV_CODEC_ID_H264) ||

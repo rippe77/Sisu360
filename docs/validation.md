@@ -58,3 +58,9 @@ Repeat the 30 + 300 protocol three times with the Windows `828232d` CUDA build o
 | LRV | Four | 219.52–266.93 | 4.10 / 4.85 | 179 |
 
 On the original, median decode latency was about 16 ms. Rendering and delivering one moving 1080p view or four 360p views took about 6 to 8 ms. The worst run's p95 reached 35.04 ms for moving and 34.86 ms for four views. These misses of the 33.3 ms budget warrant further work. No rendering step triggered another decode. With `--seek-seed 1234 --seeks 30 --analysis --width 640` the p50/p95 including reopen, selection and delivery were 498/878 ms on original and 97/207 ms on LRV. Reopening does not evict OS caches. Prefer sequential reads after a cut and reuse an instant when only the view changes. These measurements exclude encoding, audio, stabilization and application delivery.
+
+## Original MAX strip validation
+
+An independent lossless HEVC chart checks six faces including local axes, 12 edges, eight corners and the duplicate columns at either end of the outer-face overlaps in both limited and full BT.709 range. The reader checks the first GPMF device and its attitude channels before accepting the two timed strips. Only the auxiliary strip can have an all-zero display matrix. A nonidentity rotation is rejected.
+
+On Windows the optional `SISU360_MAX` test inspected one original GoPro Max and rendered six 160 × 90 cardinal views at the beginning, midpoint and last frame without decoding again for each view. The auxiliary matrix exception was required for this file. The video and SHUT channels contain 596 frames while CORI, GRAV and IORI each have 595 rows with continuous counters. Inverse rotation of the gravity observations had 2.34° peak deviation from the first direction. This is diagnostic evidence only. Independent orientation, footage across seams and proxy mapping remain open.

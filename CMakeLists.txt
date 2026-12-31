@@ -10,7 +10,7 @@ endif()
 include(cmake/Developer.cmake)
 include(cmake/FFmpeg.cmake)
 add_library(sisu360 STATIC src/source.cpp src/metadata.cpp src/render.cpp
-  src/orientation.cpp src/motion.cpp)
+  src/orientation.cpp src/motion.cpp src/max.cpp)
 sisu360_development_options(sisu360)
 target_compile_features(sisu360 PUBLIC cxx_std_20)
 target_include_directories(sisu360 PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
