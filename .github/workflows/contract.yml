@@ -54,7 +54,9 @@ jobs:
           ctest --preset sanitize
 
   windows:
-    runs-on: windows-latest
+    # Keep clang-cl paired with the VS 2022 STL. The newer runner currently
+    # ships Clang 20 alongside an STL that requires Clang 22.
+    runs-on: windows-2022
     timeout-minutes: 30
     strategy:
       fail-fast: false
