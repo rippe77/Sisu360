@@ -1,0 +1,60 @@
+# Development evidence
+
+Keep the [original measurements](feasibility.md) as a separate baseline. These observations concern development builds. A passing row does not qualify an entire camera or replace a legacy workflow.
+
+## GPU ownership and transfers
+
+[Manual run 53041049429](https://github.com/rippe77/Sisu360/actions/runs/53041049429) on `85b43bf` passed four CPU jobs including optional CUDA compilation on MSVC and GCC. The hosted GPU runtime job was skipped. Local Windows and WSL2 GPU CTests passed on the same laptop with an RTX A1000 6 GB and driver 621.47. See the [toolchain commands](../README.md#optional-nvidia-build).
+
+Using the installed Linux library from the `61b63ca` code, trace a short external C++ consumer with Nsight Systems 2026.5.2 on Debian 13 under WSL2. Run `nsys profile --trace=cuda --sample=none --cpuctxsw=none` once per mode. Use the GPU CTest 512 × 256 H.264 fixture, read 12 sequential frames and request one 320 × 180 BGR8 view each time. For device output allocate one 172,800-byte target before the loop and leave it on the device. Group the SQLite export's `CUPTI_ACTIVITY_KIND_MEMCPY` by direction and size.
+
+| Mode | Device to host per frame | Device to device per frame |
+|---|---:|---:|
+| NVDEC plus CPU | 131,072 + 65,536 bytes | 131,072 + 65,536 bytes |
+| CUDA to host | 172,800 bytes | 131,072 + 65,536 bytes |
+| CUDA to device | 0 bytes | 131,072 + 65,536 bytes |
+
+Each transfer size above occurred 12 times. Both CUDA modes ran 12 projection kernels. NVDEC still performed device-side conversion and copies. The trace establishes the host boundary for this fixture only. Investigate device-side layout conversion before claiming zero-copy decoding. Windows transfer tracing and GPU peak allocation remain open.
+
+## Matched reference diagnostic
+
+On Windows, `828232d` recovered the original X4 pair with zero calls to FFmpeg stream discovery during inspection. The original and LRV use different nested capture settings but the same standard submode and capture stamp. The two factory calibration lengths in the reference include an optional trailing number. The parser now rejects shifted values and extra tokens while accepting the trailing field.
+
+Use `examples/compare.py` with the original 0.4-second [reference settings](feasibility.md#reference-check), bare lens, 12 frames, start PTS 0. Relative PTS matched exactly at 30000/1001. Reduced visual checks of the first frame showed aligned forward views, with the largest differences around fine edges. All values below compare BGR8 to decoded H.264, including encoding and color conversion effects.
+
+| Source | Mean absolute channel error | Worst frame p95 | Maximum | Lowest frame correlation |
+|---|---:|---:|---:|---:|
+| Original | 2.873 | 10 | 54 | 0.9812 |
+| LRV | 1.662 | 5 | 24 | 0.9946 |
+
+This comparison leaves local detail, motion, seam quality, horizon and timing elsewhere unresolved. No matched full export speed ratio is available.
+
+## Initial sustained run
+
+Windows MSVC 19.44 Release, FFmpeg 8.1 and Python 3.13, same laptop and bare X4 pair as the original measurements. In `ffa5f5e` use `examples/bench.py --warmup 30 --frames 300 --json`, with `--pattern moving --width 1920` or `--analysis --width 640`. The latter produces four 640 × 360 images per instant. Each table row summarizes three fresh processes. No additional decode occurred during rendering.
+
+**Confounded baseline.** The default OpenMP settings competed with concurrent compilation. Very high latency and large run-to-run variation preclude an optimization decision from these numbers. Repeat under controlled load and explicit thread counts.
+
+| Source | Backend | Work | Range of instants/s | Median run p95 ms | Peak RSS MiB |
+|---|---|---|---:|---:|---:|
+| Original | CPU | Moving | 2.85–3.21 | 471.04 | 594 |
+| Original | CPU | Four | 2.98–3.21 | 523.94 | 591 |
+| Original | NVDEC download | Moving | 3.44–3.74 | 365.03 | 584 |
+| Original | NVDEC download | Four | 5.51–5.66 | 251.88 | 579 |
+| LRV | CPU | Moving | 5.98–6.94 | 207.77 | 78 |
+| LRV | CPU | Four | 9.43–17.12 | 154.41 | 75 |
+| LRV | NVDEC download | Moving | 5.45–6.56 | 232.21 | 190 |
+| LRV | NVDEC download | Four | 9.75–12.79 | 158.32 | 187 |
+
+## Device-resident X4 pass
+
+Repeat the 30 + 300 protocol three times with the Windows `828232d` CUDA build on the same laptop, using device 0, NVCC 12.8.93, architecture 86 and BGR8 NumPy delivery. The earlier CPU results used uncontrolled scheduling. Do not divide these tables to estimate a speedup.
+
+| Source | Work | Range of instants/s | Median run p50 / p95 ms | Peak RSS MiB |
+|---|---|---:|---:|---:|
+| Original | Moving | 41.33–47.20 | 21.64 / 29.45 | 537 |
+| Original | Four | 42.56–45.81 | 22.13 / 32.36 | 532 |
+| LRV | Moving | 200.11–270.88 | 3.72 / 4.16 | 183 |
+| LRV | Four | 219.52–266.93 | 4.10 / 4.85 | 179 |
+
+On the original, median decode latency was about 16 ms. Rendering and delivering one moving 1080p view or four 360p views took about 6 to 8 ms. The worst run's p95 reached 35.04 ms for moving and 34.86 ms for four views. These misses of the 33.3 ms budget warrant further work. No rendering step triggered another decode. With `--seek-seed 1234 --seeks 30 --analysis --width 640` the p50/p95 including reopen, selection and delivery were 498/878 ms on original and 97/207 ms on LRV. Reopening does not evict OS caches. Prefer sequential reads after a cut and reuse an instant when only the view changes. These measurements exclude encoding, audio, stabilization and application delivery.
