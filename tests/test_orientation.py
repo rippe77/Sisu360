@@ -172,7 +172,7 @@ def test_experimental_24_proxy(tmp_path, video24):
         proxy = encode(path, f"packed{frames}.mp4", "-f", "lavfi", "-i",
                        "color=gray:size=1664x832:rate=24", "-frames:v", frames, *codec,
                        "-video_track_timescale", 24000)
-        append_camera(proxy, {24: 1_100_000}, side=832)
+        append_camera(proxy, {24: 1_100_000, 80: None}, side=3840)
         if frames == 3:
             assert any("24 fps" in w for w in check_holds(path, proxy))
         else:

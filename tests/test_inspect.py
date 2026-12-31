@@ -104,15 +104,57 @@ def test_bad_companion(pair):
                 action(original, proxy=proxy)
 
 
+def test_mismatched_optics(pair):
+    original, proxy = pair
+    append_camera(original)
+    packed = proxy.read_bytes()
+    # Real X4 LRVs omit the original track-order tag. The original sensor
+    # crop and factory calibration remain identical even for scaled video.
+    proxy.write_bytes(packed + trailer(metadata({80: None})))
+    assert s.inspect(original, proxy=proxy).proxy
+    for changes in ({54: None}, {54: "2_bad"}, {27: fields({3: 178})},
+                    {68: 4}, {104: 1}, {80: 1}, {111: "unexpected"}):
+        proxy.write_bytes(packed + trailer(metadata(changes)))
+        for action in (s.inspect, s.open):
+            with pytest.raises(ValueError, match="proxy"):
+                action(original, proxy=proxy, lens="bare")
+    for changes in ({80: "invalid"}, {111: 0}):
+        proxy.write_bytes(packed + trailer(metadata(changes)))
+        with pytest.raises(ValueError, match="type"):
+            s.inspect(original, proxy=proxy)
+    proxy.write_bytes(packed + trailer(fields({54: "duplicate"}) + metadata()))
+    with pytest.raises(ValueError, match="ambiguous"):
+        s.inspect(original, proxy=proxy)
+
+
+def test_duplicate_header(pair):
+    original, proxy = pair
+    single = trailer(metadata())
+    body, entry, footer = single[:-88], single[-88:-78], bytearray(single[-78:])
+    struct.pack_into("<I", footer, 2, 2 * len(entry))
+    struct.pack_into("<I", footer, 38, len(single) + len(entry))
+    duplicate = body + entry + entry + footer
+    base = original.read_bytes()
+    original.write_bytes(base + duplicate)
+    for action in (s.inspect, s.open):
+        with pytest.raises(ValueError, match="duplicate camera record"):
+            action(original)
+    original.write_bytes(base + single)
+    proxy.write_bytes(proxy.read_bytes() + duplicate)
+    with pytest.raises(ValueError, match="duplicate camera record"):
+        s.inspect(original, proxy=proxy)
+
+
 def test_factory_flag_and_proxy_mode(pair):
     original, proxy = pair
     compact = "_".join(map(str, [2] + ([1, 90, 90, 90, 90] + [0] * 11 + [360, 180, 0]) * 2))
     base = original.read_bytes()
-    append_camera(proxy, {26: fields({1: 0, 2: 99})})
+    packed = proxy.read_bytes()
     for key, text in [(54, compact), (111, "_".join(map(str, [2] + (
             [1, 90, 90, 90, 90] + [0] * 19 + [360, 180, 0]) * 2)))]:
         for tail in ("", "_123456"):
             original.write_bytes(base + trailer(metadata({key: text + tail, 26: fields({1: 0, 2: 12})})))
+            proxy.write_bytes(packed + trailer(metadata({key: text + tail, 26: fields({1: 0, 2: 99})})))
             assert s.inspect(original).calibration == ("factory19" if key == 54 else "factory27")
             assert s.inspect(original, proxy=proxy).proxy
         for bad in (text + "_1_2", text.replace("_90", "_bad", 1), text + "_nan", text + "_"):
@@ -125,7 +167,7 @@ def test_invalid_metadata(pair):
     original, _ = pair
     base = original.read_bytes()
     cases = [
-        {80: 0}, {80: 3}, {80: None}, {2: "Unknown"}, {54: None},
+        {80: 0}, {80: 3}, {80: None}, {111: 1}, {104: "invalid"}, {2: "Unknown"}, {54: None},
         {26: fields({1: 2})}, {54: "2_nan_0"}, {54: "2_1_invalid"},
     ]
     broken = [trailer(metadata(case)) for case in cases]

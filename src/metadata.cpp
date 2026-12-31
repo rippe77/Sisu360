@@ -37,15 +37,14 @@ struct Fields {
     std::map<uint64_t,uint64_t> number;
     std::map<uint64_t,std::string> text;
     std::map<uint64_t, double> real;
+    std::map<uint64_t, unsigned> wire;
     explicit Fields(Bytes b, std::initializer_list<uint64_t> singular = {}) {
-        std::vector<uint64_t> seen;
         while (!b.empty()) {
             auto tag=varint(b), id=tag>>3;
             require(id != 0 && id < (1u << 29), "invalid metadata field");
             if (std::find(singular.begin(), singular.end(), id) != singular.end()) {
-                require(std::find(seen.begin(), seen.end(), id) == seen.end(),
+                require(wire.emplace(id, unsigned(tag & 7)).second,
                         "ambiguous camera metadata field");
-                seen.push_back(id);
             }
             if (!(tag&7)) {number[id]=varint(b);continue;}
             size_t n=0;
@@ -93,7 +92,6 @@ std::vector<uint8_t> header(std::ifstream& in, MotionInput* motion = nullptr, bo
         require(size && !record->bytes && uint64_t(size) + offset <= total - n - 78,
                 "invalid or duplicate camera record");
         *record = {begin + offset, size};
-        if (!motion) break;
     }
     require(metadata.bytes && metadata.bytes <= 1048576, "missing or excessive camera metadata");
     if (motion) {
@@ -154,6 +152,18 @@ std::string calibration_id(const std::string& coefficients, const std::string& c
 
 Fields message(const std::string& data, std::initializer_list<uint64_t> singular = {}) {
     return Fields(Bytes(reinterpret_cast<const uint8_t*>(data.data()), data.size()), singular);
+}
+
+Fields camera_fields(Bytes data) {
+    Fields fields(data, {2, 22, 24, 25, 26, 27, 28, 54, 62, 65, 68, 80, 104, 111});
+    // A mistyped optional tag must not disappear and select a fallback profile.
+    for (auto [id, type] : fields.wire) {
+        if (id == 68 || id == 80 || id == 104)
+            require(type == 0, "invalid lens flag type");
+        if (id == 27 || id == 54 || id == 111)
+            require(type == 2, "invalid calibration field type");
+    }
+    return fields;
 }
 
 struct LegacyIdentity {
@@ -220,7 +230,7 @@ bool insta(Metadata& m,const std::filesystem::path& path,const Options& opt) {
         m.info.lens = "unknown";
         return true;
     }
-    Fields f(data, {2, 22, 24, 25, 26, 27, 28, 54, 62, 65, 68, 80, 104, 111});
+    auto f = camera_fields(data);
     auto& i=m.info;
     i.layout="insta";i.model=f.text[2];i.color=f.text[22];
     require(i.model=="Insta360 X4" || i.model=="Insta360 X4 Air" || i.model=="Insta360 X5" ||
@@ -230,10 +240,25 @@ bool insta(Metadata& m,const std::filesystem::path& path,const Options& opt) {
     i.mode = "standard";
     require(f.number[80] == 1 || f.number[80] == 2, "unknown lens track order");
     if(i.proxy) {
-        Fields p(header(opt.proxy), {2, 24, 26});
+        auto p = camera_fields(header(opt.proxy));
         const auto proxy_mode = message(p.text[26], {1});
         require(f.number[24] && f.number[24]==p.number[24] && i.model==p.text[2] &&
                 proxy_mode.number.contains(1) && proxy_mode.number.at(1) == mode.number.at(1), "proxy capture mismatch");
+        if (i.model == "Insta360 X4") {
+            // Packed LRVs preserve the original factory data and crop even
+            // when the encoded dimensions differ. They may omit track order.
+            const auto same = [](const auto& a, const auto& b, uint64_t key) {
+                auto first = a.find(key), second = b.find(key);
+                if (first == a.end() || second == b.end())
+                    return first == a.end() && second == b.end();
+                return first->second == second->second;
+            };
+            require(same(f.text, p.text, 27) && same(f.text, p.text, 54) &&
+                        same(f.text, p.text, 111) && same(f.number, p.number, 68) &&
+                        same(f.number, p.number, 104) &&
+                        (!p.number.contains(80) || p.number.at(80) == f.number.at(80)),
+                    "proxy optical metadata mismatch");
+        }
     }
     m.front=f.number[80]==2?0:1;
     auto setting=f.number[68], detected=f.number[104];
