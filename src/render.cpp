@@ -99,12 +99,8 @@ Job prepare(const FrameData& data, const View& v) {
     j.scale = (j.projection == 3 ? half : tanf(j.projection == 0 ? half : half / 2)) / v.width;
     j.layout = info.layout == "insta" ? 1 : info.layout == "max_eac" ? 2 : 0;
     j.view = ry(radians(v.yaw)) * rx(radians(v.pitch)) * rz(radians(v.roll));
-    if (v.stabilization != "camera" && data.meta->max_motion) {
-        require(v.stabilization == "world", "MAX motion only supports experimental world views");
-        // The strips are stitched in-camera. A single projection applies to all faces.
-        j.view = data.meta->max_motion->world_to_image(data.pts) * j.view;
-    } else if (v.stabilization != "camera") {
-        require(bool(data.meta->motion), "motion not requested");
+    if (v.stabilization != "camera") {
+        require(data.meta->motion || data.meta->max_motion, "motion not requested");
         Hold hold;
         if (v.stabilization == "world")
             hold = Hold::world;
@@ -114,8 +110,13 @@ Job prepare(const FrameData& data, const View& v) {
             hold = Hold::fpv;
         else
             throw std::invalid_argument("unknown stabilization");
-        data.meta->motion->pose_rows(data.pts, j.pose, hold);
-        j.rolling = true;
+        if (data.meta->max_motion) {
+            // Stitched in-camera. A single projection applies to all faces.
+            j.view = data.meta->max_motion->world_to_image(data.pts, hold) * j.view;
+        } else {
+            data.meta->motion->pose_rows(data.pts, j.pose, hold);
+            j.rolling = true;
+        }
     }
     for (int k = 0; k < 2; k++) {
         j.lens[k] = data.meta->lens[k];

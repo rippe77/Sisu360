@@ -81,6 +81,57 @@ void follow() {
     within(fpv_error, .15);
 }
 
+void frame_turn(double pitch) {
+    constexpr double frame_s = .04, turn = 45 * radians;
+    constexpr Vec right{1, 0, 0};
+    std::vector<MotionQuaternion> attitudes;
+    std::vector<Vec> carried;
+    const auto shake = [](double t) { return 7 * radians * std::sin(12 * std::numbers::pi * t); };
+    for (int i = 0; i <= 500; ++i) {
+        const double t = i * frame_s, yaw = turn * t + shake(t);
+        const double a = std::cos(yaw / 2), b = std::sin(yaw / 2);
+        const double s = i % 2 ? -1 : 1;
+        const double c = s * std::cos(pitch / 2), d = s * std::sin(pitch / 2);
+        // Alternating quaternion signs describe the same physical turns.
+        attitudes.push_back({a * c, a * d, b * c, -b * d});
+        carried.push_back(up);
+    }
+    const OrientationTrack track(attitudes, carried, frame_s);
+    double worst = 0;
+    for (int i = 100; i < 400; ++i) {
+        const double t = i * frame_s;
+        const Vec ahead = ry(float(turn * t)) * right;
+        const Mat moving = ry(float(turn * t + shake(t))) * rx(float(pitch));
+        within(angle(track.camera_to_world(t).a, moving.a), .001);
+        for (auto hold : {Hold::camera_heading, Hold::fpv}) {
+            const auto pose = track.world_to_camera(t, hold);
+            worst = std::max(worst, angle(moving * (pose * right), ahead));
+        }
+    }
+    std::cout << "maximum MAX turn error at pitch " << pitch / radians << " is " << worst << '\n';
+    within(worst, .2);
+}
+
+void cross_poles() {
+    std::vector<MotionQuaternion> attitudes;
+    for (int i = -150; i <= 150; ++i) {
+        const double pitch = .8 * radians * i;
+        attitudes.push_back({std::cos(pitch / 2), std::sin(pitch / 2), 0, 0});
+    }
+    const std::vector<Vec> carried(attitudes.size(), up);
+    const OrientationTrack track(attitudes, carried, .04);
+    for (auto hold : {Hold::camera_heading, Hold::fpv}) {
+        auto previous = track.camera_to_world(0, hold);
+        for (size_t i = 1; i < attitudes.size(); ++i) {
+            auto pose = track.camera_to_world(.04 * double(i), hold);
+            within(angle(previous.a, pose.a), 4.1);
+            within(angle(previous.c, pose.c), 5);
+            within(angle(pose.a.cross(pose.b), pose.c), .001);
+            previous = pose;
+        }
+    }
+}
+
 void bank(bool pitch) {
     const auto rotate = pitch ? rx : rz;
     constexpr double peak = 30 * radians, vibration = 8 * radians;
@@ -120,6 +171,10 @@ int main() try {
     stationary();
     vertical_heading();
     follow();
+    frame_turn(0);
+    frame_turn(90 * radians);
+    frame_turn(-90 * radians);
+    cross_poles();
     bank(false);
     bank(true);
     std::cout << "synthetic camera_heading and FPV passed\n";

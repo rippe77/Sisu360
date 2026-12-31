@@ -16,7 +16,7 @@ def test_local_camera_gpu(role):
     if not path or proxy is None:
         pytest.skip("local camera fixture unavailable")
     options = dict(lens="auto" if is_max else "bare", motion=True, proxy=proxy)
-    holds = ("camera", "world") if is_max else ("camera", "world", "camera_heading", "fpv")
+    holds = ("camera", "world", "camera_heading", "fpv")
     directions = ((0, 0), (90, 0), (-90, 0), (180, 0), (0, 90), (0, -90), (90, -5), (-90, -5))
     views = [s.View(320, 180, yaw=yaw, pitch=pitch, stabilization=hold,
                     projection="stereographic" if pitch else "rectilinear",

@@ -364,7 +364,13 @@ def test_max_attitude(tmp_path, strips):
         assert held.pts == 3600
         assert source.seek_pts(0).pts == 0
         with pytest.raises(ValueError):
-            held.render(s.View(1, 1, stabilization="fpv"))
+            held.render(s.View(1, 1, stabilization="unknown"))
+        views = [s.View(47, 31, stabilization=hold) for hold in ("camera_heading", "fpv")]
+        before = source.decoded
+        images = held.render_views(views)
+        assert source.decoded == before
+    for image, view in zip(images, views):
+        np.testing.assert_array_equal(image, held.render(view))
     np.testing.assert_array_equal(held.render(world), held.render(s.View(1, 1, yaw=90)))
 
 
@@ -379,6 +385,11 @@ def test_max_reference_basis(tmp_path, strips, change, pitch, roll):
         world = frame.render(s.View(47, 31, stabilization="world"))
         camera = frame.render(s.View(47, 31, pitch=pitch, roll=roll))
         np.testing.assert_allclose(world, camera, atol=1, rtol=0)
+        heading = frame.render(s.View(47, 31, stabilization="camera_heading"))
+        np.testing.assert_allclose(heading, world, atol=1, rtol=0)
+        if change != "image-roll":
+            fpv = frame.render(s.View(47, 31, stabilization="fpv"))
+            np.testing.assert_allclose(fpv, frame.render(s.View(47, 31)), atol=1, rtol=0)
 
 
 @pytest.mark.parametrize("change", [
@@ -419,6 +430,8 @@ def test_gyro_weights_gravity(tmp_path, strips, change):
         frame = source.next()
         camera = frame.render(s.View(47, 31))
         world = frame.render(s.View(47, 31, stabilization="world"))
+        fpv = frame.render(s.View(47, 31, stabilization="fpv"))
+        np.testing.assert_allclose(fpv, camera, atol=1, rtol=0)
         if change == "gyro-burst":
             # Only the tilted observations coincide with rapid turns.
             np.testing.assert_allclose(world, camera, atol=1, rtol=0)

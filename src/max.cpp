@@ -56,7 +56,7 @@ struct Channel {
         return (n < 32768 ? n : n - 65536) / scale;
     }
 
-    Mat rotation(size_t i, bool image) const {
+    MotionQuaternion inverse_rotation(size_t i, bool image) const {
         const double w = component(i, 0), x = component(i, 1);
         const double y = component(i, 2), z = component(i, 3);
         const double n2 = w * w + x * x + y * y + z * z;
@@ -67,7 +67,7 @@ struct Channel {
             require(std::abs(x / n) <= .0001 && std::abs(y / n) <= .0001 &&
                         std::abs(w / n) >= std::cos(10.005 * rad),
                     "unsupported MAX image rotation");
-        return MotionQuaternion{w / n, x / n, y / n, z / n}.matrix();
+        return {w / n, -x / n, -y / n, -z / n};
     }
 
     Vec vector(size_t i) const {
@@ -249,7 +249,8 @@ struct Timeline {
         size_t poses, exposures;
         double shutter_error_us;
     };
-    std::shared_ptr<MaxMotion> motion = std::make_shared<MaxMotion>();
+    std::int64_t ticks;
+    std::vector<MotionQuaternion> attitudes;
     std::vector<Vec> carried_up;
     GyroClock gyro;
     std::vector<Boundary> packets;
@@ -263,12 +264,11 @@ struct Timeline {
         : frames(size_t(count)), period_s(1 / av_q2d(video.avg_frame_rate)) {
         require(count > 0 && count <= 300000, "invalid MAX motion frame count");
         const auto period = av_inv_q(video.avg_frame_rate);
-        const auto ticks = av_rescale_q(1, period, video.time_base);
+        ticks = av_rescale_q(1, period, video.time_base);
         require(ticks > 0 && ticks <= std::numeric_limits<std::int64_t>::max() / count &&
                     av_compare_ts(1, period, ticks, video.time_base) == 0,
                 "nonintegral MAX frame clock");
-        motion->ticks = ticks;
-        motion->poses.reserve(frames);
+        attitudes.reserve(frames);
         carried_up.reserve(frames);
     }
 
@@ -295,7 +295,7 @@ struct Timeline {
             image = s.image.count() != 0;
             shutter = s.shutter.count() != 0;
         }
-        const size_t count = s.camera.count(), at = motion->poses.size();
+        const size_t count = s.camera.count(), at = attitudes.size();
         if (!packets.empty())
             require(bool(s.gyro.count()) == !gyro.pending.empty(), "missing MAX gyro packet");
         if (s.gyro.count())
@@ -316,10 +316,10 @@ struct Timeline {
             require(seconds > 0 && seconds <= 1, "invalid MAX exposure");
         }
         for (size_t i = 0; i < count; ++i) {
-            const Mat camera = s.camera.rotation(i, false);
-            const Mat roll = image ? s.image.rotation(i, true) : Mat{};
-            carried_up.push_back(camera.inv() * (s.gravity.down(i) * -1.f));
-            motion->poses.push_back(roll * camera);
+            const auto body = s.camera.inverse_rotation(i, false);
+            const auto roll = image ? s.image.inverse_rotation(i, true) : MotionQuaternion{};
+            carried_up.push_back(body.matrix() * (s.gravity.down(i) * -1.f));
+            attitudes.push_back(body * roll);
         }
         packets.push_back({at + count, exposures + s.shutter.count(), error});
     }
@@ -354,22 +354,21 @@ struct Timeline {
                 tail ? error <= 13000 && run <= 5 && late * 2 < n &&
                            (!last || (count + 1 == frames && run == 1 && error <= 2000))
                      : !last && error <= 10000 && run <= 2 && late <= std::max<size_t>(1, n / 10) &&
-                           origins[3] && count == motion->poses.size();
+                           origins[3] && count == attitudes.size();
             require(i > 0 && supported, "shifted MAX exposure clock");
         }
     }
 
     std::shared_ptr<const MaxMotion> finish() {
-        const size_t count = motion->poses.size();
+        const size_t count = attitudes.size();
         require(!packets.empty() && count + 1 >= frames, "incomplete MAX attitude");
         check_shutter(count + 1 == frames);
         const size_t usable = std::min(frames, count);
-        motion->poses.resize(usable);
+        attitudes.resize(usable);
         carried_up.resize(usable);
         const auto rates = gyro.finish(usable, period_s);
-        motion->gyro_weighted = !rates.empty();
-        level_attitudes(motion->poses, carried_up, period_s, rates);
-        return motion;
+        return std::make_shared<MaxMotion>(MaxMotion{
+            ticks, !rates.empty(), OrientationTrack(attitudes, carried_up, period_s, rates)});
     }
 };
 
@@ -401,9 +400,9 @@ void check_strip(const AVStream& stream, bool lower) {
 }
 }
 
-const Mat& MaxMotion::world_to_image(std::int64_t pts) const {
+std::size_t MaxMotion::index(std::int64_t pts) const {
     require(pts >= 0 && pts < end_pts() && pts % ticks == 0, "frame outside MAX attitude clock");
-    return poses[size_t(pts / ticks)];
+    return size_t(pts / ticks);
 }
 
 std::shared_ptr<const MaxMotion> validate_max(AVFormatContext& input, const AVStream& upper,

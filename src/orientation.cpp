@@ -236,11 +236,20 @@ MotionQuaternion MotionQuaternion::interpolate(MotionQuaternion other, double sh
         {a * w + b * other.w, a * x + b * other.x, a * y + b * other.y, a * z + b * other.z});
 }
 
-void level_attitudes(std::span<Mat> rotations, std::span<const Vec> up, double frame_s,
-                     std::span<const Vec> rates) {
+MotionQuaternion MotionQuaternion::operator*(MotionQuaternion right) const {
+    return compose(*this, right);
+}
+
+OrientationTrack::OrientationTrack(std::span<const MotionQuaternion> rotations,
+                                   std::span<const Vec> up, double frame_s,
+                                   std::span<const Vec> rates) {
     check(!up.empty() && rotations.size() == up.size() && frame_s > 0 && frame_s <= bucket_s,
           "invalid frame attitude clock");
     check(rates.empty() || rates.size() == up.size(), "invalid MAX gyro sample count");
+    keys_.reserve(rotations.size());
+    for (size_t i = 0; i < rotations.size(); ++i)
+        keys_.push_back({double(i) * frame_s, normalized(rotations[i])});
+    smooth_fpv(); // Preserve pitch and lean before correcting the residual tilt.
     // The camera has already estimated gravity. Average the residual in the
     // carried frame without integrating gyro again or inferring yaw from tilt.
     std::vector<Bucket> steps;
@@ -271,19 +280,40 @@ void level_attitudes(std::span<Mat> rotations, std::span<const Vec> up, double f
         for (auto& step : steps)
             step.trust += .001f;
     const auto corrections = gravity_corrections(steps);
-    const Mat initial = corrections.front().matrix() * rotations.front().inv();
+    const Mat initial = corrections.front().matrix() * keys_.front().pose.matrix();
     // At a pole the right axis still defines a local heading.
     const float heading = std::hypot(initial.c.x, initial.c.z) < .01f
                               ? std::atan2(-initial.a.z, initial.a.x)
                               : std::atan2(initial.c.x, initial.c.z);
-    const Mat zero = ry(heading);
+    heading_ = ry(-heading);
     for (size_t i = 0; i < rotations.size(); ++i) {
         const double t = std::max(0., double(i) * frame_s / bucket_s - .5);
         const size_t a = std::min(size_t(t), corrections.size() - 1);
         const size_t b = std::min(a + 1, corrections.size() - 1);
         const auto lean = corrections[a].interpolate(corrections[b], t - double(a));
-        rotations[i] = rotations[i] * lean.matrix().inv() * zero;
+        keys_[i].pose = lean * keys_[i].pose;
     }
+
+    // Carry yaw through either pole by the increment about world vertical.
+    // Reacquire the projected lens heading gradually once it is reliable.
+    auto previous = keys_.front().pose;
+    double yaw = heading;
+    std::vector<double> headings(size_t(keys_.back().seconds / bucket_s) + 1);
+    for (size_t i = 0; i < headings.size(); ++i) {
+        const auto current = rotation(std::min((double(i) + .5) * bucket_s, keys_.back().seconds));
+        const auto delta = current * MotionQuaternion{previous.w, -previous.x, -previous.y, -previous.z};
+        yaw += std::remainder(2 * std::atan2(delta.y, delta.w), 2 * std::numbers::pi);
+        const Vec ahead = current.matrix().c;
+        const double weight = std::clamp((std::hypot(ahead.x, ahead.z) - .25) / .35, 0., 1.);
+        const double error = std::remainder(std::atan2(ahead.x, ahead.z) - yaw, 2 * std::numbers::pi);
+        constexpr double limit = std::numbers::pi / 18;
+        yaw += weight * std::clamp(error, -limit, limit);
+        headings[i] = yaw;
+        previous = current;
+    }
+    followed_.resize(headings.size());
+    gaussian(headings.size(), heading_sigma_s / bucket_s,
+             [&](size_t i, size_t j, double weight) { followed_[i] += weight * headings[j]; });
 }
 
 OrientationTrack::OrientationTrack(std::span<const MotionSample> samples, double first_exposure_s) {

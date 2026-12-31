@@ -26,21 +26,25 @@ struct MotionQuaternion {
     double w = 1, x = 0, y = 0, z = 0;
 
     Mat matrix() const;
+    MotionQuaternion operator*(MotionQuaternion right) const;
     MotionQuaternion interpolate(MotionQuaternion other, double share) const;
 };
 
 enum class Hold { world, camera_heading, fpv };
-
-// Level frame-synchronous rotations from a fixed reference to the stored
-// image. Each up vector is expressed in that same fixed reference.
-void level_attitudes(std::span<Mat> rotations, std::span<const Vec> up, double frame_s,
-                     std::span<const Vec> rates = {});
 
 // Camera basis +X right, +Y down, +Z forward. World heading zero is the
 // horizontal projection of the front lens at its first exposure center.
 class OrientationTrack {
   public:
     OrientationTrack(std::span<const MotionSample> samples, double first_exposure_s);
+    // MAX rotations carry the stored image to a fixed reference. Each up
+    // vector is expressed in that same reference, one sample per picture.
+    OrientationTrack(std::span<const MotionQuaternion> rotations, std::span<const Vec> up,
+                     double frame_s, std::span<const Vec> rates = {});
+    std::size_t size() const { return keys_.size(); }
+    Mat frame_pose(std::size_t frame, Hold hold) const {
+        return world_to_camera(keys_.at(frame).seconds, hold);
+    }
 
     // For camera_heading and fpv, the world basis follows the selected hold.
     Mat camera_to_world(double seconds, Hold hold = Hold::world) const;

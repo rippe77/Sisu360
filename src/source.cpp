@@ -423,10 +423,10 @@ struct Source::Impl {
             i.model = "GoPro MAX";
             if (m->max_motion) {
                 i.imu = true;
-                i.warnings.emplace_back("Experimental MAX world view. Sensor alignment unverified.");
+                i.warnings.emplace_back("Experimental MAX stabilization. Sensor alignment unverified.");
                 if (!m->max_motion->gyro_weighted)
                     i.warnings.emplace_back("No MAX gyro data. Gravity is weighted uniformly.");
-                if (m->max_motion->poses.size() <
+                if (m->max_motion->track.size() <
                     size_t(std::min(s->nb_frames, tracks[1].stream->nb_frames))) {
                     i.duration = m->max_motion->end_pts() * double(i.num) / i.den;
                     i.warnings.emplace_back("Last MAX frame omitted because it lacks orientation.");
@@ -521,7 +521,7 @@ struct Source::Impl {
         if (m->info.tracks == 2 && m->front) std::swap(d->pic[0], d->pic[1]);
         if (slot != resident_frames.end()) *slot = d;
         if (m->max_motion) {
-            m->max_motion->world_to_image(d->pts); // Validate the decoded frame clock.
+            m->max_motion->index(d->pts); // Validate the decoded frame clock.
             ended = d->pts == m->max_motion->end_pts() - m->max_motion->ticks;
         } else {
             ended = false;

@@ -79,6 +79,19 @@ Repeating the 12-frame world diagnostics at frames 0, 297 and 583 with CPU proje
 
 The installed Windows CUDA build reproduced those three rows. Additional world views at frame 0, yaw +90°, −90° and 180°, had MAE 2.431, 1.559 and 1.415. All results are development diagnostics on a single original.
 
+### Following turns on the MAX
+
+Apply a common rotation to all faces. Smooth unwrapped heading at 100 ms intervals, carrying the vertical component of relative rotation near the poles. Smooth the frame attitudes for FPV before gravity correction. Synthetic turns test alternating quaternion signs, 6 Hz shake, crossing both poles, and yaw rates of 45°/s at zero and ±90° pitch.
+
+On Windows the same three 12-frame intervals at 640 × 360 gave the following differences to the encoded reference. The world results above were unchanged.
+
+| Hold | CPU MAE by interval | CUDA MAE by interval | Worst frame p95 | Lowest correlation |
+|---|---|---|---:|---:|
+| Camera heading | 1.877, 1.735, 2.074 | 1.877, 1.735, 2.073 | 6 | 0.99886 |
+| FPV | 3.297, 1.283, 3.078 | 3.297, 1.283, 3.078 | 14 | 0.96456 |
+
+Check the FPV endpoints on held-out turns before accepting the smoothing window. The test compares two renderers without independent ground truth.
+
 ## Experimental X4 holds
 
 With the `fe085fa` Windows CUDA wheel use the same device, bare profile and 30 + 300 protocol as above. Add `--projection stereographic --stabilization world`. Moving uses a 90° field and one degree of yaw per frame. Four uses 110° and −5° pitch. These are through NumPy, without UI, encoding or audio. Decode counters showed no full input downloads and no extra decode for additional views.
@@ -182,4 +195,4 @@ Repeating the 12-frame original reference comparisons at indices 0, 1134 and 225
 
 On the same RTX A1000 laptop, Windows MSVC and Debian GCC under WSL2 ran both CPU and CUDA wheels. Use a CUDA wheel, set `SISU360_TEST_CUDA=1`, `SISU360_ORIGINAL`, `SISU360_PROXY` and `SISU360_MAX` for confirmed 30000/1001 fixtures and run `python -m pytest -q -k local tests/test_inspect.py tests/test_orientation.py tests/test_max.py tests/test_camera_gpu.py`. Each platform passed six tests. The Linux media test used three individual read-only mounts and no network. No input was incorporated in the image.
 
-Each parity test uses independent NVDEC sources with downloaded CPU or device-resident CUDA projection. At start, middle and last covered frame compare four horizontal directions, two poles and two seam views per hold. The X4 original and LRV use four holds each and MAX uses camera and world. All 240 BGR8 images per platform matched to within one code. The comparison includes retained image use after closing the decoder. This does not measure optical quality or cross-platform bit identity.
+Each parity test uses independent NVDEC sources with downloaded CPU or device-resident CUDA projection. At start, middle and last covered frame compare four horizontal directions, two poles and two seam views per hold. The initial 240 BGR8 image comparisons per platform covered all X4 holds and MAX camera and world. Extending MAX to include heading and FPV brought the total to 288 per platform. All matched to within one code. The comparison includes retained image use after closing the decoder. This does not measure optical quality or cross-platform bit identity.
