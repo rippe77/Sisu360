@@ -93,3 +93,23 @@ def test_reject_count_geometry_and_timing(tmp_path):
     run(tmp_path, "--frames", "2", error="frame count mismatch")
     run(tmp_path, "--width", "24", error="dimensions mismatch")
     run(tmp_path, error="source/reference PTS mismatch")
+
+
+def test_temporal_change_across_matched_instants(tmp_path):
+    reference(tmp_path, [46, 47, 48], blemish=True)
+    stats = run(tmp_path, "--fov", "5")
+    first, second, third = stats["per_frame"]
+    assert first["temporal"] is None
+    assert second["temporal"]["tile_mae_4x4"][0] == [4, 0, 0, 0]
+    assert second["temporal"]["max_abs"] == 12
+    assert second["temporal"]["mae"] == pytest.approx(.25)
+    assert third["temporal"]["max_abs"] == 0
+    assert stats["temporal_mae"] == pytest.approx(.125)
+
+    # A persistent offset has spatial error but no flicker.
+    tmp_path = tmp_path / "steady"
+    tmp_path.mkdir()
+    reference(tmp_path, [47, 48, 49])
+    stats = run(tmp_path, "--fov", "5")
+    assert stats["mae"] > 0
+    assert stats["temporal_mae"] == 0

@@ -14,6 +14,8 @@ The caller must confirm the same recording, profile, proxy, pose, transfer,
 first source PTS and view settings. The clip must preserve native cadence
 and have one unrotated square-pixel video track. Use local short clips only.
 Encoded references include compression, chroma and decoder differences.
+Temporal errors compare consecutive changes at the same output pixels.
+The first frame has no predecessor and a single frame has no temporal mean.
 This measures disagreement. It cannot certify quality or compare speed.
 """
 
@@ -85,16 +87,24 @@ def views(args):
                                        stabilization=args.stabilization, **angles)
 
 
-def difference(actual, reference):
-    diff = np.abs(actual.astype(np.int16) - reference)
+def summarize_error(diff):
+    tiles = [[float(tile.mean()) for tile in np.array_split(row, 4, axis=1)]
+             for row in np.array_split(diff, 4, axis=0)]
+    return dict(mae=float(diff.mean()), p95_abs=float(np.percentile(diff, 95)),
+                max_abs=int(diff.max()), tile_mae_4x4=tiles)
+
+
+def difference(actual, reference, previous):
+    residual = actual.astype(np.int16) - reference
+    diff = np.abs(residual)
     corr = None
     if np.ptp(actual) and np.ptp(reference):
         corr = float(np.corrcoef(actual.ravel(), reference.ravel())[0, 1])
-    tiles = [[float(tile.mean()) for tile in np.array_split(row, 4, axis=1)]
-             for row in np.array_split(diff, 4, axis=0)]
-    return dict(mae_bgr=diff.mean(axis=(0, 1)).tolist(), mae=float(diff.mean()),
-                p95_abs=float(np.percentile(diff, 95)), max_abs=int(diff.max()),
-                correlation=corr, tile_mae_4x4=tiles)
+    # A steady color offset cancels. Temporal disagreements can also come
+    # from compression, a pose mismatch or timing, even without flicker.
+    change = None if previous is None else summarize_error(np.abs(residual - previous))
+    return dict(mae_bgr=diff.mean(axis=(0, 1)).tolist(), correlation=corr,
+                temporal=change, **summarize_error(diff)), residual
 
 
 def compare(args):
@@ -112,6 +122,7 @@ def compare(args):
     if "color_space" not in stream and stream["pix_fmt"].startswith("yuv"):
         command[-3:-3] = ["-vf", "scale=in_color_matrix=bt709"]
     metrics = []
+    previous = None
     with s.open(original, layout=args.layout, proxy=proxy, lens=args.lens or "auto",
                 backend=args.backend, motion=args.stabilization != "camera") as source:
         info = source.info
@@ -132,7 +143,8 @@ def compare(args):
                 buf = decoder.stdout.read(actual.nbytes)
                 require(len(buf) == actual.nbytes, f"short reference read at frame {i}")
                 ref = np.frombuffer(buf, np.uint8).reshape(actual.shape)
-                metrics.append(difference(actual, ref))
+                row, previous = difference(actual, ref, previous)
+                metrics.append(row)
             require(not decoder.stdout.read(1), "extra decoded reference data")
             require(decoder.wait() == 0, "reference decoding failed")
     return dict(
@@ -143,6 +155,8 @@ def compare(args):
         width=args.width, height=args.height, projection=args.projection, moving=args.moving,
         stabilization=args.stabilization,
         reference_codec=stream["codec_name"], reference_format=stream["pix_fmt"],
+        temporal_mae=(float(np.mean([m["temporal"]["mae"] for m in metrics[1:]]))
+                      if len(metrics) > 1 else None),
         frames=len(metrics), mae=float(np.mean([m["mae"] for m in metrics])), per_frame=metrics,
     )
 
