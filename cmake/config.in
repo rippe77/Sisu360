@@ -1,5 +1,6 @@
 @PACKAGE_INIT@
 include(CMakeFindDependencyMacro)
+find_dependency(Threads)
 if(@SISU360_CUDA@)
   find_dependency(CUDAToolkit)
 endif()

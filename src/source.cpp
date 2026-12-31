@@ -4,6 +4,7 @@
 #include "max.hpp"
 #include <algorithm>
 #include <array>
+#include <future>
 #include <limits>
 #include <utility>
 extern "C" {
@@ -63,7 +64,7 @@ struct Track {
     AVStream* stream=nullptr;
     bool draining=false, device=false, probed=false;
     bool keep_device = false;
-    uint64_t downloads = 0;
+    uint64_t decoded = 0, downloads = 0;
     Picture pending;
     int64_t previous = AV_NOPTS_VALUE;
     ~Track() {
@@ -127,7 +128,7 @@ struct Track {
         av_packet_unref(packet);
         draining=false;
     }
-    Picture next(uint64_t& count) {
+    Picture next() {
         if (pending) return std::exchange(pending, nullptr);
         auto f=picture();
         for (;;) {
@@ -138,7 +139,7 @@ struct Track {
                 require(f->pts > previous, "non-increasing video PTS");
                 require(f->duration >= 0, "negative frame duration");
                 previous = f->pts;
-                ++count;
+                ++decoded;
                 require(!device || f->format==AV_PIX_FMT_CUDA,"NVDEC unavailable for codec");
                 if (device && !keep_device) {
                     auto host=picture();
@@ -165,10 +166,10 @@ struct Track {
 
     // Seek each track separately. The keyframe intervals can differ, but both
     // tracks must select the same presentation instant before returning a pair.
-    Picture select(int64_t target, uint64_t& count) {
+    Picture select(int64_t target) {
         int64_t anchor = target;
         seek(anchor);
-        auto current = next(count);
+        auto current = next();
         // A decode-order index can land beyond the target near a B-frame
         // boundary. Back up to the preceding keyframe before scanning forward.
         while (current && current->pts > target && anchor > start_of(stream)) {
@@ -178,12 +179,12 @@ struct Track {
                          ? key->timestamp - 1
                          : start_of(stream);
             seek(anchor);
-            current = next(count);
+            current = next();
         }
         if (!current) return {};
         require(current->pts <= target, "missing video at seek target");
         while (current->pts < target) {
-            auto following = next(count);
+            auto following = next();
             if (!following || following->pts > target) {
                 // FFmpeg 7 can report the penultimate sample's duration for
                 // the final MP4 frame. read() already checked the stream end.
@@ -331,7 +332,6 @@ struct Source::Impl {
     // Enforce a limit before advancing either decoder. Retained frames own
     // their surfaces independently and can still be rendered after close.
     std::array<std::weak_ptr<const FrameData>, 8> resident_frames;
-    uint64_t count=0;
     bool ended=false;
     Impl(const std::filesystem::path& path, const Options& opt, bool headers_only = false) {
         Info& i=m->info;
@@ -509,16 +509,25 @@ struct Source::Impl {
         }
         auto d=std::make_shared<FrameData>();
         d->meta=m;
-        for (int k = 0; k < m->info.tracks; ++k) {
-            auto& track = tracks[k];
-            const auto tb = track.stream->time_base;
-            d->pic[k] = target ? track.select(ticks[k], count) : track.next(count);
-            if (!d->pic[k]) return {};
-            if (k == 0) d->pts = d->pic[k]->pts;
-            else require(av_compare_ts(d->pts, base, d->pic[k]->pts, tb) == 0,
-                         "lens timestamp mismatch");
+        // Each track owns its demuxer, decoder, lookahead and counters. Bound the
+        // overlap to this request. The future joins the other decoder even if
+        // the first one throws, so no work can outlive read() or race a new seek.
+        const auto read_track = [&](int k) {
+            return target ? tracks[k].select(ticks[k]) : tracks[k].next();
+        };
+        std::future<Picture> second;
+        if (m->info.tracks == 2 && m->info.backend == "cuda")
+            second = std::async(read_track, 1);
+        d->pic[0] = read_track(0);
+        if (!d->pic[0]) return {};
+        d->pts = d->pic[0]->pts;
+        if (m->info.tracks == 2) {
+            d->pic[1] = second.valid() ? second.get() : read_track(1);
+            if (!d->pic[1]) return {};
+            require(av_compare_ts(d->pts, base, d->pic[1]->pts, tracks[1].stream->time_base) == 0,
+                    "lens timestamp mismatch");
+            if (m->front) std::swap(d->pic[0], d->pic[1]);
         }
-        if (m->info.tracks == 2 && m->front) std::swap(d->pic[0], d->pic[1]);
         if (slot != resident_frames.end()) *slot = d;
         if (m->max_motion) {
             m->max_motion->index(d->pts); // Validate the decoded frame clock.
@@ -546,7 +555,10 @@ Source::Source(Source&&) noexcept=default;
 Source::~Source()=default;
 void Source::close(){impl_.reset();}
 const Info& Source::info() const {require(bool(impl_),"closed source");return impl_->m->info;}
-uint64_t Source::decoded() const {info();return impl_->count;}
+uint64_t Source::decoded() const {
+    info();
+    return impl_->tracks[0].decoded + impl_->tracks[1].decoded;
+}
 uint64_t Source::downloads() const {
     info();
     return impl_->tracks[0].downloads + impl_->tracks[1].downloads;
