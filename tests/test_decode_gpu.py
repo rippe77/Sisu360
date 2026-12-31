@@ -1,5 +1,6 @@
 """Two independent decoders must finish the same request before advancing."""
 
+import json
 import os
 import subprocess
 
@@ -68,3 +69,31 @@ def test_paired_error_then_seek(tmp_path):
         assert first.pts == held.pts
         view = s.View(65, 33)
         np.testing.assert_array_equal(first.render(view), held.render(view))
+
+
+@pytest.mark.parametrize("backend", ["nvdec", "cuda"])
+def test_failed_packet_recovery(tmp_path, backend):
+    path = make_pair(tmp_path / "damage.mp4")
+    packets = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-select_streams", "v:1",
+        "-show_entries", "packet=pos,size,pts", "-of", "json", path,
+    ]))["packets"]
+    packet = packets[-1]
+    assert int(packet["size"]) > 4 and int(packet["pts"]) == 96
+    # Invalidate only the second track's final length-prefixed H.264 packet.
+    data = bytearray(path.read_bytes())
+    pos = int(packet["pos"])
+    data[pos:pos + 4] = b"\xff" * 4
+    path.write_bytes(data)
+    view = s.View(65, 33, yaw=180)
+    with s.open(path, backend=backend, lens="bare") as source:
+        held = source.next()
+        expected = held.render(view)
+        for _ in range(2):
+            with pytest.raises((ValueError, RuntimeError), match="corrupt|decode|submit"):
+                source.seek_pts(96)
+            assert source.next() is None
+            first = source.seek_pts(0)
+            assert first.pts == 0 and source.next().pts == 4
+            np.testing.assert_array_equal(first.render(view), expected)
+    np.testing.assert_array_equal(held.render(view), expected)

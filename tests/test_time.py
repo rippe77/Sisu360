@@ -188,3 +188,34 @@ def test_shorter_lens_with_different_time_base(sphere_path):
         assert c.next() is None
         assert c.seek_pts(3) is None and c.next() is None
         assert c.seek(2 / 25).pts == 2
+
+
+def test_reject_concealed_frame(sphere_path):
+    if not shutil.which("ffprobe"):
+        pytest.skip("Synthetic bitstream test needs ffprobe")
+    clip = encode(sphere_path, "tail.mp4", "-i", sphere_path, "-c:v", "mpeg4",
+                  "-g", 1, "-bf", 0, "-video_track_timescale", 25)
+    packets = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+        "packet=pos,size,pts", "-of", "json", clip,
+    ]))["packets"]
+    assert [int(p["pts"]) for p in packets] == list(range(5))
+    with s.open(clip, layout="equirect") as source:
+        expected = source.next().render(s.View(65, 33))
+        assert source.seek_pts(4).pts == 4
+
+    # Keep the container, packet sizes, timestamps and picture header intact.
+    # A permissive software decoder can conceal the broken macroblocks.
+    packet = packets[-1]
+    pos, length = int(packet["pos"]), int(packet["size"])
+    data = bytearray(clip.read_bytes())
+    data[pos + length // 2:pos + length] = bytes(length - length // 2)
+    clip.write_bytes(data)
+    with s.open(clip, layout="equirect") as source:
+        held = source.next()
+        with pytest.raises((ValueError, RuntimeError), match="corrupt|decode|submit"):
+            while source.next() is not None:
+                pass
+        assert source.next() is None
+        np.testing.assert_array_equal(held.render(s.View(65, 33)), expected)
+        np.testing.assert_array_equal(source.seek_pts(0).render(s.View(65, 33)), expected)

@@ -63,7 +63,7 @@ struct Track {
     AVPacket* packet=nullptr;
     AVStream* stream=nullptr;
     bool draining=false, device=false, probed=false;
-    bool keep_device = false;
+    bool keep_device = false, decoder_failed = false;
     uint64_t decoded = 0, downloads = 0;
     Picture pending;
     int64_t previous = AV_NOPTS_VALUE;
@@ -103,37 +103,53 @@ struct Track {
         keep_device = resident;
         const AVCodec* codec=avcodec_find_decoder(stream->codecpar->codec_id);
         require(codec,"no decoder");
-        decoder=avcodec_alloc_context3(codec);
-        packet=av_packet_alloc();
-        if (!decoder || !packet) throw std::bad_alloc();
-        check(avcodec_parameters_to_context(decoder,stream->codecpar),"configure decoder");
-        decoder->pkt_timebase=stream->time_base;
-        decoder->thread_count=gpu?1:4;
+        // Keep the previous decoder (and its device reference) alive until a
+        // replacement is fully initialized, including when a retry fails.
+        auto release = [](AVCodecContext* p) { avcodec_free_context(&p); };
+        std::unique_ptr<AVCodecContext, decltype(release)> replacement(avcodec_alloc_context3(codec));
+        auto* ctx = replacement.get();
+        if (!packet) packet = av_packet_alloc();
+        if (!ctx || !packet) throw std::bad_alloc();
+        check(avcodec_parameters_to_context(ctx,stream->codecpar),"configure decoder");
+        ctx->pkt_timebase=stream->time_base;
+        ctx->thread_count=gpu?1:4;
+        // Never knowingly deliver a concealed picture as an exact camera instant.
+        ctx->err_recognition |= AV_EF_EXPLODE;
         if (gpu) {
-            decoder->hw_device_ctx=av_buffer_ref(gpu);
-            if (!decoder->hw_device_ctx) throw std::bad_alloc();
-            decoder->get_format=[](AVCodecContext*,const AVPixelFormat* p){
+            ctx->hw_device_ctx=av_buffer_ref(gpu);
+            if (!ctx->hw_device_ctx) throw std::bad_alloc();
+            ctx->get_format=[](AVCodecContext*,const AVPixelFormat* p){
                 for (;*p!=AV_PIX_FMT_NONE;++p) if (*p==AV_PIX_FMT_CUDA) return *p;
                 return AV_PIX_FMT_NONE;
             };
-            device=true;
+            device = true;
         }
-        check(avcodec_open2(decoder,codec,nullptr),"start decoder");
+        check(avcodec_open2(ctx,codec,nullptr),"start decoder");
+        avcodec_free_context(&decoder);
+        decoder = replacement.release();
+        decoder_failed = false;
     }
     void seek(int64_t pts) {
         pending.reset();
         previous = AV_NOPTS_VALUE;
         check(av_seek_frame(format,stream->index,pts,AVSEEK_FLAG_BACKWARD),"seek");
-        avcodec_flush_buffers(decoder);
+        // Some damaged HEVC parameter sets survive avcodec_flush_buffers and
+        // prevent the next clean keyframe from decoding even at the origin.
+        if (decoder_failed)
+            start(decoder->hw_device_ctx, keep_device);
+        else
+            avcodec_flush_buffers(decoder);
         av_packet_unref(packet);
         draining=false;
     }
-    Picture next() {
+    Picture next() try {
         if (pending) return std::exchange(pending, nullptr);
         auto f=picture();
         for (;;) {
             int r=avcodec_receive_frame(decoder,f.get());
             if (!r) {
+                require(!(f->flags & AV_FRAME_FLAG_CORRUPT) && !f->decode_error_flags,
+                        "corrupt decoded video frame");
                 require(f->best_effort_timestamp!=AV_NOPTS_VALUE,"missing video PTS");
                 f->pts=f->best_effort_timestamp;
                 require(f->pts > previous, "non-increasing video PTS");
@@ -159,9 +175,13 @@ struct Track {
                 if (r==AVERROR_EOF) {draining=true;break;}
                 check(r,"read packet");
             } while (packet->stream_index!=stream->index);
+            require(draining || !(packet->flags & AV_PKT_FLAG_CORRUPT), "corrupt video packet");
             check(avcodec_send_packet(decoder,draining?nullptr:packet),"submit packet");
             av_packet_unref(packet);
         }
+    } catch (...) {
+        decoder_failed = true;
+        throw;
     }
 
     // Seek each track separately. The keyframe intervals can differ, but both
