@@ -222,3 +222,18 @@ Export tracked files from `462be7f` to an empty directory on both systems. Confi
 | Debian | `41f2887f485bb5c76a045f122f388f6e14536c4a179020b7c9fbf811fd0d43bf` | `4a012f8734972045057cc4117cf573c6aba648a3cbb1f28df2a123ede85a0906` |
 
 On each system pass the CUDA wheel as candidate, CPU wheel as previous and NumPy 2.6.0 to `tests/check_wheel.py`. The offline CPU → CUDA → CPU replacement, removal, fresh CUDA installation and removal all passed. Both builds carry version 0.1.0. The sphere checks run on CPU. CUDA execution was tested separately above. No cross-version or historical project qualification follows from this rehearsal.
+
+## CUDA event diagnostics
+
+Use a fresh CUDA process with `examples/bench.py --backend cuda --gpu-profile --json`, adding the original path and the same options as the corrected world repeat. Run without profiling to measure throughput. Profiling adds timing events and synchronization. It sums event intervals across views at each requested instant. The lens flag is a four-byte coverage check per native dual-lens view. The output interval includes host staging and submission gaps for pageable NumPy storage. The pool counters describe lifetime peaks on the current pool, including warmup and any other users. They exclude NVDEC surfaces and other allocations outside the pool. Without memory pool support the counters are unavailable.
+
+Windows MSVC, RTX A1000, one diagnostic run per configuration, 30 warmup and 300 timed world requests. Each cell gives p50 / p95 in milliseconds. Decode is wall time. The other three columns use CUDA events.
+
+| X4 input and work | Decode | Projection | Lens flag | Host output |
+|---|---:|---:|---:|---:|
+| Original moving 1080p | 15.26 / 22.55 | 0.56 / 0.79 | 0.035 / 0.124 | 5.05 / 7.36 |
+| Original four 360p | 15.26 / 19.92 | 0.43 / 0.57 | 0.144 / 0.345 | 1.09 / 1.52 |
+| LRV moving 1080p | 0.11 / 0.17 | 0.53 / 0.58 | 0.014 / 0.015 | 1.17 / 1.35 |
+| LRV four 360p | 0.14 / 0.25 | 0.27 / 0.29 | 0.052 / 0.077 | 0.91 / 1.02 |
+
+The timed host output totaled 1,866,240,000 bytes for 1080p or 829,440,000 bytes for four 360p views. The largest projection request and measured pool use were 6,220,804 or 691,204 bytes respectively. Each pool reserved 32 MiB at peak. No full input downloads or extra decodes occurred. The original decode cost and host output intervals merit investigation before changing projection arithmetic. The difference between equal-size output intervals on original and proxy is one reason to avoid treating these timings as raw bandwidth.

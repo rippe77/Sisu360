@@ -13,7 +13,8 @@
 namespace sisu360 {
 #ifdef SISU360_CUDA
 void project_cuda(const Job&, CUcontext, CUstream, const DeviceTarget&);
-void project_cuda_to_host(const Job&, CUcontext, CUstream, void*, size_t);
+struct GpuProfile;
+void project_cuda_to_host(const Job&, CUcontext, CUstream, void*, size_t, GpuProfile* = nullptr);
 #endif
 
 // The CPU and GPU kernels evaluate the same output pixel from the original planes.

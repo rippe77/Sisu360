@@ -1,5 +1,6 @@
 """Exercise the installed package through the standalone benchmark CLI."""
 import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -8,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from fixtures_camera import append_camera
 from sphere import sphere
 
 BENCH = Path(__file__).resolve().parents[1] / "examples" / "bench.py"
@@ -39,7 +41,7 @@ def test_stages_and_warmup(command):
     assert result["pattern"] == "fixed" and result["views"] == 2
     assert result["open_ms"] > 0 and result["seek0_ms"] > 0
     assert result["peak_rss_bytes"] > 0
-    assert result["seeks"] is None
+    assert result["seeks"] is None and "gpu_profile" not in result
     for stage in ("decode", "render"):
         assert result[stage]["p95_ms"] >= result[stage]["p50_ms"] > 0
     assert result["mean_ms"] == pytest.approx(
@@ -67,6 +69,61 @@ def test_analysis_and_partial_sample(command):
     assert result["pitch"] == -5 and result["fov"] == 110
     assert not result["complete"] and result["requested_frames"] == 10
     assert result["output_bytes_per_frame"] == 4 * 96 * 54 * 3
+
+
+def test_gpu_profile_requires_cuda(command):
+    run = subprocess.run([*command, "--gpu-profile", "--json"], capture_output=True, text=True)
+    assert run.returncode and not run.stdout
+    assert "--gpu-profile requires --backend cuda" in run.stderr
+
+
+def test_gpu_summary_without_pool():
+    summarize = runpy.run_path(str(BENCH))["gpu_summary"]
+    sample = dict(output_bytes=123, lens_flag_bytes=0, kernel_ms=1, lens_flag_ms=0,
+                  output_ms=2, workspace_peak_bytes=124)
+    profile = summarize([sample, dict(sample, kernel_ms=3)])["gpu_profile"]
+    assert profile["kernel"]["p50_ms"] == 2 and profile["output_bytes"] == 246
+    assert profile["workspace_peak_bytes"] == 124
+    assert profile["pool_used_peak_bytes"] is profile["pool_reserved_peak_bytes"] is None
+
+
+@pytest.mark.skipif(os.getenv("SISU360_TEST_CUDA") != "1", reason="optional NVDEC and CUDA")
+@pytest.mark.parametrize("dual", [False, True])
+def test_gpu_profile(tmp_path, dual):
+    import numpy as np
+    import sisu360 as s
+
+    clip = tmp_path / "private-name.mp4"
+    encoder = os.getenv("SISU360_TEST_ENCODER", "libx264")
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=256x128:r=25",
+                    "-frames:v", "24", "-c:v", encoder, "-pix_fmt", "yuv420p", str(clip)],
+                   check=True)
+    if dual:
+        lens = [1, 48, 48, 64, 64, 0, 0, 90] + [0] * 8 + [256, 128, 0]
+        append_camera(clip, {54: "_".join(map(str, [2] + lens * 2))}, side=128)
+    layout, lens_name = ("auto", "bare") if dual else ("equirect", "auto")
+    with s.open(clip, layout=layout, lens=lens_name, backend="cuda") as src:
+        frame = src.next()
+        views = [s.View(99, 55, yaw=90, bits=depth) for depth in (8, 16)]
+        images, _ = frame._profile_views(views)
+        for actual, expected in zip(images, frame.render_views(views), strict=True):
+            np.testing.assert_array_equal(actual, expected)
+        assert src.downloads == 0 and src.decoded == 1
+
+    cmd = [sys.executable, str(BENCH), str(clip), "--layout", layout, "--lens", lens_name]
+    result = stats(cmd, "--gpu-profile", "--backend", "cuda", "--frames", "3", "--warmup", "1",
+                   "--analysis", "--pattern", "moving", "--width", "99", "--bits", "16",
+                   "--seek-seed", "77", "--seeks", "2")
+    assert result["decoded_frame_downloads"] == 0
+    for series, count in ((result, 3), (result["seeks"], 2)):
+        p = series["gpu_profile"]
+        assert p["kernel"]["p50_ms"] > 0 and p["output"]["p50_ms"] > 0
+        assert (p["lens_flag"]["p50_ms"] > 0) == dual
+        assert p["output_bytes"] == count * result["output_bytes_per_frame"]
+        assert p["lens_flag_bytes"] == count * 4 * (4 if dual else 0)
+        assert p["workspace_peak_bytes"] == (99 * 55 * 6 + 3) // 4 * 4 + (4 if dual else 0)
+        if p["pool_used_peak_bytes"] is not None:
+            assert p["pool_reserved_peak_bytes"] >= p["pool_used_peak_bytes"] >= p["workspace_peak_bytes"]
 
 
 def test_legacy_text_output(command):

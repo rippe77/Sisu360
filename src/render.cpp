@@ -8,6 +8,7 @@
 extern "C" {
 #include <libavutil/hwcontext_cuda.h>
 }
+#include "gpu_profile.hpp"
 #endif
 
 namespace sisu360 {
@@ -184,6 +185,14 @@ void Frame::render_into(const View& v, void* dst, size_t stride, size_t bytes) c
 struct FrameAccess {
     static const FrameData& get(const Frame& frame) { return *frame.data_; }
 };
+
+void GpuProfile::render(const Frame& frame, const View& v, void* dst, size_t stride,
+                        size_t bytes) {
+    validate_target(v, dst, stride, bytes);
+    const auto& data = FrameAccess::get(frame);
+    const auto& device = cuda_source(data);
+    project_cuda_to_host(prepare(data, v), device.cuda_ctx, device.stream, dst, stride, this);
+}
 
 void render_device(const Frame& frame, const View& v, const DeviceTarget& target) {
     validate_target(v, target.data, target.pitch, target.bytes);

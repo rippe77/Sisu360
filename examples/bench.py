@@ -3,6 +3,11 @@
 The default reproduces the original one-frame seek/warmup and 30 sequential
 requests. Cold seeks reopen the source each time without clearing OS caches.
 Run one configuration per process for an independent peak working set.
+Use --backend cuda --gpu-profile for CUDA events per view set. This adds
+overhead, including synchronization. Re-run without profiling for throughput.
+Pool peaks cover that CUDA pool's lifetime (including warmup and other users),
+exclude non-pool allocations such as NVDEC surfaces and can be unavailable.
+Workspace peak is the largest individual projector allocation request.
 """
 import argparse
 import json
@@ -49,15 +54,32 @@ def views_at(args, index):
             for yaw in args.yaw]
 
 
-def sample(src, views, target=None):
+def gpu_summary(samples):
+    if not samples:
+        return {}
+    profile = {stage: summarize([item[stage + "_ms"] for item in samples])
+               for stage in ("kernel", "lens_flag", "output")}
+    for key in ("output_bytes", "lens_flag_bytes"):
+        profile[key] = sum(item[key] for item in samples)
+    for key in ("workspace_peak_bytes", "pool_used_peak_bytes", "pool_reserved_peak_bytes"):
+        profile[key] = max((item[key] for item in samples if key in item), default=None)
+    return dict(gpu_profile=profile)
+
+
+def sample(src, views, target=None, gpu_samples=None):
     start = clock()
     frame = src.next() if target is None else src.seek(target)
     selected = clock()
     if frame is None:
         return None
     count = src.decoded
-    images = frame.render_views(views)
+    if gpu_samples is None:
+        images = frame.render_views(views)
+    else:
+        images, gpu = frame._profile_views(views)
     delivered = clock()
+    if gpu_samples is not None:
+        gpu_samples.append(gpu)
     render_decodes = src.decoded - count
     if render_decodes:
         raise RuntimeError("rendering triggered another decode")
@@ -77,6 +99,7 @@ def cold_seeks(args, duration):
         raise ValueError("random seeks require known source duration")
     rng = random.Random(args.seek_seed)
     times = []
+    gpu_samples = [] if args.gpu_profile else None
     decoded = 0
     for i in range(args.seeks):
         target = rng.random() * duration
@@ -84,7 +107,7 @@ def cold_seeks(args, duration):
         start = clock()
         with open_source(args) as src:
             opened = (clock() - start) * 1000
-            timing = sample(src, views, target)
+            timing = sample(src, views, target, gpu_samples)
             if timing is None:
                 raise ValueError("random seek returned no frame within source duration")
             times.append((opened, *timing))
@@ -93,7 +116,7 @@ def cold_seeks(args, duration):
     return dict(count=len(times), seed=args.seek_seed, decoded=decoded,
                 render_decodes=int(render_decodes.sum()),
                 open=summarize(opened), seek=summarize(sought), render=summarize(rendered),
-                total=summarize(opened + sought + rendered))
+                total=summarize(opened + sought + rendered), **gpu_summary(gpu_samples))
 
 
 def benchmark(args):
@@ -102,11 +125,13 @@ def benchmark(args):
         opened = (clock() - start) * 1000
         info = src.info
         times = []
+        gpu_samples = [] if args.gpu_profile else None
         first_seek = None
         warmup_decoded = 0
         for i in range(args.warmup + args.frames):
             # Prepare the request before timing either fixed or moving views.
-            timing = sample(src, views_at(args, i), 0 if i == 0 and args.warmup else None)
+            timing = sample(src, views_at(args, i), 0 if i == 0 and args.warmup else None,
+                            gpu_samples if i >= args.warmup else None)
             if timing is None:
                 break
             if i < args.warmup:
@@ -140,6 +165,7 @@ def benchmark(args):
         render_decodes=int(render_decodes.sum()), open_ms=opened, seek0_ms=first_seek,
         decode=summarize(decode), render=summarize(render), **total,
         fps=1000 / total["mean_ms"], peak_rss_bytes=peak, seeks=seeks,
+        **gpu_summary(gpu_samples),
     )
 
 
@@ -149,6 +175,8 @@ def main():
     p.add_argument("--proxy", default="")
     p.add_argument("--lens", default="auto")
     p.add_argument("--backend", default="cpu")
+    p.add_argument("--gpu-profile", action="store_true",
+                   help="collect event timings, projector bytes and memory pool peaks")
     p.add_argument("--layout", default="auto")
     p.add_argument("--frames", type=int, default=30)
     p.add_argument("--width", type=int, default=1920, help="16:9 output width")
@@ -167,6 +195,10 @@ def main():
     p.add_argument("--seeks", type=int, help="cold seeks per run (default 30 with --seek-seed)")
     p.add_argument("--json", action="store_true")
     args = p.parse_args()
+    if args.gpu_profile and args.backend != "cuda":
+        p.error("--gpu-profile requires --backend cuda")
+    if args.gpu_profile and not hasattr(s.Frame, "_profile_views"):
+        p.error("--gpu-profile requires a CUDA-enabled package with profiling support")
     if args.frames < 1 or args.views < 1 or args.width < 2 or args.warmup < 0:
         p.error("frames and views must be positive, width >= 2 and warmup >= 0")
     if args.seeks is not None and (args.seek_seed is None or args.seeks < 1):
@@ -192,6 +224,8 @@ def main():
     stages = (result["decode"], result["render"], result)
     print(np.round([[stage[key] for stage in stages] for key in ("p50_ms", "p95_ms")], 2))
     print("peak_rss_bytes", result["peak_rss_bytes"])
+    if args.gpu_profile:
+        print("GPU profile", result["gpu_profile"])
     if result["seeks"]:
         print("cold seeks", result["seeks"])
 

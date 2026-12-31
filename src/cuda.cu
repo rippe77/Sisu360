@@ -1,4 +1,6 @@
 #include "project.cuh"
+#include "gpu_profile.hpp"
+#include <algorithm>
 #include <cuda_runtime.h>
 #include <memory>
 #include <stdexcept>
@@ -36,8 +38,30 @@ __global__ void project_view(const Job job, uint8_t* data, size_t pitch, unsigne
         atomicExch(uncovered, 1u);
 }
 
+struct Event {
+    cudaEvent_t handle;
+    Event() { check_cuda(cudaEventCreate(&handle), "create timing event"); }
+    Event(const Event&) = delete;
+    Event& operator=(const Event&) = delete;
+    ~Event() { cudaEventDestroy(handle); }
+
+    void mark(cudaStream_t stream) const {
+        check_cuda(cudaEventRecord(handle, stream), "record timing event");
+    }
+    double since(const Event& start) const {
+        float ms;
+        check_cuda(cudaEventElapsedTime(&ms, start.handle, handle), "elapsed CUDA time");
+        return ms;
+    }
+};
+
+struct Timings {
+    Event start, kernel, flag;
+};
+
+template <bool Measure = false>
 void launch(const Job& job, void* dst, size_t pitch, cudaStream_t stream,
-            unsigned* uncovered = nullptr) {
+            unsigned* uncovered = nullptr, Timings* times = nullptr) {
     const dim3 block(32, 8);
     const dim3 grid((job.width + block.x - 1) / block.x, (job.height + block.y - 1) / block.y);
     check_cuda(cudaGetLastError(), "previous CUDA operation");
@@ -51,16 +75,28 @@ void launch(const Job& job, void* dst, size_t pitch, cudaStream_t stream,
         }
         check_cuda(cudaMemsetAsync(uncovered, 0, sizeof(unsigned), stream), "clear lens status");
     }
+    if constexpr (Measure)
+        times->start.mark(stream);
     project_view<<<grid, block, 0, stream>>>(job, static_cast<uint8_t*>(dst), pitch, uncovered);
     check_cuda(cudaGetLastError(), "launch projection");
+    // Even on an event failure, finish queued work before releasing the frame.
+    const auto kernel_recorded =
+        Measure ? cudaEventRecord(times->kernel.handle, stream) : cudaSuccess;
     // Keep the flag on the same stream and wait even if enqueueing its copy
     // fails. The caller can release a device target as soon as we return.
     unsigned value = 0;
     const auto copied = uncovered ? cudaMemcpyAsync(&value, uncovered, sizeof(value),
                                                     cudaMemcpyDeviceToHost, stream)
                                   : cudaSuccess;
+    // Defer timing errors until no queued copy can still use the stack flag.
+    const auto recorded =
+        Measure && uncovered ? cudaEventRecord(times->flag.handle, stream) : cudaSuccess;
     check_cuda(cudaStreamSynchronize(stream), "complete projection");
     check_cuda(copied, "read lens status");
+    if constexpr (Measure) {
+        check_cuda(kernel_recorded, "record projection time");
+        check_cuda(recorded, "record lens status time");
+    }
     if (value)
         throw std::invalid_argument("uncovered ray in lens projection");
 }
@@ -92,7 +128,7 @@ void project_cuda(const Job& job, CUcontext context, CUstream input, const Devic
 }
 
 void project_cuda_to_host(const Job& job, CUcontext context, CUstream input, void* dst,
-                          size_t stride) {
+                          size_t stride, GpuProfile* profile) {
     CurrentContext current(context);
     const size_t row = size_t(job.width) * 3 * (job.bits / 8);
     // Put the optional status word just past the last pixel, aligned even
@@ -114,8 +150,42 @@ void project_cuda_to_host(const Job& job, CUcontext context, CUstream input, voi
     };
     std::unique_ptr<void, decltype(release)> buffer(device, release);
     auto* uncovered = job.layout == 1 ? device + words : nullptr;
-    launch(job, device, row, input, uncovered);
-    check_cuda(cudaMemcpy2D(dst, stride, device, row, row, job.height, cudaMemcpyDeviceToHost),
-               "download projected image");
+    auto download = [&] {
+        check_cuda(cudaMemcpy2D(dst, stride, device, row, row, job.height, cudaMemcpyDeviceToHost),
+                   "download projected image");
+    };
+    if (!profile) {
+        launch(job, device, row, input, uncovered);
+        download();
+        return;
+    }
+
+    Timings times;
+    launch<true>(job, device, row, input, uncovered, &times);
+    profile->kernel_ms += times.kernel.since(times.start);
+    if (uncovered) {
+        profile->lens_flag_ms += times.flag.since(times.kernel);
+        profile->lens_flag_bytes += sizeof(unsigned);
+    }
+    // cudaMemcpy2D uses the default stream. These markers include pageable
+    // staging and submission gaps, so this is not a raw DMA measurement.
+    times.start.mark(nullptr);
+    download();
+    times.kernel.mark(nullptr);
+    check_cuda(cudaEventSynchronize(times.kernel.handle), "wait for download event");
+    profile->output_ms += times.kernel.since(times.start);
+    profile->output_bytes += row * job.height;
+    profile->workspace_peak_bytes = std::max<uint64_t>(profile->workspace_peak_bytes, bytes);
+    if (pools) {
+        cudaMemPool_t pool;
+        check_cuda(cudaDeviceGetMemPool(&pool, id), "query CUDA memory pool");
+        check_cuda(cudaMemPoolGetAttribute(pool, cudaMemPoolAttrUsedMemHigh,
+                                           &profile->pool_used_peak_bytes),
+                   "peak used bytes");
+        check_cuda(cudaMemPoolGetAttribute(pool, cudaMemPoolAttrReservedMemHigh,
+                                           &profile->pool_reserved_peak_bytes),
+                   "peak reserved bytes");
+        profile->pooled = true;
+    }
 }
 } // namespace sisu360

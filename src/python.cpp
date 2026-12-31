@@ -1,5 +1,8 @@
 #include "sisu360/sisu360.hpp"
 #include "output.hpp"
+#ifdef SISU360_CUDA
+#include "gpu_profile.hpp"
+#endif
 #include <pybind11/pybind11.h>
 #include <pybind11/numpy.h>
 #include <pybind11/stl.h>
@@ -33,17 +36,41 @@ class PythonSource {
     void close() { call(&Source::close); }
 };
 
-py::array render(const Frame& frame, View view) {
+py::array render_image(const View& view, auto project) {
     const auto stride = row_size(view);
     const auto type = view.bits == 8 ? py::dtype::of<uint8_t>() : py::dtype::of<uint16_t>();
     py::array image(type, {view.height, view.width, 3});
     void* data = image.mutable_data();
     {
         py::gil_scoped_release release;
-        frame.render_into(view, data, stride, stride * view.height);
+        project(data, stride, stride * view.height);
     }
     return image;
 }
+
+py::array render(const Frame& frame, View view) {
+    return render_image(view, [&](auto... target) { frame.render_into(view, target...); });
+}
+
+#ifdef SISU360_CUDA
+py::tuple profile_views(const Frame& frame, std::vector<View> views) {
+    GpuProfile profile;
+    py::list images;
+    for (const auto& view : views) {
+        images.append(
+            render_image(view, [&](auto... target) { profile.render(frame, view, target...); }));
+    }
+    py::dict stats("kernel_ms"_a = profile.kernel_ms, "lens_flag_ms"_a = profile.lens_flag_ms,
+                   "output_ms"_a = profile.output_ms, "output_bytes"_a = profile.output_bytes,
+                   "lens_flag_bytes"_a = profile.lens_flag_bytes,
+                   "workspace_peak_bytes"_a = profile.workspace_peak_bytes);
+    if (profile.pooled) {
+        stats["pool_used_peak_bytes"] = profile.pool_used_peak_bytes;
+        stats["pool_reserved_peak_bytes"] = profile.pool_reserved_peak_bytes;
+    }
+    return py::make_tuple(images, stats);
+}
+#endif
 }
 
 PYBIND11_MODULE(_sisu360,m) {
@@ -66,6 +93,9 @@ PYBIND11_MODULE(_sisu360,m) {
         .def_property_readonly("seconds",&Frame::seconds)
         .def_property_readonly("time_base",[](const Frame& f){return py::make_tuple(f.info().num,f.info().den);})
         .def("render",&render)
+#ifdef SISU360_CUDA
+        .def("_profile_views", &profile_views)
+#endif
         .def("render_views",[](const Frame& f,std::vector<View> views){
             py::list result;
             for(const auto& v:views) result.append(render(f,v));

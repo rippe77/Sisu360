@@ -165,6 +165,10 @@ Set `View.stabilization` in C++ or pass `stabilization=` to the Python view cons
 
 `Info.imu` reports a loaded trajectory. Experimental holds remain absent from the advertised capabilities until the X4 lag, horizon, drift, lens timing and visual comparisons are independently verified. An absent rear exposure table uses the common front timing with a warning. A malformed table fails. The assumed 0.5 ms lag needs an X4 measurement.
 
+### Measuring CUDA work
+
+Pass `--backend cuda --gpu-profile --json` to `examples/bench.py` for [kernel and output event measurements](docs/validation.md#cuda-event-diagnostics), transferred bytes and projector workspace. Pool peaks include warmup and other users of that pool. NVDEC allocations are outside this measurement. Omit profiling for throughput comparisons.
+
 ## Reference checks
 
 For short, locally matched clips set `SISU360_ORIGINAL` and `SISU360_REFERENCE`, and optionally `SISU360_PROXY`. Run `python examples/compare.py --lens bare --start-pts 0 --frames 12` only for confirmed bare lenses with this timing and frame count. Use `--proxy` for the same verified companion used by the reference. The utility checks dimensions, relative timestamps and frame count, then reports channel and spatial errors. Set per-frame angles with `--moving` as described in `--help`. Encoded references include codec and color conversion effects. Keep reports local. The [comparison protocol](docs/superpowers/plans/2026-12-31-sisu360.md#paired-comparison-with-reframe360) also requires independent quality and matched end-to-end speed tests.
