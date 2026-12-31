@@ -1,0 +1,302 @@
+// Gyro bias and gravity estimation adapted from reframe360.
+#include "orientation.hpp"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <stdexcept>
+
+namespace sisu360 {
+namespace {
+constexpr double max_interval_s = .05;
+constexpr double bucket_s = .1;
+// The linearized drift model loses accuracy over long recordings. Estimate one
+// common bias using local gravity directions and a fresh reach integral per minute.
+constexpr size_t fit_window = size_t(60 / bucket_s);
+constexpr double gravity_sigma_s = 15;
+constexpr double gravity_noise_g = .18;
+constexpr double gyro_error_rad_s = .007;
+
+void check(bool valid, const char* message) {
+    if (!valid)
+        throw std::invalid_argument(message);
+}
+
+double row_time(double center, double row, double readout) {
+    check(row >= 0 && row <= 1 && readout >= 0, "invalid sensor row or duration");
+    const double t = center + (row - .5) * readout;
+    check(std::isfinite(t), "invalid exposure time");
+    return t;
+}
+
+MotionQuaternion normalized(MotionQuaternion q) {
+    const double n = std::sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z);
+    check(std::isfinite(n) && n > 0, "invalid orientation quaternion");
+    return {q.w / n, q.x / n, q.y / n, q.z / n};
+}
+
+MotionQuaternion compose(MotionQuaternion a, MotionQuaternion b) {
+    return normalized({a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+                       a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+                       a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+                       a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w});
+}
+
+MotionQuaternion increment(Vec omega, double dt) {
+    const double half = .5 * dt * std::sqrt(omega.dot(omega));
+    check(half < pi * .5, "ambiguous angular increment");
+    const double scale = .5 * dt * (half == 0 ? 1 : std::sin(half) / half);
+    return {std::cos(half), scale * omega.x, scale * omega.y, scale * omega.z};
+}
+
+MotionQuaternion align_up(Vec force) {
+    const double side = std::hypot(double(force.x), double(force.z));
+    if (side == 0)
+        return force.y < 0 ? MotionQuaternion{} : MotionQuaternion{0, 0, 0, 1};
+    const double half = .5 * std::atan2(side, -double(force.y));
+    const double scale = std::sin(half) / side;
+    return {std::cos(half), scale * force.z, 0, -scale * force.x};
+}
+
+// Average the specific force in the frame established by integrating the gyro.
+// Each column of reach is the integral of a camera axis in that same frame.
+struct Bucket {
+    Vec force{};
+    std::array<Vec, 3> reach{};
+    float trust = 0;
+};
+
+void add_window(double (&normal)[3][4], std::span<const Bucket> steps, bool refine) {
+    Vec gravity{};
+    std::array<Vec, 3> mean{};
+    float total = 0;
+    for (const auto& step : steps) {
+        total += step.trust;
+        gravity = gravity + step.force * step.trust;
+        for (int i = 0; i < 3; ++i)
+            mean[i] = mean[i] + step.reach[i] * step.trust;
+    }
+    if (total <= 0 || gravity.dot(gravity) <= total * total * .25f)
+        return;
+    gravity = gravity * (1 / total);
+    for (auto& axis : mean)
+        axis = axis * (1 / total);
+
+    // A small constant bias rotates gravity by (reach * bias) cross up.
+    // Regularization keeps unobservable components (e.g. yaw at rest) near zero.
+    double noise2 = gravity_noise_g * gravity_noise_g;
+    if (refine) {
+        // After the first fit, clean gravity measurements constrain small residual
+        // errors much more tightly. Keep a 5 mg floor to avoid amplifying roundoff.
+        double scatter = 0;
+        for (const auto& step : steps) {
+            const Vec residual = step.force - gravity;
+            scatter += step.trust * residual.dot(residual);
+        }
+        noise2 = std::clamp(scatter / total, .005 * .005, noise2);
+    }
+    const Vec up = gravity.unit();
+    for (const auto& step : steps) {
+        const Vec residual = step.force - gravity;
+        // A brief lateral acceleration can remain close to 1 g. Limit its effect on the bias.
+        const double weight = step.trust / (noise2 + residual.dot(residual));
+        Vec tilt[3];
+        for (int i = 0; i < 3; ++i)
+            tilt[i] = (step.reach[i] - mean[i]).cross(up);
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j)
+                normal[i][j] += weight * tilt[i].dot(tilt[j]);
+            normal[i][3] += weight * tilt[i].dot(residual);
+        }
+    }
+}
+Vec fit_bias(std::span<const Bucket> steps, Vec previous, bool refine) {
+    constexpr double prior = 1 / (gyro_error_rad_s * gyro_error_rad_s);
+    double normal[3][4] = {{prior, 0, 0, -prior * previous.x},
+                           {0, prior, 0, -prior * previous.y},
+                           {0, 0, prior, -prior * previous.z}};
+    while (!steps.empty()) {
+        const size_t count = std::min(fit_window, steps.size());
+        add_window(normal, steps.first(count), refine);
+        steps = steps.subspan(count);
+    }
+
+    // The strictly positive prior makes the normal matrix positive definite.
+    for (int i = 0; i < 3; ++i) {
+        const double pivot = normal[i][i];
+        check(std::isfinite(pivot) && pivot > 0, "degenerate gyro bias");
+        for (int j = i; j < 4; ++j)
+            normal[i][j] /= pivot;
+        for (int k = 0; k < 3; ++k) {
+            if (i == k)
+                continue;
+            const double scale = normal[k][i];
+            for (int j = i; j < 4; ++j)
+                normal[k][j] -= normal[i][j] * scale;
+        }
+    }
+    return previous + Vec{float(normal[0][3]), float(normal[1][3]), float(normal[2][3])};
+}
+
+std::vector<MotionQuaternion> gravity_corrections(const std::vector<Bucket>& steps) {
+    constexpr size_t radius = size_t(3 * gravity_sigma_s / bucket_s);
+    std::array<float, radius + 1> weights{};
+    for (size_t i = 0; i <= radius; ++i) {
+        const double d = double(i) * bucket_s / gravity_sigma_s;
+        weights[i] = float(std::exp(-.5 * d * d));
+    }
+    std::vector<MotionQuaternion> result;
+    result.reserve(steps.size());
+    for (size_t i = 0; i < steps.size(); ++i) {
+        Vec force{};
+        float total = 0;
+        const size_t first = i > radius ? i - radius : 0;
+        const size_t last = std::min(i + radius + 1, steps.size());
+        for (size_t j = first; j < last; ++j) {
+            const float weight = steps[j].trust * weights[i > j ? i - j : j - i];
+            force = force + steps[j].force * weight;
+            total += weight;
+        }
+        check(total > 0 && force.dot(force) > total * total * .25f,
+              "unreliable local gravity direction");
+        // Align relative to a fixed frame. Near upside-down, solving every bucket
+        // independently would let tiny force changes turn the camera by half a revolution.
+        if (result.empty())
+            result.push_back(align_up(force));
+        else
+            result.push_back(compose(align_up(result.front().matrix() * force), result.front()));
+    }
+    return result;
+}
+} // namespace
+
+double exposure_time(std::uint64_t stamp_us, std::uint64_t origin_us, double delay_ms, double lag_s,
+                     double exposure_s, double row, double readout_s) {
+    check(exposure_s > 0 && lag_s >= 0, "invalid exposure or lag");
+    const double delta_us =
+        stamp_us >= origin_us ? double(stamp_us - origin_us) : -double(origin_us - stamp_us);
+    return row_time(delta_us * 1e-6 + delay_ms * 1e-3 - lag_s - exposure_s * .5, row, readout_s);
+}
+
+Mat MotionQuaternion::matrix() const {
+    // Mat stores columns, ordered as the camera's right, down and forward axes.
+    return {
+        {float(1 - 2 * (y * y + z * z)), float(2 * (x * y + w * z)), float(2 * (x * z - w * y))},
+        {float(2 * (x * y - w * z)), float(1 - 2 * (x * x + z * z)), float(2 * (y * z + w * x))},
+        {float(2 * (x * z + w * y)), float(2 * (y * z - w * x)), float(1 - 2 * (x * x + y * y))}};
+}
+
+MotionQuaternion MotionQuaternion::interpolate(MotionQuaternion other, double share) const {
+    check(share >= 0 && share <= 1, "invalid rotation interpolation");
+    const double dot = w * other.w + x * other.x + y * other.y + z * other.z;
+    double a = 1 - share, b = share;
+    if (std::abs(dot) < .9995) {
+        const double angle = std::acos(std::abs(dot));
+        a = std::sin(a * angle);
+        b = std::sin(b * angle);
+    }
+    if (dot < 0)
+        b = -b;
+    return normalized(
+        {a * w + b * other.w, a * x + b * other.x, a * y + b * other.y, a * z + b * other.z});
+}
+
+OrientationTrack::OrientationTrack(std::span<const MotionSample> samples, double first_exposure_s) {
+    check(samples.size() >= 2, "insufficient motion samples");
+    for (size_t i = 0; i < samples.size(); ++i) {
+        const auto& s = samples[i];
+        check(std::isfinite(s.seconds) && std::isfinite(s.gyro.dot(s.gyro)) &&
+                  std::isfinite(s.accel.dot(s.accel)),
+              "nonfinite motion sample");
+        if (i > 0) {
+            const double dt = s.seconds - samples[i - 1].seconds;
+            check(dt > 0 && dt < max_interval_s, "invalid motion interval");
+            const auto& prev = samples[i - 1].gyro;
+            check(dt * std::sqrt(std::max(prev.dot(prev), s.gyro.dot(s.gyro))) < pi,
+                  "ambiguous angular velocity");
+        }
+    }
+    check(first_exposure_s >= samples.front().seconds && first_exposure_s <= samples.back().seconds,
+          "first exposure outside motion coverage");
+    keys_.resize(samples.size());
+    const double origin = samples.front().seconds;
+    Vec bias{};
+    std::vector<Bucket> steps;
+    for (int pass = 0; pass <= 2; ++pass) {
+        steps.clear();
+        MotionQuaternion pose;
+        std::array<Vec, 3> reach{};
+        size_t i = 0;
+        while (i < samples.size()) {
+            if (steps.size() % fit_window == 0)
+                reach = {};
+            const size_t first = i;
+            const double end = double(steps.size() + 1) * bucket_s;
+            Bucket bucket;
+            Vec rate{};
+            do {
+                const auto& sample = samples[i];
+                if (i > 0) {
+                    const auto& prev = samples[i - 1];
+                    const double dt = sample.seconds - prev.seconds;
+                    const Vec midpoint = (sample.gyro + prev.gyro) * .5f - bias;
+                    pose = compose(pose, increment(midpoint, dt));
+                    const Mat axes = pose.matrix();
+                    reach[0] = reach[0] + axes.a * float(dt);
+                    reach[1] = reach[1] + axes.b * float(dt);
+                    reach[2] = reach[2] + axes.c * float(dt);
+                }
+                keys_[i] = {sample.seconds, pose};
+                rate = rate + sample.gyro;
+                bucket.force = bucket.force + pose.matrix() * sample.accel;
+                for (int j = 0; j < 3; ++j)
+                    bucket.reach[j] = bucket.reach[j] + reach[j];
+                ++i;
+            } while (i < samples.size() && samples[i].seconds - origin < end);
+            const float scale = 1.f / float(i - first);
+            bucket.force = bucket.force * scale;
+            rate = rate * scale;
+            for (auto& axis : bucket.reach)
+                axis = axis * scale;
+            const float error = (std::sqrt(bucket.force.dot(bucket.force)) - 1) / .08f;
+            // Trust gravity less under acceleration and rapid rotation.
+            if (std::abs(error) < 3)
+                bucket.trust = std::exp(-error * error) / (1 + rate.dot(rate) / (.61f * .61f));
+            steps.push_back(bucket);
+        }
+        if (pass < 2)
+            bias = fit_bias(steps, bias, pass > 0);
+    }
+
+    const auto corrections = gravity_corrections(steps);
+    for (auto& key : keys_) {
+        const double t = std::max(0., (key.seconds - origin) / bucket_s - .5);
+        const size_t a = std::min(size_t(t), corrections.size() - 1);
+        const size_t b = std::min(a + 1, corrections.size() - 1);
+        const auto lean = corrections[a].interpolate(corrections[b], t - double(a));
+        key.pose = compose(lean, key.pose);
+    }
+    const Vec forward = camera_to_world(first_exposure_s).c;
+    check(std::hypot(forward.x, forward.z) > 1e-6f, "first exposure has no horizontal heading");
+    heading_ = ry(-std::atan2(forward.x, forward.z));
+}
+
+Mat OrientationTrack::camera_to_world(double seconds) const {
+    check(!keys_.empty() && seconds >= keys_.front().seconds && seconds <= keys_.back().seconds,
+          "orientation outside motion coverage");
+    const auto next = std::lower_bound(keys_.begin(), keys_.end(), seconds,
+                                       [](const Key& k, double t) { return k.seconds < t; });
+    if (next->seconds == seconds)
+        return heading_ * next->pose.matrix();
+    const auto& prev = *(next - 1);
+    const double share = (seconds - prev.seconds) / (next->seconds - prev.seconds);
+    return heading_ * prev.pose.interpolate(next->pose, share).matrix();
+}
+
+Mat OrientationTrack::world_to_camera(double seconds) const {
+    return camera_to_world(seconds).inv();
+}
+
+Mat OrientationTrack::pose_at(double center_s, double normalized_row, double readout_s) const {
+    return world_to_camera(row_time(center_s, normalized_row, readout_s));
+}
+} // namespace sisu360

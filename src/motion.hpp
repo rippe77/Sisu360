@@ -1,0 +1,52 @@
+#pragma once
+#include "orientation.hpp"
+#include <array>
+#include <filesystem>
+#include <iosfwd>
+#include <limits>
+#include <memory>
+
+namespace sisu360 {
+struct Info;
+
+struct MotionRecord {
+    std::streamoff offset = 0;
+    std::uint32_t bytes = 0;
+};
+
+// Original-file offsets. [begin, end) excludes the directory and footer.
+struct MotionInput {
+    std::streamoff begin = 0, end = 0;
+    MotionRecord imu;
+    std::array<MotionRecord, 2> exposures;
+    std::uint64_t first_us = 0, raw = 0, g = 0, dps = 0;
+    double delay_ms = std::numeric_limits<double>::quiet_NaN();
+    double readout_ms = std::numeric_limits<double>::quiet_NaN();
+    double lag_s = std::numeric_limits<double>::quiet_NaN();
+    bool shared_shutter() const { return exposures[1].offset == 0 && exposures[1].bytes == 0; }
+};
+
+// Experimental X4 mode. Load only on explicit request after validating both video clocks.
+// The immutable result owns the complete trajectory, with no dependency on open streams.
+class X4Motion {
+  public:
+    static X4Motion read(std::istream& file, const MotionInput&, const Info&, std::int64_t frames);
+    bool shared_shutter() const { return shared_; }
+    double center(std::int64_t pts, int side) const;
+    void pose_rows(std::int64_t pts, Mat (&rows)[2][17]) const;
+
+  private:
+    using Times = std::vector<std::array<double, 2>>;
+    X4Motion(std::int64_t start, std::uint64_t ticks, double readout, bool shared, Times centers,
+             std::span<const MotionSample> samples);
+    std::int64_t start_;
+    std::uint64_t ticks_;
+    double readout_;
+    bool shared_;
+    Times centers_;
+    OrientationTrack track_;
+};
+
+std::shared_ptr<const X4Motion> read_x4_motion(const std::filesystem::path&, const Info&,
+                                               std::int64_t frames, double lag_s);
+} // namespace sisu360
