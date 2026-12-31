@@ -36,29 +36,33 @@ __global__ void project_view(const Job job, uint8_t* data, size_t pitch, unsigne
         atomicExch(uncovered, 1u);
 }
 
-void launch(const Job& job, void* dst, size_t pitch, cudaStream_t stream) {
+void launch(const Job& job, void* dst, size_t pitch, cudaStream_t stream,
+            unsigned* uncovered = nullptr) {
     const dim3 block(32, 8);
     const dim3 grid((job.width + block.x - 1) / block.x, (job.height + block.y - 1) / block.y);
     check_cuda(cudaGetLastError(), "previous CUDA operation");
     // Keep diagnostics independent for concurrent views. The only control
     // readback is a 4-byte flag for the calibrated dual-lens layout.
     std::unique_ptr<unsigned, decltype(&cudaFree)> status(nullptr, cudaFree);
-    unsigned* uncovered = nullptr;
     if (job.layout == 1) {
-        check_cuda(cudaMalloc(&uncovered, sizeof(unsigned)), "allocate lens status");
-        status.reset(uncovered);
+        if (!uncovered) {
+            check_cuda(cudaMalloc(&uncovered, sizeof(unsigned)), "allocate lens status");
+            status.reset(uncovered);
+        }
         check_cuda(cudaMemsetAsync(uncovered, 0, sizeof(unsigned), stream), "clear lens status");
     }
     project_view<<<grid, block, 0, stream>>>(job, static_cast<uint8_t*>(dst), pitch, uncovered);
     check_cuda(cudaGetLastError(), "launch projection");
+    // Keep the flag on the same stream and wait even if enqueueing its copy
+    // fails. The caller can release a device target as soon as we return.
+    unsigned value = 0;
+    const auto copied = uncovered ? cudaMemcpyAsync(&value, uncovered, sizeof(value),
+                                                    cudaMemcpyDeviceToHost, stream)
+                                  : cudaSuccess;
     check_cuda(cudaStreamSynchronize(stream), "complete projection");
-    if (status) {
-        unsigned value;
-        check_cuda(cudaMemcpy(&value, status.get(), sizeof(value), cudaMemcpyDeviceToHost),
-                   "read lens status");
-        if (value)
-            throw std::invalid_argument("uncovered ray in lens projection");
-    }
+    check_cuda(copied, "read lens status");
+    if (value)
+        throw std::invalid_argument("uncovered ray in lens projection");
 }
 } // namespace
 
@@ -91,10 +95,26 @@ void project_cuda_to_host(const Job& job, CUcontext context, CUstream input, voi
                           size_t stride) {
     CurrentContext current(context);
     const size_t row = size_t(job.width) * 3 * (job.bits / 8);
-    void* device;
-    check_cuda(cudaMalloc(&device, row * job.height), "allocate projected image");
-    std::unique_ptr<void, decltype(&cudaFree)> buffer(device, cudaFree);
-    launch(job, device, row, input);
+    // Put the optional status word just past the last pixel, aligned even
+    // for odd-width BGR8 images. Never write into caller-owned padding.
+    const size_t words = (row * job.height + sizeof(unsigned) - 1) / sizeof(unsigned);
+    const size_t bytes = (words + (job.layout == 1)) * sizeof(unsigned);
+    int id, pools;
+    check_cuda(cudaGetDevice(&id), "query CUDA device");
+    check_cuda(cudaDeviceGetAttribute(&pools, cudaDevAttrMemoryPoolsSupported, id),
+               "query stream-ordered allocation support");
+    unsigned* device;
+    check_cuda(pools ? cudaMallocAsync(&device, bytes, input) : cudaMalloc(&device, bytes),
+               "allocate projected image");
+    auto release = [input, pools](void* p) {
+        if (pools)
+            cudaFreeAsync(p, input);
+        else
+            cudaFree(p);
+    };
+    std::unique_ptr<void, decltype(release)> buffer(device, release);
+    auto* uncovered = job.layout == 1 ? device + words : nullptr;
+    launch(job, device, row, input, uncovered);
     check_cuda(cudaMemcpy2D(dst, stride, device, row, row, job.height, cudaMemcpyDeviceToHost),
                "download projected image");
 }

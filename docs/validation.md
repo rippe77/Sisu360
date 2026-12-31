@@ -2,6 +2,8 @@
 
 Keep the [original measurements](feasibility.md) as a separate baseline. These observations concern development builds. A passing row does not qualify an entire camera or replace a legacy workflow.
 
+[Manual run 53045865209](https://github.com/rippe77/Sisu360/actions/runs/53045865209) on `476bbfe` passed MSVC, clang-cl, GCC and Clang, with CUDA compilation on the primary pair. GPU execution ran locally only.
+
 ## GPU ownership and transfers
 
 [Manual run 53041049429](https://github.com/rippe77/Sisu360/actions/runs/53041049429) on `85b43bf` passed four CPU jobs including optional CUDA compilation on MSVC and GCC. The hosted GPU runtime job was skipped. Local Windows and WSL2 GPU CTests passed on the same laptop with an RTX A1000 6 GB and driver 621.47. See the [toolchain commands](../README.md#optional-nvidia-build).
@@ -127,3 +129,31 @@ Windows, same laptop, native code as in `2bd1196`. Three alternating pairs in or
 Sisu360's in-process timer through verification measured 6.002, 5.709 and 8.291 s. Input loop p50 ranged from 21.85 to 29.92 ms and p95 from 39.00 to 85.35 ms. The Python process peaked at 559 MiB excluding the encoder. Each run decoded 240 lens pictures, with no full-surface downloads. Each output frame still crosses the host boundary.
 
 A separate run verified all 120 relative timestamps in both MP4s and compared their decoded BT.709 BGR8 images. Mean absolute error was 1.797 codes, worst frame p95 6, maximum 33, aggregate PSNR 39.91 dB. These are differences between outputs. Neither output is independent ground truth. The observed median time ratio of 2.46 applies only to this short video-only diagnostic. Recheck under isolated load, with actual consumer delivery, world stabilization, seam crossings, identical grading and the audio timeline before any replacement decision.
+
+## Retained-frame projection and allocation
+
+The Windows CUDA build now renders straight into NumPy-owned contiguous arrays. For host views use a stream-ordered allocation when supported. Keep the optional status word just past the aligned end of the image and read it on the projection stream. The non-pool allocation branch still requires hardware validation.
+
+With the same laptop, MSVC 19.44, NVCC 12.8.93, synthetic held frames, 30 warmup and 300 timed instants per process, the median p95 over three runs was as follows. Compare the lens coverage code, pooled GPU storage, then pooling with direct NumPy output. At each step rotate through 360° over 300 instants, pitch 15° × sin(phase), roll 6° × cos(2 × phase), horizontal field 100°, camera hold, BGR8. Four views are separated by 90° yaw. These times exclude decode.
+
+| Synthetic input | View | Before ms | Pool ms | Pool and direct output ms |
+|---|---|---:|---:|---:|
+| Two 3840 × 3840 HEVC tracks | One 1080p | 4.74 | 2.91 | 2.57 |
+| Two 3840 × 3840 HEVC tracks | Four 360p | 3.70 | 1.33 | 1.18 |
+| 1664 × 832 H.264 | One 1080p | 4.37 | 2.97 | 2.30 |
+| 1664 × 832 H.264 | Four 360p | 4.26 | 1.92 | 1.78 |
+
+Scratch stress checks compared exact outputs from 120 concurrent mixed-depth views. Across 500 serial 1080p views, used pool bytes returned to zero, with peak 6,220,804 bytes and 32 MiB reserved at all four checkpoints. Fifty uncovered-ray failures recovered on the next valid render. The installed GPU regression now checks odd-width output, concurrent calls, coverage failures and recovery on Windows and Linux. Run with `SISU360_TEST_CUDA=1` and an FFmpeg H.264 encoder selected by `SISU360_TEST_ENCODER` (default libx264).
+
+### Real X4 repeat
+
+On Windows compare the `2bd1196` CUDA build and the optimized build based on `476bbfe`. Use the same confirmed pair, `--stabilization world --projection stereographic`, 30 warmup and 300 timed frames, moving at 1080p or four 360p views. Alternate before/after, after/before, before/after in fresh processes. No concurrent builds or media jobs. Each row gives the throughput range and medians across the three p50 and p95 measurements. No full input downloads or extra decodes were detected.
+
+| Input and work | Before instants/s | After instants/s | Before p95 ms | After p95 ms | Render p50 ms before → after | Peak process MiB before → after |
+|---|---:|---:|---:|---:|---:|---:|
+| Original moving | 39.53–43.72 | 39.46–50.90 | 36.02 | 29.62 | 7.23 → 5.21 | 542 → 572 |
+| Original four | 42.73–44.74 | 55.21–57.18 | 32.51 | 23.42 | 6.59 → 2.06 | 536 → 568 |
+| LRV moving | 275.35–306.24 | 551.36–585.78 | 3.84 | 2.06 | 3.25 → 1.55 | 188 → 218 |
+| LRV four | 280.99–302.69 | 725.07–810.46 | 3.99 | 1.54 | 3.11 → 1.06 | 185 → 214 |
+
+The four-view and LRV improvements exceeded the spread, with about 30 MiB extra peak working set. Retain the change for these cases. The original moving ranges overlap. One optimized run reached 37.87 ms p95, above the 33.3 ms preview target. Its median decode time alone was 16.77 ms. Repeating the 96-view lens coverage comparison per source still gave p99 0 and maximum 1. These runs exclude audio, encoding and desktop display. The experimental world-view discrepancy remains a separate quality blocker.

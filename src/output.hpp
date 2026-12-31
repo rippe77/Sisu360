@@ -1,0 +1,13 @@
+#pragma once
+#include "sisu360/sisu360.hpp"
+#include <stdexcept>
+
+namespace sisu360 {
+// Validate dimensions before either the native or Python caller allocates storage.
+inline size_t row_size(const View& v) {
+    if (v.width <= 0 || v.width > 16384 || v.height <= 0 || v.height > 16384 ||
+        int64_t(v.width) * v.height > 67108864 || (v.bits != 8 && v.bits != 16))
+        throw std::invalid_argument("invalid output size or depth");
+    return size_t(v.width) * 3 * (v.bits / 8);
+}
+} // namespace sisu360

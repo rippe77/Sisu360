@@ -1,6 +1,7 @@
 #include "detail.hpp"
 #include "motion.hpp"
 #include "max.hpp"
+#include "output.hpp"
 #include "project.cuh"
 
 #ifdef SISU360_CUDA
@@ -56,13 +57,6 @@ Surface surface(const AVFrame& f) {
         s.kb = .0593f;
     }
     return s;
-}
-
-size_t row_size(const View& v) {
-    require(v.width > 0 && v.width <= 16384 && v.height > 0 && v.height <= 16384 &&
-                int64_t(v.width) * v.height <= 67108864 && (v.bits == 8 || v.bits == 16),
-            "invalid output size or depth");
-    return size_t(v.width) * 3 * (v.bits / 8);
 }
 
 void validate_target(const View& v, void* dst, size_t stride, size_t bytes) {

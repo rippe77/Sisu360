@@ -22,9 +22,23 @@ def test_independent_images(tmp_path, bits, dtype):
     gc.collect()
 
     assert a.dtype == b.dtype == dtype
+    assert a.flags.owndata and b.flags.owndata
     assert a.flags.c_contiguous and not np.shares_memory(a, b)
     np.testing.assert_array_equal(a, b)
     a[:] = 0
     gray = cv2.cvtColor(b, cv2.COLOR_BGR2GRAY)
     assert gray.shape == (57, 101)
     assert abs(int(gray[28, 50]) - (45 - 16) * np.iinfo(dtype).max / 219) < 1
+
+
+def test_validate_before_numpy_allocation(tmp_path):
+    path = tmp_path / "sphere.y4m"
+    sphere(path)
+    with s.open(path, layout="equirect") as source:
+        frame = source.next()
+        for view in (s.View(-1, 1), s.View(1, 0), s.View(16385, 1), s.View(1, 16385),
+                     s.View(13, 9, bits=10)):
+            with pytest.raises(ValueError, match="invalid output size or depth"):
+                frame.render(view)
+        assert frame.render(s.View(13, 9)).shape == (9, 13, 3)
+        assert source.decoded == 1

@@ -1,4 +1,5 @@
 #include "sisu360/sisu360.hpp"
+#include "output.hpp"
 #include <pybind11/pybind11.h>
 #include <pybind11/numpy.h>
 #include <pybind11/stl.h>
@@ -32,18 +33,16 @@ class PythonSource {
     void close() { call(&Source::close); }
 };
 
-py::array render(const Frame& f,const View& v) {
-    auto im=std::make_unique<Image>();
-    View copy=v;
+py::array render(const Frame& frame, View view) {
+    const auto stride = row_size(view);
+    const auto type = view.bits == 8 ? py::dtype::of<uint8_t>() : py::dtype::of<uint16_t>();
+    py::array image(type, {view.height, view.width, 3});
+    void* data = image.mutable_data();
     {
         py::gil_scoped_release release;
-        *im=f.render(copy);
+        frame.render_into(view, data, stride, stride * view.height);
     }
-    auto p=im.get();
-    py::capsule owner(p,[](void* data){delete static_cast<Image*>(data);});
-    im.release();
-    return py::array(p->bits==8?py::dtype::of<uint8_t>():py::dtype::of<uint16_t>(),
-                     {p->height,p->width,3},p->data(),owner);
+    return image;
 }
 }
 

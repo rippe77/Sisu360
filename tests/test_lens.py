@@ -1,4 +1,8 @@
 """Synthetic packed lens geometry, independent of any camera recording."""
+from concurrent.futures import ThreadPoolExecutor
+import os
+import subprocess
+
 import numpy as np
 import pytest
 import sisu360 as s
@@ -76,3 +80,31 @@ def test_pole_and_missing_rows(tmp_path, pitch):
     missing = packed(tmp_path, lens(72), lens(72))
     with pytest.raises(ValueError, match="uncovered ray"):
         missing.render(s.View(321, 207, pitch=pitch))
+
+
+@pytest.mark.skipif(os.getenv("SISU360_TEST_CUDA") != "1", reason="optional NVDEC and CUDA")
+def test_concurrent_cuda_coverage(tmp_path):
+    path = tmp_path / "synthetic.mp4"
+    encoder = os.getenv("SISU360_TEST_ENCODER", "libx264")
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=256x128:r=25",
+                    "-frames:v", "3", "-c:v", encoder, "-pix_fmt", "yuv420p", str(path)],
+                   check=True)
+    # Front is uncovered, rear is usable. Alternate failed and valid odd-width outputs.
+    append_camera(path, {54: "_".join(map(str, [2] + lens(cx=-2) + lens()))}, side=128)
+    with s.open(path, lens="bare", backend="nvdec") as cpu:
+        host = cpu.next()
+    with s.open(path, lens="bare", backend="cuda") as gpu:
+        held = gpu.next()
+        assert gpu.downloads == 0
+    views = [s.View(101, 57, yaw=180, bits=depth) for depth in (8, 16)]
+    expected = host.render_views(views)
+
+    def verify(i):
+        with pytest.raises(ValueError, match="uncovered ray"):
+            held.render(s.View(13, 9))
+        image = held.render(views[i % 2])
+        assert image.flags.owndata
+        np.testing.assert_allclose(image, expected[i % 2], rtol=0, atol=1 if i % 2 == 0 else 4)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(verify, range(24)))
