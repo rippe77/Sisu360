@@ -1,11 +1,18 @@
 #include <sisu360/sisu360.hpp>
 #include <iostream>
+#include <string_view>
 #ifdef WITH_OPENCV
 #include <opencv2/imgproc.hpp>
 #endif
 int main(int argc,char** argv) try {
-    if(argc!=2) {std::cerr<<"usage: views recording\n";return 2;}
-    auto source=sisu360::open(argv[1]);
+    const bool sphere = argc == 3 && std::string_view(argv[2]) == "--equirect";
+    if (argc != 2 && !sphere) {
+        std::cerr << "usage: views recording [--equirect]\n";
+        return 2;
+    }
+    sisu360::Options options;
+    if (sphere) options.layout = "equirect";
+    auto source=sisu360::open(argv[1], options);
     auto frame=source.next();
     if(!frame) return 1;
     auto count=source.decoded();
