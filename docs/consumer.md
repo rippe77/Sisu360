@@ -1,0 +1,38 @@
+# Offline consumer experiments
+
+Install Sisu360 as a wheel. Keep the two checkouts separate and use a temporary environment with the host application's development dependencies, FFmpeg and FFprobe on PATH. The manual checks below require the optional SisuCutAI inventory adapter and use generated clips and disposable catalogues. They never select a new renderer. The standalone library, examples and regular test suite have no SisuCutAI dependency.
+
+## Reusing frames
+
+[The preview example](../examples/preview.py) separates a single random sample from a contiguous cut. Load it from the examples directory. Obtain exact absolute PTS from the selected input stream's frame table before calling `frames_at`. Each cut gets its own iterator. Supply the PTS more than once for an intentional hold. A backward jump seeks again. Forward playback decodes through the requested frame. An absent PTS fails even if the native seek would yield a previous frame.
+
+```python
+import sisu360 as s
+from preview import frames_at, views_at
+
+def sample_and_play(source, pts, timeline, deliver):
+    poses = [dict(yaw=yaw, pitch=-5, fov=110) for yaw in (0, 90, 180, -90)]
+    images = views_at(source, s, pts, poses, (640, 360))
+    for frame in frames_at(source, timeline):
+        deliver(frame.pts, frame.render(s.View(1920, 1080)))
+    return images
+```
+
+Keep one reader per source and consume the iterator before issuing another seek. The application owns interpolation, cut boundaries, audio and output cadence. Arrays are BGR. Convert to RGB only at an interface requiring it.
+
+SisuCutAI's stitched projection uses a Y-up convention. Apply `from_y_up(pose)` only to these stitched keys. It negates roll and keeps yaw, pitch and horizontal field of view. Native X4 and MAX keys already have the correct roll sign. The synthetic comparison at ±23° roll, yaw 179°, pitch 15° and 110° FOV covered four projections. The largest grayscale difference fell from 136 to one code after conversion. For native sources, keep the supplied sign. Six frames per direction at yaw 0°, 90° and 179°, pitch 15° and roll 23° gave MAE 1.84–3.39 against the encoded legacy reference. Reversing roll gave 15.42–68.64. This is a sign check on one X4 and one MAX original.
+
+## Reproducing the Windows checks
+
+Use a separate test environment. Set `SISUCUTAI_SOURCE` to the consumer checkout, `FFMPEG_ROOT` to the matching development distribution, and run from the Sisu360 checkout. The synthetic native fixture needs libx265 or libkvazaar, and libx264 or libopenh264. Check for skipped tests.
+
+```powershell
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$env:PYTHONPATH = "$env:SISUCUTAI_SOURCE\src;$PWD\tests;$PWD\examples"
+$env:PATH = "$env:FFMPEG_ROOT\bin;$env:PATH"
+python tests/sphere.py
+python -m pytest -q -rs tests/test_preview.py tests/test_time.py
+python -m pytest -q -rs tests/check_consumer_inspection.py tests/check_preview_consumer.py
+```
+
+`check_consumer_inspection.py` imports a synthetic X4 with aligned seeded audio, verifies the lens question and checks that a mismatched proxy preserves the prior manifest. `check_preview_consumer.py` exercises the application's presentation table and interpolation through ±180°, still and moving views, original and proxy decode counts, and the stitched roll comparison. The production renderer, preview cache and export path are unchanged.

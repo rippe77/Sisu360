@@ -141,6 +141,8 @@ gray = cv2.cvtColor(front, cv2.COLOR_BGR2GRAY)
 print(frame.pts, frame.time_base, gray.shape)
 ```
 
+See [offline consumer experiments](docs/consumer.md) for shared random views, exact presentation sequences and stitched camera conventions.
+
 ## Prototype contract
 
 - `sisu360::inspect(path, options)` and Python `sisu360.inspect(path, **options)` return metadata without creating a GPU context or starting the source decoder. FFmpeg can decode internally when a header lacks dimensions or timing. `stream_probes` counts calls to its stream discovery routine. Unknown firmware is empty, unknown bit depth is zero. A calibration identifier describes the original lens data, crop, track order and cover. Keep it private. Read `warnings` before using `capabilities`, which describe experimental operations only. A matching proxy passes capture, track and initial timestamp checks. Continue to verify timing on real inputs.
