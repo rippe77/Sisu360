@@ -1,0 +1,59 @@
+#pragma once
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace sisu360 {
+inline constexpr char version[] = "0.1.0";
+struct View {
+    int width=1280, height=720;
+    double yaw=0, pitch=0, roll=0, fov=90;
+    std::string projection="rectilinear", stabilization="camera";
+    int bits=8;
+};
+struct Options {
+    std::string layout="auto", backend="cpu", lens="auto";
+    std::filesystem::path proxy;
+};
+struct Info {
+    std::string layout, model, color, calibration, backend, fallback, lens;
+    bool proxy=false, imu=false;
+    int tracks=0, width=0, height=0, num=0, den=0;
+    int64_t start_pts=0;
+    double fps=0, duration=0;
+};
+struct Image {
+    int width, height, bits;
+    size_t stride;
+    std::vector<uint8_t> pixels;
+    uint8_t* data() { return pixels.data(); }
+};
+struct FrameData;
+class Frame {
+    std::shared_ptr<const FrameData> data_;
+public:
+    explicit Frame(std::shared_ptr<const FrameData> data);
+    int64_t pts() const;
+    double seconds() const;
+    const Info& info() const;
+    Image render(const View&) const;
+    void render_into(const View&, void* dst, size_t stride, size_t bytes) const;
+};
+class Source {
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+public:
+    Source(const std::filesystem::path&, const Options&);
+    Source(Source&&) noexcept;
+    ~Source();
+    void close();
+    const Info& info() const;
+    uint64_t decoded() const;
+    std::optional<Frame> next();
+    std::optional<Frame> seek(double seconds);
+};
+Source open(const std::filesystem::path&, const Options& options={});
+}

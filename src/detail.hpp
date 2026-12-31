@@ -1,0 +1,39 @@
+#pragma once
+#include "sisu360/sisu360.hpp"
+#include "math.hpp"
+#include <stdexcept>
+#include <array>
+extern "C" {
+#include <libavformat/avformat.h>
+#include <libavcodec/avcodec.h>
+#include <libavutil/hwcontext.h>
+}
+namespace sisu360 {
+using Picture=std::shared_ptr<AVFrame>;
+inline Picture picture() {
+    AVFrame* p=av_frame_alloc();
+    if (!p) throw std::bad_alloc();
+    return {p, [](AVFrame* f){av_frame_free(&f);}};
+}
+inline void check(int result, const char* action) {
+    if (result<0) {
+        char msg[AV_ERROR_MAX_STRING_SIZE]{};
+        av_strerror(result,msg,sizeof msg);
+        throw std::runtime_error(std::string(action)+": "+msg);
+    }
+}
+inline void require(bool ok, const char* message) {
+    if (!ok) throw std::invalid_argument(message);
+}
+struct Metadata {
+    Info info;
+    Lens lens[2]{};
+    int front=0;
+};
+bool insta(Metadata&, const std::filesystem::path&, const Options&);
+struct FrameData {
+    std::shared_ptr<const Metadata> meta;
+    Picture pic[2];
+    int64_t pts;
+};
+}

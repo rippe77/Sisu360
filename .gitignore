@@ -1,0 +1,10 @@
+build*/
+dist/
+*.egg-info/
+__pycache__/
+*.insv
+*.lrv
+*.360
+*.mp4
+*.pyd
+*.dll
