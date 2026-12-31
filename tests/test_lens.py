@@ -1,0 +1,78 @@
+"""Synthetic packed lens geometry, independent of any camera recording."""
+import numpy as np
+import pytest
+import sisu360 as s
+
+from fixtures_camera import append_camera
+
+
+def lens(focal=48, mirror=1, cx=64, cy=64):
+    # Identity alignment. The renderer rotates the second lens by 180 degrees.
+    return [mirror, focal, focal, cx, cy, 0, 0, 90] + [0] * 8 + [256, 128, 0]
+
+
+def packed(tmp_path, front, rear):
+    # Full range gray levels identify the selected lens. Black is a valid sample.
+    path = tmp_path / "packed.y4m"
+    y = np.repeat(np.array([[0, 200]], dtype=np.uint8), 128, axis=1)
+    path.write_bytes(b"YUV4MPEG2 W256 H128 F25:1 Ip A1:1 C420jpeg XCOLORRANGE=FULL\nFRAME\n"
+                     + y.tobytes() * 128 + bytes([128]) * (128 * 128))
+    calibration = "_".join(map(str, [2] + front + rear))
+    append_camera(path, {54: calibration}, side=128)
+    with s.open(path, lens="bare") as source:
+        return source.next()
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+@pytest.mark.parametrize("front,rear", [(48, 48), (71, 48), (48, 71)])
+def test_normalized_seam(tmp_path, side, front, rear):
+    frame = packed(tmp_path, lens(front), lens(rear))
+    w, h = 321, 71
+    image = frame.render(s.View(w, h, yaw=90 * side, fov=20, bits=16))
+    # Invert the horizontal view at each seam for two stereographic sensors.
+    v, u = np.indices((h, w))
+    u = np.tan(np.radians(10)) * (2 * u + 1 - w) / w
+    v = np.tan(np.radians(10)) * (2 * v + 1 - h) / w
+    z = -side * u / np.sqrt(1 + u*u + v*v)
+
+    def valid(focal, sign):
+        scale = focal / (np.sqrt(1 + u*u + v*v) - sign * side * u)
+        col, row = 64 + sign * side * scale, 64 + v * scale
+        return (col >= 0) & (col < 128) & (row >= 0) & (row < 128)
+
+    a, b = valid(front, 1), valid(rear, -1)
+    weight = (0.5 + z / .05).clip(0, 1)
+    wa = np.where(a, np.where(b, weight, 1), 0)
+    wb = np.where(b, np.where(a, 1 - weight, 1), 0)
+    assert np.all(wa + wb > 0)
+    expected = 200 * 257 * wb / (wa + wb)
+    np.testing.assert_allclose(image[..., 0], np.rint(expected), atol=1, rtol=0)
+
+
+@pytest.mark.parametrize("mirror", [.5, 1, 2])
+def test_optical_branch(tmp_path, mirror):
+    # A ray behind the rear lens can project back inside the sensor bounds.
+    # It must not be used to replace a front ray outside its decoded square.
+    frame = packed(tmp_path, lens(cx=-2), lens(mirror=mirror))
+    with pytest.raises(ValueError, match="uncovered ray"):
+        frame.render(s.View(1, 1))
+    assert frame.render(s.View(1, 1, yaw=180))[0, 0, 0] == 200
+
+
+@pytest.mark.parametrize("mirror", [.5, 2])
+def test_tangent_limit(tmp_path, mirror):
+    # Both mirror values give a 120 degree half-angle. The rear sensor
+    # receives the 61 degree ray, but the 59 degree ray is outside its domain.
+    frame = packed(tmp_path, lens(cx=-100), lens(.5, mirror))
+    assert frame.render(s.View(1, 1, yaw=61))[0, 0, 0] == 200
+    with pytest.raises(ValueError, match="uncovered ray"):
+        frame.render(s.View(1, 1, yaw=59))
+
+
+@pytest.mark.parametrize("pitch", [-90, 90])
+def test_pole_and_missing_rows(tmp_path, pitch):
+    frame = packed(tmp_path, lens(), lens(72))
+    assert frame.render(s.View(1, 1, pitch=pitch))[0, 0, 0] == 0
+    missing = packed(tmp_path, lens(72), lens(72))
+    with pytest.raises(ValueError, match="uncovered ray"):
+        missing.render(s.View(321, 207, pitch=pitch))

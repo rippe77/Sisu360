@@ -27,20 +27,38 @@ class CurrentContext {
     }
 };
 
-__global__ void project_view(const Job job, uint8_t* data, size_t pitch) {
+__global__ void project_view(const Job job, uint8_t* data, size_t pitch, unsigned* uncovered) {
     int x = blockIdx.x * blockDim.x + threadIdx.x;
     int y = blockIdx.y * blockDim.y + threadIdx.y;
-    if (x < job.width && y < job.height)
-        write_pixel(job, x, y, data + y * pitch + x * 3 * (job.bits / 8));
+    const bool missing = x < job.width && y < job.height &&
+                         !write_pixel(job, x, y, data + y * pitch + x * 3 * (job.bits / 8));
+    if (uncovered && __syncthreads_or(missing) && !threadIdx.x && !threadIdx.y)
+        atomicExch(uncovered, 1u);
 }
 
 void launch(const Job& job, void* dst, size_t pitch, cudaStream_t stream) {
     const dim3 block(32, 8);
     const dim3 grid((job.width + block.x - 1) / block.x, (job.height + block.y - 1) / block.y);
     check_cuda(cudaGetLastError(), "previous CUDA operation");
-    project_view<<<grid, block, 0, stream>>>(job, static_cast<uint8_t*>(dst), pitch);
+    // Keep diagnostics independent for concurrent views. The only control
+    // readback is a 4-byte flag for the calibrated dual-lens layout.
+    std::unique_ptr<unsigned, decltype(&cudaFree)> status(nullptr, cudaFree);
+    unsigned* uncovered = nullptr;
+    if (job.layout == 1) {
+        check_cuda(cudaMalloc(&uncovered, sizeof(unsigned)), "allocate lens status");
+        status.reset(uncovered);
+        check_cuda(cudaMemsetAsync(uncovered, 0, sizeof(unsigned), stream), "clear lens status");
+    }
+    project_view<<<grid, block, 0, stream>>>(job, static_cast<uint8_t*>(dst), pitch, uncovered);
     check_cuda(cudaGetLastError(), "launch projection");
     check_cuda(cudaStreamSynchronize(stream), "complete projection");
+    if (status) {
+        unsigned value;
+        check_cuda(cudaMemcpy(&value, status.get(), sizeof(value), cudaMemcpyDeviceToHost),
+                   "read lens status");
+        if (value)
+            throw std::invalid_argument("uncovered ray in lens projection");
+    }
 }
 } // namespace
 

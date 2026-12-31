@@ -276,6 +276,22 @@ void projection() {
     }
     std::cout << "worst rolling reprojection: " << worst << " px\n";
     require(worst < .005, "wrong row pose");
+
+    // With no rear coverage, a ray just off the sensor at mid-exposure
+    // can still land on a valid row after readout compensation.
+    m->lens[1].cy = -500;
+    reject([&] { render(held(0, m), "camera", 90.2); });
+    double row = 90;
+    for (int i = 0; i < 20; ++i)
+        row = 90 + 90 * std::tan((90.2 - 2 * (row / 180 - .5)) * std::numbers::pi / 360);
+    close(render(held(0, m), "world", 90.2), row, .005);
+
+    // Reverse the sensor readout direction. A previously valid center
+    // projection can move beyond the top edge on the final iteration.
+    m->lens[0].transform = rz(-pi / 2);
+    close(render(held(0, m), "camera", 89.75),
+          90 - 90 * std::tan(89.75 * std::numbers::pi / 360), .005);
+    reject([&] { render(held(0, m), "world", 89.75); });
 }
 
 } // namespace

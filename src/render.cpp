@@ -164,15 +164,20 @@ void Frame::render_into(const View& v, void* dst, size_t stride, size_t bytes) c
         return;
     }
 #endif
+    int uncovered = 0;
 #ifdef _OPENMP
-#pragma omp parallel for schedule(static) if (v.width * v.height >= 64000)
+#pragma omp parallel for schedule(static) reduction(| : uncovered) if (v.width * v.height >= 64000)
 #endif
     for (int y = 0; y < v.height; y++) {
         auto row = static_cast<uint8_t*>(dst) + stride * y;
         for (int x = 0; x < v.width; x++) {
-            write_pixel(j, x, y, row + x * 3 * (j.bits / 8));
+            if (!write_pixel(j, x, y, row + x * 3 * (j.bits / 8))) {
+                uncovered = 1;
+                break;
+            }
         }
     }
+    require(!uncovered, "uncovered ray in lens projection");
 }
 
 #ifdef SISU360_CUDA

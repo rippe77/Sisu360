@@ -64,3 +64,34 @@ On the original, median decode latency was about 16 ms. Rendering and delivering
 An independent lossless HEVC chart checks six faces including local axes, 12 edges, eight corners and the duplicate columns at either end of the outer-face overlaps in both limited and full BT.709 range. The reader checks the first GPMF device and its attitude channels before accepting the two timed strips. Only the auxiliary strip can have an all-zero display matrix. A nonidentity rotation is rejected.
 
 On Windows the optional `SISU360_MAX` test inspected one original GoPro Max and rendered six 160 × 90 cardinal views at the beginning, midpoint and last frame without decoding again for each view. The auxiliary matrix exception was required for this file. The video and SHUT channels contain 596 frames while CORI, GRAV and IORI each have 595 rows with continuous counters. Inverse rotation of the gravity observations had 2.34° peak deviation from the first direction. This is diagnostic evidence only. Independent orientation, footage across seams and proxy mapping remain open.
+
+## Experimental X4 holds
+
+With the `fe085fa` Windows CUDA wheel use the same device, bare profile and 30 + 300 protocol as above. Add `--projection stereographic --stabilization world`. Moving uses a 90° field and one degree of yaw per frame. Four uses 110° and −5° pitch. These are through NumPy, without UI, encoding or audio. Decode counters showed no full input downloads and no extra decode for additional views.
+
+| Source | Work | Range of instants/s | Median run p50 / p95 ms | Peak RSS MiB |
+|---|---|---:|---:|---:|
+| Original | Moving | 42.16–46.74 | 22.94 / 32.90 | 542 |
+| Original | Four | 44.41–45.60 | 22.25 / 30.52 | 536 |
+| LRV | Moving | 291.68–308.30 | 3.38 / 3.74 | 188 |
+| LRV | Four | 231.15–264.46 | 3.79 / 4.70 | 185 |
+
+For a separate image check use the deployed reframe360 tool through the consumer's legacy clip path with NVDEC and H.264 NVENC. Compare 12 native frames at 640 × 360, 90° stereographic, zero yaw, pitch and roll. Match relative PTS and decode the reference to BGR8. The one available X4 exposure table drives both lenses and the half-millisecond lag is provisional.
+
+| Source | Hold | First index | MAE | Worst frame p95 | Lowest correlation |
+|---|---|---:|---:|---:|---:|
+| Original | Camera | 0 | 2.265 | 8 | 0.9890 |
+| Original | FPV | 0 | 2.255 | 8 | 0.9889 |
+| Original | Camera heading | 0 | 9.038 | 36 | 0.9648 |
+| Original | World | 0 | 9.555 | 40 | 0.9608 |
+| Original | World | 1134 | 14.524 | 72 | 0.4970 |
+| Original | World | 2257 | 24.814 | 94 | 0.1951 |
+| LRV | World | 0 | 7.395 | 32 | 0.9721 |
+
+The world view diverged over time. Do not use the throughput numbers as evidence of replacement readiness. Investigate gyro bias and gravity trust against independently known motion. Relative timestamps alone cannot establish absolute pose or the deployed binary's revision.
+
+## Lens coverage
+
+The optical branch must have a positive projection denominator and increasing radius. Check the final sensor position after row refinement and before clamping bilinear neighbors. Synthetic tests include seams, poles, a valid black pixel, both sides of the optical tangent and rays entering and leaving the sensor during readout. A single valid lens receives unit weight. Uncovered rays fail the whole view, with a four-byte status read on CUDA. These checks cover geometric visibility within a square sensor. Physical vignetting and finite-distance parallax need independent tests.
+
+After adding coverage checks on Windows, compare the CPU and CUDA projectors on the same NVDEC output at indices 0, 1134 and 2268, separately for the original and LRV. For each of four holds request 320 × 180 views in four horizontal directions, both poles and both seams. All 96 views per input rendered, with BGR8 p99 absolute difference 0 and maximum 1. Across these seeks, full input downloads fell from 50 to 0 on the original and 25 to 0 on the LRV. This measures implementation agreement only.

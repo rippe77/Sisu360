@@ -87,9 +87,14 @@ S360_HD inline Vec pixel(const Surface& s, float u, float v, int offset, int w, 
 }
 struct LensPoint {
     float u, v;
+    bool visible;
 };
 S360_HD inline LensPoint project_lens(const Lens& l, Vec direction) {
     Vec p = l.transform * direction;
+    // On the unit sphere the unified camera model needs a positive denominator
+    // and increasing radius. Beyond the tangent, a rear ray folds back in.
+    if (!(p.z + l.mirror > 0 && 1 + l.mirror * p.z > 0))
+        return {};
     float x = p.x / (p.z + l.mirror), y = p.y / (p.z + l.mirror), r = x * x + y * y;
     auto d = l.d;
     float radial = 1 + r * (d[0] + r * (d[1] + r * (d[2] + r * (d[3] + r * d[4]))));
@@ -101,9 +106,9 @@ S360_HD inline LensPoint project_lens(const Lens& l, Vec direction) {
         float a = acosf(bounded(p.z, -1.f, 1.f)) * 2 / pi;
         e -= .0052f * (1 - a * a);
     }
-    return {l.cx + l.fx * u * e, l.cy + l.fy * v * e};
+    return {l.cx + l.fx * u * e, l.cy + l.fy * v * e, true};
 }
-S360_HD inline Vec lens_pixel(const Job& j, Vec direction, int k) {
+S360_HD inline bool lens_pixel(const Job& j, Vec direction, int k, Vec& color) {
     const auto& s = j.surface[k];
     const auto& lens = j.lens[k];
     const auto& poses = j.pose[k];
@@ -112,16 +117,22 @@ S360_HD inline Vec lens_pixel(const Job& j, Vec direction, int k) {
         // The sensor row determines the exposure time, which in turn moves that row.
         // Start from the middle and refine twice, independently for each lens.
         for (int pass = 0; pass < 2; ++pass) {
-            if (!finite_coordinate(point.v))
-                return {};
+            if (!point.visible || !finite_coordinate(point.v))
+                return false;
             const float row = bounded(point.v / s.height, 0.f, 1.f) * 16;
             const int a = row < 16 ? int(row) : 15;
             const Vec first = poses[a] * direction;
             const Vec second = poses[a + 1] * direction;
-            point = project_lens(lens, first + (second - first) * (row - a));
+            point = project_lens(lens, (first + (second - first) * (row - a)).unit());
         }
     }
-    return pixel(s, point.u, point.v, s.width == s.height ? 0 : k * s.height, s.height);
+    // Test the final sensor position in lens-local coordinates, before any
+    // clamping for bilinear edge taps or offset into a packed proxy.
+    if (!(point.visible && point.u >= 0 && point.u < s.height && point.v >= 0 &&
+          point.v < s.height))
+        return false;
+    color = pixel(s, point.u, point.v, s.width == s.height ? 0 : k * s.height, s.height);
+    return true;
 }
 S360_HD inline Vec eac(const Job& j, Vec p) {
     float ax = fabsf(p.x), ay = fabsf(p.y), az = fabsf(p.z), a, b;
@@ -155,25 +166,41 @@ S360_HD inline Vec eac(const Job& j, Vec p) {
     float t = (u - 624) / 63;
     return pixel(s, u, v, offset, 688) * (1 - t) + pixel(s, u - 624, v, offset + 688, 688) * t;
 }
-S360_HD inline Vec project(const Job& j, Vec p) {
-    if (j.layout == 2)
-        return eac(j, p);
+S360_HD inline bool project(const Job& j, Vec p, Vec& color) {
+    if (j.layout == 2) {
+        color = eac(j, p);
+        return true;
+    }
     if (j.layout == 0) {
         auto& s = j.surface[0];
-        return pixel(s, (.5f + atan2f(p.x, p.z) / (2 * pi)) * s.width - .5f,
-                     (.5f + asinf(bounded(p.y, -1.f, 1.f)) / pi) * s.height - .5f, 0, s.width,
-                     true);
+        color =
+            pixel(s, (.5f + atan2f(p.x, p.z) / (2 * pi)) * s.width - .5f,
+                  (.5f + asinf(bounded(p.y, -1.f, 1.f)) / pi) * s.height - .5f, 0, s.width, true);
+        return true;
     }
     constexpr float seam = .025f;
     const float z = j.rolling ? (j.pose[0][8] * p).z : p.z;
-    if (fabsf(z) >= seam)
-        return lens_pixel(j, p, z < 0);
-    float t = .5f + .5f * z / seam;
-    return lens_pixel(j, p, 0) * t + lens_pixel(j, p, 1) * (1 - t);
+    const bool rear = z < 0;
+    const bool valid = lens_pixel(j, p, rear, color);
+    if (valid && fabsf(z) >= seam)
+        return true;
+    // A single valid lens always has unit weight, even outside the blend band.
+    Vec other;
+    if (!lens_pixel(j, p, !rear, other))
+        return valid;
+    if (!valid) {
+        color = other;
+        return true;
+    }
+    const float t = .5f + .5f * z / seam;
+    color = rear ? other * t + color * (1 - t) : color * t + other * (1 - t);
+    return true;
 }
 
-S360_HD inline void write_pixel(const Job& j, int x, int y, uint8_t* out) {
-    Vec color = project(j, j.view * ray(j, x, y));
+S360_HD inline bool write_pixel(const Job& j, int x, int y, uint8_t* out) {
+    Vec color;
+    if (!project(j, j.view * ray(j, x, y), color))
+        return false;
     float channels[] = {color.x, color.y, color.z};
     for (float c : channels) {
         c = bounded(c, 0.f, 1.f);
@@ -186,5 +213,6 @@ S360_HD inline void write_pixel(const Job& j, int x, int y, uint8_t* out) {
             out += 2;
         }
     }
+    return true;
 }
 } // namespace sisu360
