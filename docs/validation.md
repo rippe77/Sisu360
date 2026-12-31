@@ -112,3 +112,18 @@ With `tests/check_wheel.py`, tested replacement of a local `3205441` build by th
 | Debian 13 GCC under WSL2 | `293e007cb4969deb66de9b27acece7ed60db4ac68bdb61a51bf2dc355c71dc05` | `d9840f8ac637eacfdcaeb1307f6cdd57b2b96ff60bcbd9e08cdf518cc13e22b2` |
 
 A separate Windows test used a local version-only 0.1.1 fixture based on `525a5e4` to exercise pip upgrade behavior. A deliberately inconsistent version failed the runtime probe and was rolled back to the baseline. This provides no evidence about future published version compatibility.
+
+## Encoded original diagnostic
+
+Run `python examples/video_bench.py --lens bare --rate 30000/1001 --frames 120 --start-pts 0 --step 0.25 --backend cuda --encoder h264_nvenc` with `SISU360_ORIGINAL` set to the confirmed bare X4 original. Use a temporary directory outside the source folder. The 1920 × 1080 stereographic view moves linearly from 0° yaw by 0.25° per frame at 90° FOV with zero pitch and roll. Compare with the consumer's original-only `camera.x4_clip` using the same two linear keys at indices 0 and 120, camera hold, Rec.709, no virtual shutter and no audio. The standalone script sends BGR16 through a pipe, verifies the format, frame count and every PTS, then deletes the temporary MP4. The NVENC settings follow the pinned fork's P6 HQ VBR CQ 18 with a 0.48 bit/pixel/frame ceiling. The deployed binary identifies itself as 0.6.8 and its exact revision is unknown.
+
+Windows, same laptop, native code as in `2bd1196`. Three alternating pairs in order reference first, Sisu360 first, reference first. Some development work was concurrent. The comparison includes a fresh Python process on the Sisu360 side and the legacy tool call from an already running consumer on the other. The legacy tool performed its own verification.
+
+| Path | Wall seconds, in trial order | Median frames/s | Output MiB |
+|---|---|---:|---:|
+| Legacy NVDEC + NVENC | 13.745, 16.655, 18.164 | 7.21 | 15.18 |
+| Sisu360 CUDA + NVENC | 6.763, 6.694, 9.143 | 17.75 | 14.74 |
+
+Sisu360's in-process timer through verification measured 6.002, 5.709 and 8.291 s. Input loop p50 ranged from 21.85 to 29.92 ms and p95 from 39.00 to 85.35 ms. The Python process peaked at 559 MiB excluding the encoder. Each run decoded 240 lens pictures, with no full-surface downloads. Each output frame still crosses the host boundary.
+
+A separate run verified all 120 relative timestamps in both MP4s and compared their decoded BT.709 BGR8 images. Mean absolute error was 1.797 codes, worst frame p95 6, maximum 33, aggregate PSNR 39.91 dB. These are differences between outputs. Neither output is independent ground truth. The observed median time ratio of 2.46 applies only to this short video-only diagnostic. Recheck under isolated load, with actual consumer delivery, world stabilization, seam crossings, identical grading and the audio timeline before any replacement decision.

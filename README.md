@@ -171,6 +171,12 @@ For short, locally matched clips set `SISU360_ORIGINAL` and `SISU360_REFERENCE`,
 
 Camera geometry, calibration and format conventions were adapted from the MIT-licensed reframe360 project. See [the upstream notice](https://github.com/joshp123/reframe360/blob/2c32239a7b32960861e955cbecaba8f92b3b77f4/LICENSE) and the reference revisions in the design. No separate license has yet been selected for original Sisu360 code. No camera media, third-party binaries, FFmpeg or NVIDIA SDK are bundled. Review the [FFmpeg licensing guidance](https://ffmpeg.org/legal.html) and the actual build configuration before distributing any package.
 
+### Video-only throughput
+
+Set `SISU360_ORIGINAL` to an approved original. Run `python examples/video_bench.py --lens bare --rate 30000/1001 --frames 120 --start-pts 0 --step 0.25` for the [X4 test trajectory](docs/validation.md#encoded-original-diagnostic) using CPU and libx264. To test hardware add `--backend cuda --encoder h264_nvenc`. For stitched media use `--layout equirect` instead of a lens profile. The FFmpeg executable needs the requested H.264 encoder. Both FFmpeg and ffprobe must be on PATH. The tool measures video through a temporary MP4 including a full frame count and PTS check. It requires a constant cadence and assumes BT.709 without grading. It excludes audio and application delivery.
+
+For a matched video-only H.264 reference set `SISU360_REFERENCE` and add `--compare`. The two videos must use the same source, timing, trajectory and settings. The decoded BGR8 differences are calculated after timing. Set `SISU360_TEST_NVENC=1` to run `python -m pytest -q tests/test_video_bench.py` with hardware encoding when available.
+
 ### Rehearse a wheel update offline
 
 Use the target Python interpreter, its standard venv and ensurepip modules, the matching FFmpeg shared libraries, and trusted local Sisu360 and NumPy wheels for the same OS, interpreter and architecture. On Debian install python3-venv. On Windows set `FFMPEG_ROOT` to the SDK root. Set `CANDIDATE_WHEEL`, `PREVIOUS_WHEEL` and `NUMPY_WHEEL` to the full names of the local wheel files.
