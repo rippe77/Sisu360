@@ -259,3 +259,53 @@ Repeat the [encoded original diagnostic](#encoded-original-diagnostic) with the 
 | Reference | 10.276 | 5.614 | 4.662 | 1.830 |
 
 Median paired ratio 1.94, range 1.76–2.05. Median saving 5.092 seconds. Peak Sisu360 parent memory was 590 MiB rounded up. Each run decoded 240 lens pictures, with zero full input downloads. The Python process delivered 21.12–22.21 verified frames per wall second including startup. A separate decoded comparison of all 120 frames gave MAE 1.7972, worst frame p95 6, maximum 33 and PSNR 39.91 dB. The results confirm an advantage for this short video-only workload. Cold file access, audio, stabilization, matched in-application execution and independent quality remain open.
+
+## Overlapping decoder work and reusing output
+
+With separate FFmpeg demuxers and decoders, the two X4 lens streams can advance independently until the PTS check. An instrumented Windows trial of four 360p views spent about 14.5 ms per pair submitting packets and 0.83 ms demuxing. Discarding unrelated streams reduced payload delivered by the demuxers from 581 to 290 MiB in 330 instants. It did not consistently improve speed. These counts do not measure disk traffic. With the two decoders overlapping, the median decode interval fell from 15.15 to 7.20 ms. Keep only the overlap on the two-track CUDA path. A single future limits overlap to one request. A deferred launch can still run serially.
+
+Repeat the [corrected world workload](#corrected-world-view-repeat) on Windows MSVC 19.44, CUDA 12.8, driver 621.47, RTX A1000 Laptop 6 GB. Use `examples/bench.py` from `c6e2ec4` with `--backend cuda --lens bare`, one process per run and the original or its verified LRV. Use BGR8, three repetitions in rotated order, 30 warmup and 300 timed instants each. Compare the installed serial `a4a6ec6` build and `c6e2ec4` with and without `--reuse-output`. The LRV uses a single decoder. The latency column gives the median of the three run p95 values.
+
+| Input | Allocation and decode | Instants/s | p95 ms | Peak process MiB |
+|---|---|---:|---:|---:|
+| Original moving 1080p | Fresh, serial | 47.02–52.01 | 25.42 | 571 |
+| Original moving 1080p | Fresh, parallel | 78.43–91.66 | 15.77 | 572 |
+| Original moving 1080p | Reused, parallel | 97.96–103.53 | 13.50 | 572 |
+| Original four 360p | Fresh, serial | 44.60–55.40 | 24.09 | 567 |
+| Original four 360p | Fresh, parallel | 95.51–101.97 | 13.96 | 568 |
+| Original four 360p | Reused, parallel | 103.78–105.08 | 12.87 | 568 |
+| LRV moving 1080p | Fresh | 449.81–499.08 | 2.45 | 218 |
+| LRV moving 1080p | Reused | 660.00–752.16 | 1.78 | 218 |
+| LRV four 360p | Fresh | 547.17–658.19 | 2.15 | 215 |
+| LRV four 360p | Reused | 897.76–995.12 | 1.33 | 216 |
+
+All timed runs completed with exactly 660 or 330 track frames including warmup, zero render decodes and zero full input downloads. The original moving p95 values with reuse were 13.01, 13.50 and 13.99 ms. These timings end at delivery in host memory. No display, encoding, audio or reference renderer is included. Experimental world alignment remains unqualified. The installed Windows and Linux CUDA builds passed the paired synthetic seek, error recovery and output identity tests, seven CTests, the independent OpenCV consumer and six local camera tests each.
+
+### Synthetic host memory trial
+
+On the same Windows MSVC / NVCC laptop, project a synthetic H.264
+512 × 256 test pattern with an artificial packed pair of lenses. Change
+yaw by one degree per frame. Use BGR8 output, start with 12 warmup frames
+and repeat each scenario three times with the mode order shuffled.
+Entries show the median of the runs' render time p50 / p95 in milliseconds.
+Timing covers delivery of the full set of views and excludes decoding.
+Measure host reuse through `Frame.render_into`. Compare with the default
+`Frame.render_views` and an isolated experiment registering the same output
+arrays with the CUDA driver once per run. Registration and unregistration
+are outside the measurement. The experimental locked total is capped at
+32 MiB. The library never pins caller arrays.
+
+| Workload | Frames per run | Fresh | Reused | Reused and pinned |
+|---|---:|---:|---:|---:|
+| 4 × 640 × 360 | 76 | 0.738 / 0.909 | 0.747 / 0.912 | 0.533 / 0.608 |
+| 1 × 1920 × 1080 | 76 | 1.531 / 1.679 | 0.938 / 0.992 | 0.855 / 0.906 |
+| 4 × 1920 × 1080 | 36 | 16.056 / 17.776 | 8.575 / 9.656 | 3.949 / 4.246 |
+| 1 × 3840 × 2160 | 36 | 18.687 / 22.803 | 7.575 / 8.668 | 3.421 / 3.762 |
+
+The 4K p95 ranges were 19.916–33.739 ms fresh and 3.910–10.423 ms
+reused. The four-view 1080p ranges were 17.413–19.243 ms fresh and
+4.656–12.241 ms reused. The smaller workloads had overlapping ranges.
+A separate CUDA event run put median 4K host delivery at 13.449 ms fresh,
+6.260 ms reused and 2.030 ms pinned. These short synthetic diagnostics
+motivate an explicit option for large outputs. Host registration needs
+an independent lifetime and resource limit design before use in the library.

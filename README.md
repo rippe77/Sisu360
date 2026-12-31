@@ -148,7 +148,7 @@ See [offline consumer experiments](docs/consumer.md) for shared random views, ex
 - `sisu360::inspect(path, options)` and Python `sisu360.inspect(path, **options)` return metadata without creating a GPU context or starting the source decoder. FFmpeg can decode internally when a header lacks dimensions or timing. `stream_probes` counts calls to its stream discovery routine. Unknown firmware is empty, unknown bit depth is zero. A calibration identifier describes the original lens data, crop, track order and cover. Keep it private. Read `warnings` before using `capabilities`, which describe experimental operations only. A matching proxy passes capture, track and initial timestamp checks. Continue to verify timing on real inputs.
 - One caller per source. `next()` advances sequentially. `seek_pts(tick)` uses **absolute** presentation timestamps in `info.num / info.den` seconds per tick. `seek(seconds)` uses time relative to stream start. Both choose the last PTS at or before the target in a half-open interval. A seek flushes the decoders and buffers at most one later frame per track. Seek once per contiguous segment and advance with `next()` to avoid redundant decoding.
 - Outside the recording, `seek_pts` returns an empty optional or Python `None`. After EOF, `next()` remains empty until a successful seek. Negative seconds, non-increasing timestamps, mismatched lens times and ambiguous final frame duration during selection raise errors. The shorter lens limits the output. The compressed timing tests use FFmpeg and ffprobe on PATH.
-- A frame owns its decoded surfaces and survives further decoding, seeking and closing. `decoded` counts returned decoder frames across tracks, including seek work. Codec-internal reference frames are outside this counter. Rendering does no I/O. C++ `render_into` accepts a writable BGR target with byte stride and capacity. NumPy results own separate storage. Python releases the GIL during rendering, decoding and seeking. Calls on one Python source are serialized, including close. A sequence of calls still requires external coordination. C++ callers must serialize source access. Distinct retained frames may be rendered in parallel.
+- A frame owns its decoded surfaces and survives further decoding, seeking and closing. `decoded` counts returned decoder frames across tracks, including seek work. Codec-internal reference frames are outside this counter. Rendering does no I/O. C++ `render_into` accepts a writable BGR target with byte stride and capacity. NumPy results own separate storage. Python releases the GIL for `render`, `render_views`, decoding and seeking. On two-track CUDA inputs independent decoders may run concurrently within one call. Calls on one Python source are serialized, including close. A sequence of calls still requires external coordination. C++ callers must serialize source access. Distinct retained frames may be rendered in parallel.
 - Camera axes are right, down, forward. Angles in degrees, positive yaw right and pitch up. Apply roll, pitch, yaw in that order. Horizontal FOV starts at 5°, maximum 145° rectilinear, 175° Panini, 220° fisheye or 340° stereographic. Only `camera` is available without a validated motion track. Set `layout="equirect"` for an untagged stitched 2:1 source.
 - BGR8 or native-endian BGR16, bilinear filtering. 16-bit output retains finer steps from a 10-bit input. Matrix/range conversion is provisional. No transfer function conversion or I-Log display transform. The default CPU path needs no NVIDIA runtime. `nvdec` requires compatible hardware and FFmpeg. `auto` falls back at device creation only. Inspect `source.info.backend` and `source.info.fallback`.
 - API and ABI may change before 1.0. Rebuild consumers against the exact release. No SisuCutAI configuration or installer changes are required for these tests.
@@ -165,6 +165,36 @@ Set `View.stabilization` in C++ or pass `stabilization=` to the Python view cons
 
 `Info.imu` reports a loaded trajectory. Experimental holds remain absent from the advertised capabilities until the X4 lag, horizon, drift, lens timing and visual comparisons are independently verified. An absent rear exposure table uses the common front timing with a warning. A malformed table fails. The assumed 0.5 ms lag needs an X4 measurement.
 
+### Reusable NumPy output
+
+Use `frame.render_into(view, out)` when the caller can reuse host memory.
+The call returns `None` and completes before the next statement. Supply
+a writable, owning, C-contiguous array of shape `(height, width, 3)` with
+native `numpy.uint8` or `numpy.uint16` matching the view. Slices and
+array-like objects are rejected to avoid accidental copies and aliases.
+The caller must have exclusive access to this array and any aliases for
+the duration of the write. Discard its contents if projection fails.
+The method holds the GIL to prevent another Python thread from forcing
+a resize during the write. Regular `render` and `render_views` still
+release the GIL and produce fresh, independent images.
+
+```python
+view = s.View(1920, 1080)
+out = np.empty((1080, 1920, 3), dtype=np.uint8)
+while (frame := src.next()) is not None:
+    frame.render_into(view, out)
+    consume_now(out)  # The next iteration overwrites the same array.
+```
+
+A deferred reader needs a separate buffer for each in-flight image.
+Use `examples/bench.py --reuse-output` to retain one array for each view
+on the first successful frame and reuse those same arrays for subsequent
+frames and cold seeks. Include the usual warmup when measuring reuse.
+This mode works with CPU and CUDA. Add `--backend cuda --gpu-profile` for
+a separate instrumented diagnostic run.
+
+See the [real X4 measurements](docs/validation.md#overlapping-decoder-work-and-reusing-output).
+
 ### Measuring CUDA work
 
 Pass `--backend cuda --gpu-profile --json` to `examples/bench.py` for [kernel and output event measurements](docs/validation.md#cuda-event-diagnostics), transferred bytes and projector workspace. Pool peaks include warmup and other users of that pool. NVDEC allocations are outside this measurement. Omit profiling for throughput comparisons.
@@ -179,7 +209,7 @@ Camera geometry, calibration and format conventions were adapted from the MIT-li
 
 ### Video-only throughput
 
-Set `SISU360_ORIGINAL` to an approved original. Run `python examples/video_bench.py --lens bare --rate 30000/1001 --frames 120 --start-pts 0 --step 0.25` for the [X4 test trajectory](docs/validation.md#encoded-original-diagnostic) using CPU and libx264. To test hardware add `--backend cuda --encoder h264_nvenc`. For stitched media use `--layout equirect` instead of a lens profile. The FFmpeg executable needs the requested H.264 encoder. Both FFmpeg and ffprobe must be on PATH. The tool measures video through a temporary MP4 including a full frame count and PTS check. It requires a constant cadence and assumes BT.709 without grading. It excludes audio and application delivery.
+Set `SISU360_ORIGINAL` to an approved original. Run `python examples/video_bench.py --lens bare --rate 30000/1001 --frames 120 --start-pts 0 --step 0.25` for the [X4 test trajectory](docs/validation.md#encoded-original-diagnostic) using CPU and libx264. To test hardware add `--backend cuda --encoder h264_nvenc`. Add `--reuse-output` for [buffer reuse](#reusable-numpy-output) after each complete encoder write. For stitched media use `--layout equirect` instead of a lens profile. The FFmpeg executable needs the requested H.264 encoder. Both FFmpeg and ffprobe must be on PATH. The tool measures video through a temporary MP4 including a full frame count and PTS check. It requires a constant cadence and assumes BT.709 without grading. It excludes audio and application delivery.
 
 For a matched video-only H.264 reference set `SISU360_REFERENCE` and add `--compare`. The two videos must use the same source, timing, trajectory and settings. The decoded BGR8 differences are calculated after timing. Set `SISU360_TEST_NVENC=1` to run `python -m pytest -q tests/test_video_bench.py` with hardware encoding when available.
 
