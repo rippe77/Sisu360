@@ -10,18 +10,55 @@ Experimental standalone C++20 library for projecting several virtual cameras fro
 
 ## Build and install
 
-Use CMake 3.24+, a C++20 compiler and FFmpeg development libraries (tested with shared FFmpeg 8.1 on Windows x64, avformat, avcodec and avutil). Set `FFMPEG_ROOT` to the SDK containing `include`, `lib` and `bin`. Use matching DLLs. OpenMP is detected automatically. CUDA tools are optional for future GPU development.
+Use CMake 3.24+, Ninja, an ISO C++20 compiler and shared FFmpeg development libraries (avformat, avcodec and avutil). The CPU package has no OpenCV, Python or NVIDIA requirement. OpenMP is detected automatically. Use an empty build tree per compiler. Keep older Visual Studio generator builds outside the presets' `build/` directory on case-insensitive filesystems.
+
+| Platform | Locally exercised CPU configurations | Installed consumers |
+|---|---|---|
+| Windows x64 | MSVC 19.44 Debug, Release, RelWithDebInfo and ASan. clang-cl 22 Release without OpenMP | FFmpeg 8.1, C++ OpenCV 4.12 on both compilers, Python 3.13 wheel with MSVC |
+| Debian 13 x86_64 | GCC 14 Debug, Release, RelWithDebInfo and ASan/UBSan. Clang 19 Release without OpenMP | FFmpeg 7.1, C++ OpenCV 4.10 on both compilers, Python 3.13 wheel with GCC |
+
+These are synthetic checks. Newer toolchains, other distributions, cameras and GPU paths require their own verification. Keep both platforms in scope for every feature.
+
+### Windows x64
+
+Use an x64 Developer PowerShell for MSVC Build Tools with the Windows SDK. The Visual Studio IDE is optional. Set `FFMPEG_ROOT` to an SDK with matching headers, import libraries and DLLs in `include`, `lib` and `bin`. For the OpenCV path, set `OpenCV_DIR` to the directory containing OpenCVConfig.cmake and add the matching runtime directory to PATH.
 
 ```powershell
+$env:CXX = "cl"
 $env:PATH = "$env:FFMPEG_ROOT\bin;$env:PATH"
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64
-cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
-cmake --install build --config Release --prefix "$PWD/build/prefix"
-cmake -S examples -B build/app "-DCMAKE_PREFIX_PATH=$PWD/build/prefix"
-cmake --build build/app --config Release
-.\build\app\Release\views.exe $env:SISU360_ORIGINAL
+cmake --preset release
+cmake --build --preset release
+ctest --preset release
+cmake --install build/release
+cmake -S examples -B build/app -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$PWD/build/release/prefix"
+cmake --build build/app
+.\build\app\views.exe build/release/contract-sphere.y4m --equirect
 ```
+
+### Linux x86_64
+
+On Debian 13, omit `libopencv-dev` for a plain C++ consumer. Install `clang` and `libomp-dev` for an alternative toolchain.
+
+```sh
+sudo apt-get update
+sudo apt-get install cmake ninja-build g++ libavcodec-dev libavformat-dev libavutil-dev libopencv-dev
+export CXX=g++
+cmake --preset release
+cmake --build --preset release
+ctest --preset release
+cmake --install build/release
+cmake -S examples -B build/app -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/build/release/prefix"
+cmake --build build/app
+build/app/views build/release/contract-sphere.y4m --equirect
+```
+
+### Development checks
+
+- The GitHub Actions workflow runs synthetic checks only on manual dispatch. Reproduce the optional, negative and strict installed OpenCV checks with `python tests/check_install.py build/release` after CTest and installation, using a shell with the same compiler and SDKs.
+- Add `-DSISU360_REQUIRE_OPENCV=ON` to the example configure command to require grayscale conversion. CTest generates the synthetic file in the build tree. No recording is needed.
+- Replace `release` in the configure, build and test commands with `debug`, `relwithdebinfo` or `sanitize`. The latter instruments the native tests with ASan on MSVC and ASan plus UBSan on GCC/Clang. Use a developer shell with the sanitizer runtime on PATH.
+- Use `$env:CXX = "clang-cl"` or `export CXX=clang++` before configuring fresh library and example trees. Add `-DCMAKE_DISABLE_FIND_PACKAGE_OpenMP=ON` to the library configuration for the tested serial path.
+- Opt in at configure time with `-DSISU360_CLANG_TIDY=ON` or `-DSISU360_IPO=ON` for static analysis or a Release LTO experiment. Check changed C++ lines using the project's clang-format style. Retain the portable baseline for performance comparisons.
 
 `examples` is a separate CMake project. It uses `find_package(Sisu360 0.1 CONFIG REQUIRED)` and links `Sisu360::sisu360`. With an OpenCV C++ SDK available at configure time, the example wraps the host output in a `cv::Mat` and converts it to grayscale. Keep the `Image` alive while using its storage.
 
@@ -41,11 +78,17 @@ void process(const std::filesystem::path& path) {
 
 ## Python and OpenCV
 
-Build the thin extension from this checkout in a clean virtual environment with the FFmpeg SDK still configured. Set `SISU360_ORIGINAL` and optionally `SISU360_PROXY` to local media paths. Select the actual lens profile for the recording.
+Build the thin extension from this checkout with the same compiler and FFmpeg SDK. On Windows run `python -m venv .venv` and `.\.venv\Scripts\Activate.ps1`. On Debian install `python3-dev python3-venv`, then run `python3 -m venv .venv` and `. .venv/bin/activate`. Test with the installed wheel in either activated environment.
+
+```sh
+python -m pip install . opencv-python-headless pytest
+python tests/sphere.py
+python -m pytest -q tests
+```
+
+For optional local media checks in PowerShell, use the commands below. Set `SISU360_ORIGINAL` and optionally `SISU360_PROXY` to local media paths. Select the actual lens profile for the recording.
 
 ```powershell
-python -m pip install . opencv-python-headless
-python tests/sphere.py
 python examples/views.py $env:SISU360_ORIGINAL
 python examples/views.py $env:SISU360_ORIGINAL --proxy $env:SISU360_PROXY
 python examples/bench.py $env:SISU360_ORIGINAL --backend nvdec --width 1920 --views 2

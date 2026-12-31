@@ -4,6 +4,10 @@ Start with [the execution plan](docs/superpowers/plans/2026-12-31-sisu360.md), [
 
 Use English in the repository. Use Finnish with the owner. Never commit private recordings, paths, samples, settings, derived images, credentials, build products or reports containing private metadata. Use environment variables for local fixtures. Treat camera folders as read-only. Work on one local media job at a time. Use reduced images for visual checks. Use only confirmed lens profiles. A successful render does not establish support. Preserve the reference renderer and the consumer's projects. Follow the consumer repository's instructions before touching it. Keep changes and history separate. Do not publish releases or enable a new default without approval.
 
+## Build and verification
+
+Follow the [Windows and Linux commands](README.md#build-and-install) with separate Ninja builds per compiler. Use C++20 throughout. Verify MSVC and GCC as primary toolchains and Clang and clang-cl for CPU portability. Check the installed C++ consumer with and without OpenCV and test the wheel in a separate environment. Record any untested platform, driver or hardware combination. Keep CI manual via `workflow_dispatch` and synthetic only.
+
 ## Git workflow
 
 Use the owner's GitHub noreply address for both author and committer when creating commits for this project. Check both identities before committing. Keep any Git identity settings local to this repository.
