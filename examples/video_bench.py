@@ -108,6 +108,7 @@ def command(path, args):
 def run(args, path):
     start = clock()
     timings = []
+    image = None
     with s.open(os.environ["SISU360_ORIGINAL"], backend=args.backend, layout=args.layout,
                 lens=args.lens or "auto", motion=args.stabilization != "camera") as source:
         info = source.info
@@ -129,7 +130,11 @@ def run(args, path):
                     require((frame.pts - args.start_pts) * base == i / args.rate,
                             "source timestamp mismatch")
                     b = clock()
-                    image = frame.render(view)
+                    # Buffered writes have consumed or copied the previous image before reuse.
+                    if args.reuse_output and image is not None:
+                        frame.render_into(view, image)
+                    else:
+                        image = frame.render(view)
                     c = clock()
                     data = image.astype("<u2", copy=False)
                     require(encoder.stdin.write(memoryview(data).cast("B")) == data.nbytes,
@@ -152,6 +157,7 @@ def run(args, path):
                 start_pts=args.start_pts, width=args.width, height=args.height,
                 projection=args.projection, stabilization=args.stabilization, fov=args.fov,
                 yaw=args.yaw, step=args.step, video_only=True, decoded=decoded, downloads=downloads,
+                reuse_output=args.reuse_output,
                 decode=summarize(decode), render=summarize(render), write=summarize(write),
                 input_latency=summarize(decode + render + write), output_bytes=path.stat().st_size,
                 parent_peak_rss_bytes=peak_rss_bytes(), encoded_s=encoded-start,
@@ -174,9 +180,13 @@ def main():
     parser.add_argument("--fov", type=float, default=90)
     parser.add_argument("--projection", default="stereographic")
     parser.add_argument("--stabilization", default="camera")
+    parser.add_argument("--reuse-output", action="store_true",
+                        help="reuse the BGR16 array after each complete encoder write")
     parser.add_argument("--compare", action="store_true",
                         help="After timing, compare with a matched MP4 in SISU360_REFERENCE")
     args = parser.parse_args()
+    require(not args.reuse_output or hasattr(s.Frame, "render_into"),
+            "output reuse requires Frame.render_into")
     require(args.layout != "insta" or args.lens, "supply the verified lens profile")
     require(0 < args.frames <= 300000 and 0 < args.rate <= 240, "invalid count or rate")
     require(all(0 < d <= 16384 and d % 2 == 0 for d in (args.width, args.height)),

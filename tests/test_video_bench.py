@@ -49,11 +49,13 @@ def encoder():
     return "libx264"
 
 
-def test_video_full_count(tmp_path):
+@pytest.mark.parametrize("reuse", [False, True])
+def test_video_full_count(tmp_path, reuse):
     codec = encoder()
-    result = diagnostic(tmp_path, "--encoder", codec)
+    result = diagnostic(tmp_path, "--encoder", codec, *(["--reuse-output"] if reuse else []))
     assert result.returncode == 0, result.stderr
     stats = json.loads(result.stdout)
+    assert stats.get("reuse_output", False) is reuse
     assert stats["video_only"] and stats["frames"] == 4 and stats["decoded"] == 5
     assert stats["verified_s"] >= stats["encoded_s"] > 0
     assert stats["output_bytes"] > 0 and stats["encoder"] == codec
@@ -83,3 +85,23 @@ def test_encoded_difference(tmp_path, monkeypatch):
     options.rate = Fraction(24)
     with pytest.raises(video.Mismatch, match="timestamp"):
         video.encoded_difference(dark, light, options)
+
+
+def test_video_reuse_pixels(tmp_path, monkeypatch):
+    from fractions import Fraction
+    from types import SimpleNamespace
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "examples"))
+    import video_bench as video
+
+    clip = tmp_path / "changing.y4m"
+    sphere(clip)
+    monkeypatch.setenv("SISU360_ORIGINAL", str(clip))
+    options = SimpleNamespace(encoder=encoder(), frames=5, width=256, height=144, rate=Fraction(25),
+                              backend="cpu", layout="equirect", lens=None, stabilization="camera",
+                              projection="stereographic", start_pts=0, step=73, yaw=0, fov=90)
+    paths = [tmp_path / name for name in ("fresh.mp4", "reused.mp4")]
+    for path, reuse in zip(paths, (False, True), strict=True):
+        options.reuse_output = reuse
+        report = video.run(options, path)
+        assert report["decoded"] == 5
+    assert video.encoded_difference(*paths, options)["identical"]
