@@ -1,4 +1,4 @@
-"""Compare a camera-relative BGR8 render with a matched reference clip.
+"""Compare a BGR8 render with a matched reference clip.
 
 Set SISU360_ORIGINAL and SISU360_REFERENCE. With --proxy, also set
 SISU360_PROXY to the verified companion used for the reference. Example:
@@ -81,7 +81,8 @@ def views(args):
         angles = {k: row[k] for k in fixed}
         require(all(type(v) in (float, int) and math.isfinite(v) for v in angles.values()),
                 "invalid angle")
-        yield row.get("pts"), s.View(args.width, args.height, projection=args.projection, **angles)
+        yield row.get("pts"), s.View(args.width, args.height, projection=args.projection,
+                                       stabilization=args.stabilization, **angles)
 
 
 def difference(actual, reference):
@@ -112,7 +113,7 @@ def compare(args):
         command[-3:-3] = ["-vf", "scale=in_color_matrix=bt709"]
     metrics = []
     with s.open(original, layout=args.layout, proxy=proxy, lens=args.lens or "auto",
-                backend=args.backend) as source:
+                backend=args.backend, motion=args.stabilization != "camera") as source:
         info = source.info
         require(info.proxy == args.proxy, "source selection mismatch")
         for field in ("transfer", "primaries"):
@@ -140,6 +141,7 @@ def compare(args):
         alignment="Declared first source PTS and settings. Exact relative frame timestamps checked.",
         sisu360=s.__version__, backend=info.backend, layout=args.layout, proxy=args.proxy,
         width=args.width, height=args.height, projection=args.projection, moving=args.moving,
+        stabilization=args.stabilization,
         reference_codec=stream["codec_name"], reference_format=stream["pix_fmt"],
         frames=len(metrics), mae=float(np.mean([m["mae"] for m in metrics])), per_frame=metrics,
     )
@@ -155,6 +157,7 @@ def main():
     parser.add_argument("--frames", type=int, required=True)
     parser.add_argument("--width", type=int, default=640)
     parser.add_argument("--height", type=int, default=360)
+    parser.add_argument("--stabilization", default="camera", choices=("camera", "world", "camera_heading", "fpv"))
     parser.add_argument("--moving", action="store_true")
     parser.add_argument("--projection", default="rectilinear",
                         choices=("rectilinear", "panini", "fisheye", "stereographic"))

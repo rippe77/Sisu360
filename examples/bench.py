@@ -66,8 +66,9 @@ def sample(src, views, target=None):
 
 
 def open_source(args):
+    options = {"motion": True} if args.stabilization != "camera" else {}
     return s.open(args.original, proxy=args.proxy, lens=args.lens,
-                  backend=args.backend, layout=args.layout)
+                  backend=args.backend, layout=args.layout, **options)
 
 
 def cold_seeks(args, duration):
@@ -130,7 +131,7 @@ def benchmark(args):
         decoded_frame_downloads=downloads,
         expected_host_output_downloads=(len(times) + args.warmup) * len(args.yaw) if info.backend == "cuda" else 0,
         width=args.width, height=args.height, bits=args.bits, views=len(args.yaw),
-        pattern=args.pattern, yaw=args.yaw, pitch=args.pitch, fov=args.fov,
+        stabilization=args.stabilization, pattern=args.pattern, yaw=args.yaw, pitch=args.pitch, fov=args.fov,
         projection=args.projection, output_bytes_per_frame=(
             args.width * args.height * 3 * len(args.yaw) * (args.bits // 8)),
         requested_frames=args.frames, frames=len(times), complete=len(times) == args.frames,
@@ -152,6 +153,7 @@ def main():
     p.add_argument("--width", type=int, default=1920, help="16:9 output width")
     p.add_argument("--bits", type=int, choices=(8, 16), default=8)
     p.add_argument("--projection", default="rectilinear")
+    p.add_argument("--stabilization", default="camera", choices=("camera", "world", "camera_heading", "fpv"))
     group = p.add_mutually_exclusive_group()
     group.add_argument("--views", type=int, default=1)
     group.add_argument("--analysis", action="store_true",

@@ -4,7 +4,7 @@ Experimental standalone C++20 library for projecting several virtual cameras fro
 
 **Continue development** with the [implementation plan](docs/superpowers/plans/2026-12-31-sisu360.md), [design and compatibility matrix](docs/superpowers/specs/2026-12-31-sisu360.md) and [initial measurements](docs/feasibility.md). See [development evidence](docs/validation.md) for profiling and reference checks.
 
-- Tested on one X4 recording, camera-relative view, bare lenses, original and matched LRV. A static blend covers the lens boundary. No stabilization, motion correction, automatic seam fitting or grading yet.
+- Tested on one X4 recording, camera-relative view, bare lenses, original and matched LRV. A static blend covers the lens boundary. Experimental stabilization is opt-in. Automatic seam fitting and grading remain open.
 - Synthetic equirectangular tests cover axes, wrap, poles, seeking and retained frames. MAX EAC is experimental. Other Insta360 models still need original recordings. No capability is production-qualified.
 - CPU projection directly samples YUV420 surfaces. The `nvdec` backend downloads decoded frames. The optional `cuda` backend projects from device memory.
 
@@ -147,9 +147,17 @@ print(frame.pts, frame.time_base, gray.shape)
 - One caller per source. `next()` advances sequentially. `seek_pts(tick)` uses **absolute** presentation timestamps in `info.num / info.den` seconds per tick. `seek(seconds)` uses time relative to stream start. Both choose the last PTS at or before the target in a half-open interval. A seek flushes the decoders and buffers at most one later frame per track. Seek once per contiguous segment and advance with `next()` to avoid redundant decoding.
 - Outside the recording, `seek_pts` returns an empty optional or Python `None`. After EOF, `next()` remains empty until a successful seek. Negative seconds, non-increasing timestamps, mismatched lens times and ambiguous final frame duration during selection raise errors. The shorter lens limits the output. The compressed timing tests use FFmpeg and ffprobe on PATH.
 - A frame owns its decoded surfaces and survives further decoding, seeking and closing. `decoded` counts returned decoder frames across tracks, including seek work. Codec-internal reference frames are outside this counter. Rendering does no I/O. C++ `render_into` accepts a writable BGR target with byte stride and capacity. NumPy results own separate storage. Python releases the GIL during rendering, decoding and seeking. Calls on one Python source are serialized, including close. A sequence of calls still requires external coordination. C++ callers must serialize source access. Distinct retained frames may be rendered in parallel.
-- Camera axes are right, down, forward. Angles in degrees, positive yaw right and pitch up. Apply roll, pitch, yaw in that order. Horizontal FOV starts at 5°, maximum 145° rectilinear, 175° Panini, 220° fisheye or 340° stereographic. Only `camera` stabilization is accepted. Set `layout="equirect"` for an untagged stitched 2:1 source.
+- Camera axes are right, down, forward. Angles in degrees, positive yaw right and pitch up. Apply roll, pitch, yaw in that order. Horizontal FOV starts at 5°, maximum 145° rectilinear, 175° Panini, 220° fisheye or 340° stereographic. Only `camera` is available without a validated motion track. Set `layout="equirect"` for an untagged stitched 2:1 source.
 - BGR8 or native-endian BGR16, bilinear filtering. 16-bit output retains finer steps from a 10-bit input. Matrix/range conversion is provisional. No transfer function conversion or I-Log display transform. The default CPU path needs no NVIDIA runtime. `nvdec` requires compatible hardware and FFmpeg. `auto` falls back at device creation only. Inspect `source.info.backend` and `source.info.fallback`.
 - API and ABI may change before 1.0. Rebuild consumers against the exact release. No SisuCutAI configuration or installer changes are required for these tests.
+
+### Experimental X4 stabilization
+
+Keep the default camera-relative mode for ordinary opens. For the confirmed bare X4 standard 30000/1001 profile, request motion loading with `Options::motion = true` or `sisu360.open(path, lens="bare", motion=True)`. A matching LRV uses the original's IMU and exposure tables. The solver runs once at open. Invalid sensor ranges, incomplete coverage and mismatched clocks raise errors. A retained frame shares the immutable trajectory.
+
+Set `View.stabilization` in C++ or pass `stabilization=` to the Python view constructor. `camera` uses camera coordinates without rolling correction. `world` levels against estimated gravity with zero yaw at the first exposed frame. `camera_heading` follows a smoothed horizontal heading. `fpv` removes high-frequency rotation using the raw gyro and retains banking. The latter three modes compensate sensor readout. They currently share the same conservative gravity and initial-heading requirements. Use `--stabilization` in the benchmark and comparison tools to select a matching mode.
+
+`Info.imu` reports a loaded trajectory. Experimental holds remain absent from the advertised capabilities until the X4 lag, horizon, drift, lens timing and visual comparisons are independently verified. An absent rear exposure table uses the common front timing with a warning. A malformed table fails. The assumed 0.5 ms lag needs an X4 measurement.
 
 ## Reference checks
 
