@@ -211,3 +211,14 @@ Repeating the 12-frame original reference comparisons at indices 0, 1134 and 225
 On the same RTX A1000 laptop, Windows MSVC and Debian GCC under WSL2 ran both CPU and CUDA wheels. Use a CUDA wheel, set `SISU360_TEST_CUDA=1`, `SISU360_ORIGINAL`, `SISU360_PROXY` and `SISU360_MAX` for confirmed 30000/1001 fixtures and run `python -m pytest -q -k local tests/test_inspect.py tests/test_orientation.py tests/test_max.py tests/test_camera_gpu.py`. Each platform passed six tests. The Linux media test used three individual read-only mounts and no network. No input was incorporated in the image.
 
 Each parity test uses independent NVDEC sources with downloaded CPU or device-resident CUDA projection. At start, middle and last covered frame compare four horizontal directions, two poles and two seam views per hold. The initial 240 BGR8 image comparisons per platform covered all X4 holds and MAX camera and world. Extending MAX to include heading and FPV brought the total to 288 per platform. All matched to within one code. The comparison includes retained image use after closing the decoder. This does not measure optical quality or cross-platform bit identity.
+
+## Clean CPU and CUDA replacement trial
+
+Export tracked files from `462be7f` to an empty directory on both systems. Configure, build, run CTest and install `release` and `cuda-release` separately. Use GPU tests with native architecture 86, MSVC 19.44 with NVCC 12.8 on Windows and GCC 14.2 with NVCC 13.1 on Debian 13 under WSL2. Run `tests/check_install.py` against each prefix to require the OpenCV path, the explicitly disabled path and rejection when required but disabled. Build each Python 3.13 wheel from these sources and run the installed sphere and pytest suite. Both CUDA installations passed 152 tests with seven optional skips. The [manual compiler run](https://github.com/rippe77/Sisu360/actions/runs/53049260570) passed four CPU jobs and the optional CUDA compilation steps. GPU execution was local.
+
+| System | CPU wheel SHA256 | CUDA wheel SHA256 |
+|---|---|---|
+| Windows | `072599a1c54c1464b0c0ec8c9e3b551ad5717ad1cdae770ba03f61baa352c6a6` | `5a130aab8005cb31d501ab0c417dddaaac24ef3b9889545234d1eb6368f02e83` |
+| Debian | `41f2887f485bb5c76a045f122f388f6e14536c4a179020b7c9fbf811fd0d43bf` | `4a012f8734972045057cc4117cf573c6aba648a3cbb1f28df2a123ede85a0906` |
+
+On each system pass the CUDA wheel as candidate, CPU wheel as previous and NumPy 2.6.0 to `tests/check_wheel.py`. The offline CPU → CUDA → CPU replacement, removal, fresh CUDA installation and removal all passed. Both builds carry version 0.1.0. The sphere checks run on CPU. CUDA execution was tested separately above. No cross-version or historical project qualification follows from this rehearsal.
