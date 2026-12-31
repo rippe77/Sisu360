@@ -6,6 +6,9 @@
 #include <fstream>
 #include <map>
 #include <span>
+extern "C" {
+#include <libavutil/sha.h>
+}
 
 namespace sisu360 {
 namespace {
@@ -21,6 +24,7 @@ uint64_t varint(Bytes& b) {
     for(int k=0;k<64;k+=7) {
         auto x=read<uint8_t>(b,0);
         b=b.subspan(1);
+        require(k != 63 || x <= 1, "overflowing metadata integer");
         n |= uint64_t(x&127)<<k;
         if (!(x&128)) return n;
     }
@@ -32,6 +36,7 @@ struct Fields {
     explicit Fields(Bytes b) {
         while (!b.empty()) {
             auto tag=varint(b), id=tag>>3;
+            require(id != 0 && id < (1u << 29), "invalid metadata field");
             if (!(tag&7)) {number[id]=varint(b);continue;}
             size_t n=0;
             switch(tag&7) {
@@ -53,7 +58,7 @@ std::vector<uint8_t> header(const std::filesystem::path& path) {
     std::array<uint8_t,78> foot;
     in.seekg(-78,std::ios::end);
     require(bool(in.read(reinterpret_cast<char*>(foot.data()),78)),"cannot read footer");
-    if (std::memcmp(foot.data()+46,"8db42d694ccc418790edff439fe026bf",32)) return {};
+    if (std::memcmp(foot.data()+46,"8db42d694ccc418790edff439fe026bf",32) != 0) return {};
     require(!foot[1],"legacy Insta360 trailer unsupported");
     auto total=read<uint32_t>(foot,38), n=read<uint32_t>(foot,2);
     require(total<=end && total>=78 && n<=total-78 && n<=65536 && n%10==0,"invalid camera directory");
@@ -62,7 +67,7 @@ std::vector<uint8_t> header(const std::filesystem::path& path) {
     require(bool(in.read(reinterpret_cast<char*>(dir.data()),n)),"short camera directory");
     for(size_t p=0;p<n;p+=10) if(dir[p]==1) {
         auto size=read<uint32_t>(dir,p+2), offset=read<uint32_t>(dir,p+6);
-        require(size<=1048576 && uint64_t(size)+offset<=total-n-78,"invalid camera metadata offset");
+        require(size>0 && size<=1048576 && uint64_t(size)+offset<=total-n-78,"invalid camera metadata offset");
         std::vector<uint8_t> data(size);
         in.seekg(-int64_t(total)+offset,std::ios::end);
         require(bool(in.read(reinterpret_cast<char*>(data.data()),size)),"short camera metadata");
@@ -86,6 +91,30 @@ std::vector<float> numbers(std::string_view s) {
     }
     return result;
 }
+
+// Use only the original's optical inputs. A scaled LRV shares their identity.
+std::string calibration_id(const std::string& coefficients, const std::string& crop,
+                           int order, const std::string& lens) {
+    std::unique_ptr<AVSHA, decltype(&av_free)> hash(av_sha_alloc(), av_free);
+    if (!hash) throw std::bad_alloc();
+    check(av_sha_init(hash.get(), 256), "initialize calibration digest");
+    const auto key = std::to_string(coefficients.size()) + ":" + coefficients +
+                     std::to_string(crop.size()) + ":" + crop + std::to_string(order) + lens;
+    av_sha_update(hash.get(), reinterpret_cast<const uint8_t*>(key.data()), key.size());
+    std::array<uint8_t, 32> digest{};
+    av_sha_final(hash.get(), digest.data());
+    constexpr char hex[] = "0123456789abcdef";
+    std::string result;
+    for (auto byte : digest) {
+        result += hex[byte >> 4];
+        result += hex[byte & 15];
+    }
+    return result;
+}
+
+Fields message(const std::string& data) {
+    return Fields(Bytes(reinterpret_cast<const uint8_t*>(data.data()), data.size()));
+}
 }
 
 bool insta(Metadata& m,const std::filesystem::path& path,const Options& opt) {
@@ -96,9 +125,14 @@ bool insta(Metadata& m,const std::filesystem::path& path,const Options& opt) {
     i.layout="insta";i.model=f.text[2];i.color=f.text[22];
     require(i.model=="Insta360 X4" || i.model=="Insta360 X4 Air" || i.model=="Insta360 X5" ||
             i.model=="Insta360 X6","unsupported Insta360 model");
+    const auto mode = message(f.text[26]);
+    require(mode.number.contains(1) && mode.number.at(1) == 0, "unsupported camera mode");
+    i.mode = "standard";
+    require(f.number[80] == 1 || f.number[80] == 2, "unknown lens track order");
     if(i.proxy) {
         Fields p(header(opt.proxy));
-        require(f.number[24] && f.number[24]==p.number[24] && i.model==p.text[2],"proxy capture mismatch");
+        require(f.number[24] && f.number[24]==p.number[24] && i.model==p.text[2] &&
+                f.text[26] == p.text[26], "proxy capture mismatch");
     }
     m.front=f.number[80]==2?0:1;
     auto setting=f.number[68], detected=f.number[104];
@@ -110,10 +144,13 @@ bool insta(Metadata& m,const std::filesystem::path& path,const Options& opt) {
     auto nums=numbers(f.text[111]);
     bool compact=nums.size()<55;
     if(compact) nums=numbers(f.text[54]);
-    require(nums.size()>=(compact?39:55) && nums[0]==2,"missing dual-lens factory calibration");
+    require(nums.size()==(compact?39:55) && nums[0]==2,"missing dual-lens factory calibration");
     i.calibration=compact?"factory19":"factory27";
     auto& w=f.text[27];
-    Fields window(Bytes(reinterpret_cast<const uint8_t*>(w.data()),w.size()));
+    Fields window = message(w);
+    require(window.number[3] > 0 && window.number[3] <= 65536, "missing or invalid sensor crop");
+    i.calibration_id = calibration_id(f.text[compact ? 54 : 111], w, m.front,
+                                      opt.lens == "auto" ? i.lens : opt.lens);
     for(int k=0;k<2;k++) {
         float a[27]{};
         auto q=nums.data()+1+k*(compact?19:27);

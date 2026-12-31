@@ -24,6 +24,10 @@ struct Info {
     int tracks=0, width=0, height=0, num=0, den=0;
     int64_t start_pts=0;
     double fps=0, duration=0;
+    std::string firmware, mode, calibration_id;
+    std::vector<std::string> capabilities, warnings;
+    std::string primaries, transfer, matrix, range;
+    int source_bits=0, stream_probes=0;
 };
 struct Image {
     int width, height, bits;
@@ -44,6 +48,7 @@ public:
 };
 class Source {
     struct Impl;
+    friend Info inspect(const std::filesystem::path&, const Options&);
     std::unique_ptr<Impl> impl_;
 public:
     Source(const std::filesystem::path&, const Options&);
@@ -58,4 +63,6 @@ public:
     std::optional<Frame> seek_pts(int64_t pts);
 };
 Source open(const std::filesystem::path&, const Options& options={});
+// No Source decoder or GPU is started. FFmpeg may probe incomplete headers.
+Info inspect(const std::filesystem::path&, const Options& options={});
 }

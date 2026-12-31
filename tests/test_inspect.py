@@ -1,0 +1,136 @@
+"""Inspection works without a Source decoder or GPU context."""
+
+import os
+import struct
+from pathlib import Path
+
+import pytest
+import sisu360 as s
+
+from fixtures_camera import append_camera, fields, metadata, trailer
+from sphere import sphere
+from test_time import encode
+
+
+def test_inspect_sphere(tmp_path):
+    path = tmp_path / "sphere.y4m"
+    sphere(path)
+    with pytest.raises(ValueError):
+        s.inspect(path)
+    info = s.inspect(path, layout="equirect", backend="nvdec")
+    assert info.backend == "" and info.capabilities == ["camera"]
+    assert (info.width, info.height, info.num, info.den) == (360, 180, 1, 25)
+    assert info.source_bits == 8 and info.transfer == "unknown"
+    assert not info.proxy and not info.imu
+
+
+@pytest.mark.parametrize("projection", [b"equi", b"cbmp"])
+def test_spherical_tag(tmp_path, projection):
+    src = tmp_path / "sphere.y4m"
+    sphere(src)
+    path = encode(src, "tagged.mp4", "-i", src, "-c:v", "mpeg4")
+
+    def box(kind, data):
+        return struct.pack(">I", len(data) + 8) + kind + data
+
+    # Insert an ISO spherical mapping box into the synthetic MP4 sample entry.
+    # The moov atom follows mdat, so the media offsets are unchanged.
+    header = box(b"svhd", bytes(4) + b"synthetic\0")
+    geometry = box(projection, bytes(20 if projection == b"equi" else 12))
+    tag = box(b"sv3d", header + box(b"proj", box(b"prhd", bytes(16)) + geometry))
+    data = bytearray(path.read_bytes())
+    start = 0
+    for atom in (b"moov", b"trak", b"mdia", b"minf", b"stbl", b"stsd", b"mp4v"):
+        start = data.index(atom, start) - 4
+        size = struct.unpack_from(">I", data, start)[0]
+        struct.pack_into(">I", data, start, size + len(tag))
+    data[start+size:start+size] = tag
+    path.write_bytes(data)
+    if projection == b"equi":
+        assert s.inspect(path).layout == "equirect"
+        with s.open(path) as c:
+            assert c.info.layout == "equirect"
+    else:
+        for action in (s.inspect, s.open):
+            for layout in ("auto", "equirect"):
+                with pytest.raises(ValueError, match="projection"):
+                    action(path, layout=layout)
+
+
+@pytest.fixture
+def pair(tmp_path):
+    src = tmp_path / "sphere.y4m"
+    sphere(src)
+    original = encode(src, "main.mp4", "-i", src, "-map", "0:v", "-map", "0:v",
+                      "-filter:v:0", "crop=180:180:0:0", "-filter:v:1", "crop=180:180:180:0",
+                      "-c:v", "mpeg4", "-bf", 0)
+    proxy = encode(src, "preview.mp4", "-i", src, "-c:v", "mpeg4", "-bf", 0)
+    return original, proxy
+
+
+def test_inspect_pair(pair):
+    original, proxy = pair
+    append_camera(original)
+    append_camera(proxy)
+    x = s.inspect(original)
+    y = s.inspect(original, proxy=proxy)
+    assert x.tracks == 2 and y.tracks == 1 and y.proxy
+    assert x.calibration_id and x.calibration_id == y.calibration_id
+    assert x.mode == "standard" and x.model == y.model == "Insta360 X4"
+    assert "world" not in x.capabilities
+    assert x.warnings  # Artificial dimensions cannot establish native support.
+    with s.open(original, proxy=proxy) as c:
+        assert c.info.calibration_id == x.calibration_id and c.decoded == 0
+
+
+def test_calibration_identity(pair):
+    original, _ = pair
+    base = original.read_bytes()
+    ids = set()
+    for change in ({}, {80: 1}, {27: fields({3: 178})}):
+        original.write_bytes(base + trailer(metadata(change)))
+        ids.add(s.inspect(original).calibration_id)
+    assert len(ids) == 3
+
+
+def test_bad_companion(pair):
+    original, proxy = pair
+    append_camera(original)
+    base = proxy.read_bytes()
+    for change in ({24: 123457}, {2: "Insta360 X5"}, {24: None}):
+        proxy.write_bytes(base + trailer(metadata(change)))
+        for action in (s.inspect, s.open):
+            with pytest.raises(ValueError, match="proxy"):
+                action(original, proxy=proxy)
+
+
+def test_invalid_metadata(pair):
+    original, _ = pair
+    base = original.read_bytes()
+    cases = [
+        {80: 0}, {80: 3}, {80: None}, {2: "Unknown"}, {54: None},
+        {26: fields({1: 2})}, {54: "2_nan_0"}, {54: "2_1_invalid"},
+    ]
+    broken = [trailer(metadata(case)) for case in cases]
+    broken += [
+        trailer(b"\x80" * 10 + b"\x00"),
+        trailer(b"\x08" + b"\x80" * 9 + b"\x02" + metadata()),
+        trailer(b"\x0a\xff\x7f"),
+        trailer(metadata())[:-40] + b"\xff" * 4 + trailer(metadata())[-36:],
+    ]
+    for data in broken:
+        original.write_bytes(base + data)
+        for action in (s.inspect, s.open):
+            with pytest.raises(ValueError):
+                action(original)
+
+
+def test_local_camera_pair():
+    a, b = os.getenv("SISU360_ORIGINAL"), os.getenv("SISU360_PROXY")
+    if not (a and b):
+        pytest.skip("local confirmed X4 pair unavailable")
+    x, y = s.inspect(Path(a)), s.inspect(Path(a), proxy=Path(b))
+    assert x.model == y.model and x.calibration_id == y.calibration_id
+    assert (x.num, x.den, x.start_pts) == (y.num, y.den, y.start_pts)
+    assert x.tracks == 2 and y.tracks == 1 and y.proxy
+    assert "camera" in x.capabilities

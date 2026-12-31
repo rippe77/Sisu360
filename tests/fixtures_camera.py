@@ -32,6 +32,7 @@ def metadata(overrides=None, side=180):
     values = {
         2: "Insta360 X4",
         24: 123456,
+        26: fields({1: 0}),
         27: fields({3: side}),
         54: "_".join(map(str, [2] + lens * 2)),
         68: 0,

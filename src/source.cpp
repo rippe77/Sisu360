@@ -1,7 +1,12 @@
 #include "detail.hpp"
+#include <algorithm>
 #include <array>
 #include <limits>
 #include <utility>
+extern "C" {
+#include <libavutil/pixdesc.h>
+#include <libavutil/spherical.h>
+}
 
 namespace sisu360 {
 namespace {
@@ -23,7 +28,7 @@ struct Track {
     AVCodecContext* decoder=nullptr;
     AVPacket* packet=nullptr;
     AVStream* stream=nullptr;
-    bool draining=false, device=false;
+    bool draining=false, device=false, probed=false;
     Picture pending;
     int64_t previous = AV_NOPTS_VALUE;
     ~Track() {
@@ -31,10 +36,22 @@ struct Track {
         avcodec_free_context(&decoder);
         avformat_close_input(&format);
     }
-    int inspect(const std::filesystem::path& path,int ordinal) {
+    int inspect(const std::filesystem::path& path, int ordinal, bool headers_only = false) {
         auto filename=path.u8string();
         check(avformat_open_input(&format,reinterpret_cast<const char*>(filename.c_str()),nullptr,nullptr),"open media");
-        check(avformat_find_stream_info(format,nullptr),"inspect media");
+        // The MOV demuxer can defer MPEG-4 dimensions to bitstream parsing.
+        // Let FFmpeg probe only incomplete headers during public inspection.
+        probed = !headers_only;
+        for (unsigned j = 0; j < format->nb_streams; ++j) {
+            const auto* video = format->streams[j];
+            const auto* p = video->codecpar;
+            if (p->codec_type == AVMEDIA_TYPE_VIDEO &&
+                !(video->disposition & AV_DISPOSITION_ATTACHED_PIC) &&
+                (!p->width || !p->height ||
+                 (!video->avg_frame_rate.num && !video->r_frame_rate.num)))
+                probed = true;
+        }
+        if (probed) check(avformat_find_stream_info(format,nullptr),"inspect media");
         int count=0;
         for (unsigned i=0;i<format->nb_streams;++i) {
             AVStream* s=format->streams[i];
@@ -148,6 +165,62 @@ struct Track {
         return current;
     }
 };
+
+void color_info(Info& i, const AVCodecParameters& p) {
+    auto label = [](const char* name) { return name ? name : "unknown"; };
+    i.primaries = label(av_color_primaries_name(p.color_primaries));
+    i.transfer = label(av_color_transfer_name(p.color_trc));
+    i.matrix = label(av_color_space_name(p.color_space));
+    i.range = label(av_color_range_name(p.color_range));
+    if (const auto* desc = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(p.format)))
+        i.source_bits = desc->comp[0].depth;
+    else
+        i.source_bits = p.bits_per_raw_sample;
+}
+
+bool equirectangular(const AVCodecParameters& p) {
+    const auto* side = av_packet_side_data_get(p.coded_side_data, p.nb_coded_side_data,
+                                               AV_PKT_DATA_SPHERICAL);
+    if (!side) return false;
+    require(side->size >= sizeof(AVSphericalMapping), "incomplete spherical projection");
+    const auto& mapping = *reinterpret_cast<const AVSphericalMapping*>(side->data);
+    require(mapping.projection == AV_SPHERICAL_EQUIRECTANGULAR, "unsupported spherical projection");
+    require(!mapping.yaw && !mapping.pitch && !mapping.roll, "rotated spherical projection");
+    return true;
+}
+
+// Bound the probe independently of recording length. Sort presentation times
+// because the proxy and original can use different B-frame reorder depths.
+using Sample = std::vector<int64_t>;
+std::array<Sample, 2> sample_clocks(Track& track, int count) {
+    std::array<Sample, 2> samples;
+    track.packet = av_packet_alloc();
+    if (!track.packet) throw std::bad_alloc();
+    for (int n = 0; n < 512; ++n) {
+        int result = av_read_frame(track.format, track.packet);
+        if (result == AVERROR_EOF) break;
+        check(result, "check video clock");
+        const auto* stream = track.format->streams[track.packet->stream_index];
+        if (stream->codecpar->codec_type == AVMEDIA_TYPE_VIDEO &&
+            !(stream->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
+            require(track.packet->pts != AV_NOPTS_VALUE, "missing sample PTS");
+            auto& sample = samples[stream == track.stream ? 0 : 1];
+            if (sample.size() < 16) sample.push_back(track.packet->pts);
+        }
+        av_packet_unref(track.packet);
+        if (samples[0].size() == 16 && (count == 1 || samples[1].size() == 16)) break;
+    }
+    av_packet_free(&track.packet);
+    for (int k = 0; k < count; ++k) {
+        auto& sample = samples[k];
+        require(!sample.empty(), "missing video samples");
+        std::sort(sample.begin(), sample.end());
+        if (sample.size() > 8) sample.resize(8);
+        require(std::adjacent_find(sample.begin(), sample.end()) == sample.end(),
+                "duplicate sample PTS");
+    }
+    return samples;
+}
 }
 
 struct Source::Impl {
@@ -155,32 +228,53 @@ struct Source::Impl {
     Track tracks[2];
     uint64_t count=0;
     bool ended=false;
-    Impl(const std::filesystem::path& path,const Options& opt) {
+    Impl(const std::filesystem::path& path, const Options& opt, bool headers_only = false) {
         Info& i=m->info;
         require(opt.backend=="cpu" || opt.backend=="auto" || opt.backend=="nvdec","unknown backend");
         require(opt.lens=="auto" || opt.lens=="bare" || opt.lens=="guard" || opt.lens=="nd","unknown lens profile");
         i.proxy=!opt.proxy.empty();
-        i.tracks=tracks[0].inspect(i.proxy?opt.proxy:path,0);
+        i.tracks=tracks[0].inspect(i.proxy?opt.proxy:path,0,headers_only);
+        i.stream_probes = tracks[0].probed;
         auto s=tracks[0].stream;
+        color_info(i, *s->codecpar);
         i.width=s->codecpar->width;
         i.height=s->codecpar->height;
         require(i.width>0 && i.width<=16384 && i.height>0 && i.height<=16384,"invalid dimensions");
         i.num=s->time_base.num; i.den=s->time_base.den;
         i.start_pts=start_of(s);
         i.fps=av_q2d(av_guess_frame_rate(tracks[0].format,s,nullptr));
+        if (!(i.fps > 0)) i.fps = av_q2d(s->avg_frame_rate);
         require(std::isfinite(i.fps) && i.fps>0,"unknown frame rate");
         i.duration = end_of(s) ? s->duration * av_q2d(s->time_base) : 0;
         if (insta(*m,path,opt)) {
             require((i.tracks==2 && i.width==i.height) || (i.tracks==1 && i.width==2*i.height),"unknown native lens layout");
             if (i.proxy) {
                 Track original;
-                int n=original.inspect(path,0);
+                int n=original.inspect(path,0,true);
+                i.stream_probes += original.probed;
                 auto o=original.stream;
-                require(n==2 && o->codecpar->width==o->codecpar->height && i.tracks==1 &&
+                require(n==2 && o->codecpar->width>0 && o->codecpar->width==o->codecpar->height && i.tracks==1 &&
                         o->nb_frames>0 && o->nb_frames==s->nb_frames &&
                         av_cmp_q(o->time_base,s->time_base)==0 && start_of(o)==i.start_pts &&
                         o->duration==s->duration && av_cmp_q(o->avg_frame_rate,s->avg_frame_rate)==0,
                         "proxy timeline mismatch");
+                for (unsigned j = 0; j < original.format->nb_streams; ++j) {
+                    const auto* other = original.format->streams[j];
+                    if (other == o || other->codecpar->codec_type != AVMEDIA_TYPE_VIDEO ||
+                        (other->disposition & AV_DISPOSITION_ATTACHED_PIC)) continue;
+                    require(other->codecpar->width == o->codecpar->width &&
+                            other->codecpar->height == o->codecpar->height &&
+                            other->codecpar->codec_id == o->codecpar->codec_id &&
+                            av_cmp_q(other->time_base, o->time_base) == 0 &&
+                            start_of(other) == start_of(o) && other->duration == o->duration &&
+                            other->nb_frames == o->nb_frames, "proxy original tracks differ");
+                }
+                auto native = sample_clocks(original, 2);
+                auto packed = sample_clocks(tracks[0], 1);
+                require(native[0] == native[1] && native[0] == packed[0], "proxy sample PTS mismatch");
+                if (!headers_only)
+                    check(av_seek_frame(tracks[0].format, s->index, i.start_pts, AVSEEK_FLAG_BACKWARD),
+                          "rewind verified proxy");
             }
         } else {
             require(!i.proxy,"proxy requires verified original calibration");
@@ -191,14 +285,15 @@ struct Source::Impl {
                 require(gpmf,"MAX recording missing GPMF");
                 i.layout="max_eac"; i.model="GoPro MAX";
             } else {
-                bool spherical=av_packet_side_data_get(s->codecpar->coded_side_data,s->codecpar->nb_coded_side_data,AV_PKT_DATA_SPHERICAL)!=nullptr;
+                bool spherical = equirectangular(*s->codecpar);
                 require(i.tracks==1 && i.width==2*i.height && (opt.layout=="equirect" || spherical),"unrecognized recording (explicit equirect required for untagged 2:1)");
                 i.layout="equirect";
             }
         }
         require(opt.layout=="auto" || opt.layout==i.layout,"layout mismatch");
         if (i.tracks==2) {
-            tracks[1].inspect(path,1);
+            tracks[1].inspect(path,1,headers_only);
+            i.stream_probes += tracks[1].probed;
             auto t=tracks[1].stream;
             require(s->codecpar->codec_id==t->codecpar->codec_id && t->codecpar->width==i.width && t->codecpar->height==i.height &&
                     av_compare_ts(i.start_pts, s->time_base, start_of(t), t->time_base) == 0,
@@ -207,6 +302,29 @@ struct Source::Impl {
                     av_compare_ts(t->duration, t->time_base, s->duration, s->time_base) < 0))
                 i.duration = t->duration * av_q2d(t->time_base);
         }
+        if (i.layout == "equirect") {
+            i.mode = "stitched";
+            i.capabilities.emplace_back("camera");
+        } else if (i.layout == "max_eac") {
+            i.warnings.emplace_back("Experimental MAX strip layout. Model and orientation unverified.");
+        } else {
+            const bool known = i.model == "Insta360 X4" && i.mode == "standard" && i.lens == "bare" &&
+                               ((i.proxy && i.width == 1664 && s->codecpar->codec_id == AV_CODEC_ID_H264) ||
+                                (i.tracks == 2 && i.width == 3840 && s->codecpar->codec_id == AV_CODEC_ID_HEVC)) &&
+                               av_cmp_q(s->avg_frame_rate, AVRational{30000, 1001}) == 0;
+            if (known && !i.proxy) {
+                auto samples = sample_clocks(tracks[0], 2);
+                require(av_cmp_q(s->time_base, tracks[1].stream->time_base) == 0 &&
+                        samples[0] == samples[1], "lens sample PTS mismatch");
+                if (!headers_only)
+                    check(av_seek_frame(tracks[0].format, s->index, i.start_pts, AVSEEK_FLAG_BACKWARD),
+                          "rewind verified track");
+            }
+            if (known) i.capabilities.emplace_back("camera");
+            i.warnings.emplace_back(known ? "Experimental camera view. Only initial timing sampled."
+                                          : "Unverified model, mode, rate, lens or layout.");
+        }
+        if (headers_only) return;
         AVBufferRef* device=nullptr;
         if (opt.backend!="cpu") {
             int result=av_hwdevice_ctx_create(&device,AV_HWDEVICE_TYPE_CUDA,nullptr,nullptr,0);
@@ -271,6 +389,10 @@ std::optional<Frame> Source::next(){info();return impl_->read();}
 std::optional<Frame> Source::seek(double t){info();return impl_->seek(t);}
 std::optional<Frame> Source::seek_pts(int64_t pts){info();return impl_->read(pts);}
 Source open(const std::filesystem::path& path,const Options& opt){return Source(path,opt);}
+Info inspect(const std::filesystem::path& path, const Options& opt) {
+    Source::Impl probe(path, opt, true);
+    return probe.m->info;
+}
 Frame::Frame(std::shared_ptr<const FrameData> d):data_(std::move(d)){}
 int64_t Frame::pts() const{return data_->pts;}
 const Info& Frame::info() const{return data_->meta->info;}
