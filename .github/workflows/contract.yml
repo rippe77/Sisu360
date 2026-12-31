@@ -1,7 +1,16 @@
-name: Installed CPU contract
+name: Installed library contract
 
 on:
   workflow_dispatch:
+    inputs:
+      cuda_compile:
+        type: boolean
+        description: Compile CUDA tests and installed consumers on both primary toolchains
+        default: false
+      cuda_runtime:
+        type: boolean
+        description: Run synthetic tests on the configured Linux GPU runner
+        default: false
 
 permissions:
   contents: read
@@ -52,6 +61,18 @@ jobs:
           cmake --preset sanitize -DCMAKE_DISABLE_FIND_PACKAGE_OpenMP=ON
           cmake --build --preset sanitize
           ctest --preset sanitize
+
+      - name: Compile CUDA library, test and external consumer without a driver
+        if: inputs.cuda_compile && matrix.cxx == 'g++'
+        run: |
+          python3 tests/ci_cuda.py /tmp/cuda
+          export CUDAToolkit_ROOT=/tmp/cuda CUDACXX=/tmp/cuda/bin/nvcc
+          cmake --preset cuda-release -DCMAKE_CUDA_ARCHITECTURES=86
+          cmake --build --preset cuda-release
+          cmake --install build/cuda-release
+          cmake -S examples -B build/cuda-app -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$PWD/build/cuda-release/prefix" -DSISU360_REQUIRE_OPENCV=ON
+          cmake --build build/cuda-app
 
   windows:
     # Keep clang-cl paired with the VS 2022 STL. The newer runner currently
@@ -116,3 +137,30 @@ jobs:
           & $python -I -c "import sisu360, importlib.util as u; assert u.find_spec('sisucutai') is None"
           & $python tests/sphere.py
           & $python -m pytest -q tests
+          if ('${{ inputs.cuda_compile }}' -eq 'true' -and $env:CXX -eq 'cl') {
+            $env:CUDA_PATH = Join-Path $env:RUNNER_TEMP 'cuda'
+            python tests/ci_cuda.py $env:CUDA_PATH
+            $env:CUDACXX = Join-Path $env:CUDA_PATH 'bin/nvcc.exe'
+            $env:PATH = "$env:CUDA_PATH\bin;$env:PATH"
+            cmake --preset cuda-release -DCMAKE_CUDA_ARCHITECTURES=86
+            cmake --build --preset cuda-release
+            cmake --install build/cuda-release
+            cmake -S examples -B build/cuda-app -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$PWD/build/cuda-release/prefix" -DSISU360_REQUIRE_OPENCV=ON
+            cmake --build build/cuda-app
+          }
+
+  gpu-runtime:
+    if: inputs.cuda_runtime && vars.SISU360_GPU_RUNNER != '' && github.ref == 'refs/heads/main'
+    runs-on: ${{ vars.SISU360_GPU_RUNNER }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify NVDEC surfaces and CUDA output on provisioned hardware
+        run: |
+          nvidia-smi --query-gpu=name,driver_version --format=csv
+          nvcc --version
+          cmake --preset cuda-release -DSISU360_GPU_TESTS=ON -DCMAKE_CUDA_ARCHITECTURES=native
+          cmake --build --preset cuda-release
+          ctest --preset cuda-release -V

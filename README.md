@@ -6,7 +6,7 @@ Experimental standalone C++20 library for projecting several virtual cameras fro
 
 - Tested on one X4 recording, camera-relative view, bare lenses, original and matched LRV. A static blend covers the lens boundary. No stabilization, motion correction, automatic seam fitting or grading yet.
 - Synthetic equirectangular tests cover axes, wrap, poles, seeking and retained frames. MAX EAC is experimental. Other Insta360 models still need original recordings. No capability is production-qualified.
-- CPU projection directly samples YUV420 surfaces. Optional NVDEC currently downloads the full input. No CUDA renderer or device output yet.
+- CPU projection directly samples YUV420 surfaces. The `nvdec` backend downloads decoded frames. The optional `cuda` backend projects from device memory.
 
 ## Build and install
 
@@ -51,6 +51,40 @@ cmake -S examples -B build/app -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFI
 cmake --build build/app
 build/app/views build/release/contract-sphere.y4m --equirect
 ```
+
+### Optional NVIDIA build
+
+Use a separate prefix and virtual environment. Install an NVIDIA driver, NVCC with a compatible C++20 host compiler and FFmpeg with CUDA/NVDEC support. Use `cuda-release`, `cuda-debug` or `cuda-relwithdebinfo`. The examples below use a local GPU for CMake architecture discovery and run hardware tests. For compilation without hardware, omit `SISU360_GPU_TESTS` and set `CMAKE_CUDA_ARCHITECTURES` to the intended target. A CUDA binary needs the NVIDIA driver at runtime. Keep a CPU build for machines without that driver.
+
+Windows x64, with the CPU prerequisites, CUDA Toolkit on PATH and FFmpeg with libopenh264, in a developer PowerShell.
+
+```powershell
+$env:CXX = "cl"
+$env:CUDACXX = (Get-Command nvcc).Source
+cmake --preset cuda-release -DCMAKE_CUDA_ARCHITECTURES=native -DSISU360_GPU_TESTS=ON -DSISU360_TEST_ENCODER=libopenh264
+cmake --build --preset cuda-release
+ctest --preset cuda-release
+cmake --install build/cuda-release
+$env:CMAKE_ARGS = "-DSISU360_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=native"
+python -m pip install .
+Remove-Item Env:CMAKE_ARGS
+```
+
+Linux x86_64, with the CPU prerequisites, CUDA Toolkit on PATH and FFmpeg with libx264.
+
+```sh
+export CXX=g++
+export CUDACXX="$(command -v nvcc)"
+cmake --preset cuda-release -DCMAKE_CUDA_ARCHITECTURES=native -DSISU360_GPU_TESTS=ON
+cmake --build --preset cuda-release
+ctest --preset cuda-release
+cmake --install build/cuda-release
+CMAKE_ARGS="-DSISU360_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=native" python -m pip install .
+```
+
+For the independent C++ consumer use the CPU commands with `build/cuda-app` and `build/cuda-release` in place of `build/app` and `build/release`. Select `backend="cuda"` explicitly. The other backends retain their original semantics. The new path keeps decoded NV12/P010 surfaces on CUDA device 0, with at most eight live frame instants per source. Release a frame and retry if that limit is reached. Host calls return BGR with one output-sized download per view. For caller-owned GPU storage, include `<sisu360/cuda.hpp>` and call `sisu360::render_device(frame, view, {ptr, pitch, capacity, 0, stream})`. Use a device 0 primary-context allocation from `cudaMalloc` or `cudaMallocPitch`. Pitch and remaining capacity are bytes. The function waits for completion. Pass the caller's CUDA stream or `nullptr`. Graph capture and CUDA OpenCV wrappers remain unverified.
+
+Manual CI can also compile the CUDA test and consumer on both primary compilers. The separate runtime job requires a provisioned Linux runner identified by the repository variable `SISU360_GPU_RUNNER`, a dispatch on main and the runtime input. Only enable this on isolated, disposable hardware with the dependencies above. The default dispatch uses CPU tests only.
 
 ### Development checks
 
@@ -116,6 +150,10 @@ print(frame.pts, frame.time_base, gray.shape)
 - Camera axes are right, down, forward. Angles in degrees, positive yaw right and pitch up. Apply roll, pitch, yaw in that order. Horizontal FOV starts at 5°, maximum 145° rectilinear, 175° Panini, 220° fisheye or 340° stereographic. Only `camera` stabilization is accepted. Set `layout="equirect"` for an untagged stitched 2:1 source.
 - BGR8 or native-endian BGR16, bilinear filtering. 16-bit output retains finer steps from a 10-bit input. Matrix/range conversion is provisional. No transfer function conversion or I-Log display transform. The default CPU path needs no NVIDIA runtime. `nvdec` requires compatible hardware and FFmpeg. `auto` falls back at device creation only. Inspect `source.info.backend` and `source.info.fallback`.
 - API and ABI may change before 1.0. Rebuild consumers against the exact release. No SisuCutAI configuration or installer changes are required for these tests.
+
+## Reference checks
+
+For short, locally matched clips set `SISU360_ORIGINAL` and `SISU360_REFERENCE`, and optionally `SISU360_PROXY`. Run `python examples/compare.py --lens bare --start-pts 0 --frames 12` only for confirmed bare lenses with this timing and frame count. Use `--proxy` for the same verified companion used by the reference. The utility checks dimensions, relative timestamps and frame count, then reports channel and spatial errors. Set per-frame angles with `--moving` as described in `--help`. Encoded references include codec and color conversion effects. Keep reports local. The [comparison protocol](docs/superpowers/plans/2026-12-31-sisu360.md#paired-comparison-with-reframe360) also requires independent quality and matched end-to-end speed tests.
 
 ## Attribution and distribution
 
