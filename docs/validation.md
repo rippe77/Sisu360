@@ -185,6 +185,19 @@ On Windows compare the `2bd1196` CUDA build and the optimized build based on `47
 
 The four-view and LRV improvements exceeded the spread, with about 30 MiB extra peak working set. Retain the change for these cases. The original moving ranges overlap. One optimized run reached 37.87 ms p95, above the 33.3 ms preview target. Its median decode time alone was 16.77 ms. Repeating the 96-view lens coverage comparison per source still gave p99 0 and maximum 1. These runs exclude audio, encoding and desktop display. The experimental world-view discrepancy remains a separate quality blocker.
 
+### Corrected world-view repeat
+
+Run `examples/bench.py` from `977b961` with the same Windows CUDA builds (`2bd1196` and `c4da050`), motion data and paired order as in the camera-relative repeat. Pass `--stabilization world --projection stereographic --warmup 30 --frames 300 --json` and either `--pattern moving --width 1920` or `--analysis --width 640`. Check the decoded track count including warmup (660 or 330), no extra decode, no full input download and completion in every run. Results describe synchronous output to NumPy. Both wheels predate the later X4 gyro fit changes.
+
+| Input and work | Before instants/s | After instants/s | Median run p95 ms before → after | Render p50 ms before → after | Peak process MiB before → after |
+|---|---:|---:|---:|---:|---:|
+| Original moving | 35.59–40.63 | 46.14–51.06 | 40.11 → 26.61 | 9.53 → 4.51 | 541 → 572 |
+| Original four | 40.95–44.04 | 52.85–55.97 | 33.00 → 23.29 | 7.36 → 2.43 | 536 → 568 |
+| LRV moving | 197.37–267.51 | 334.17–476.80 | 5.57 → 2.53 | 4.67 → 1.97 | 187 → 218 |
+| LRV four | 204.07–280.64 | 506.91–662.09 | 5.41 → 2.26 | 4.26 → 1.64 | 184 → 214 |
+
+The optimized original moving p95 values were 26.61, 26.06 and 31.32 ms. Median decode times were 15.42, 15.00 and 15.87 ms. The throughput ranges separated for each workload. LRV timings varied substantially. These are development measurements comparing two Sisu360 builds on one pair. They exclude UI, audio and encoding. Independent horizon accuracy and application delivery remain open.
+
 ## Gyro fit under acceleration
 
 A 76-second analytic pan with independent pitch and roll, a 0.004 rad/s offset on each axis and sustained 0.05 g sinusoidal accelerations exposed a failure in the original estimator. It interpreted part of the acceleration as a precisely measurable drift. Maximum forward-axis error reached 25.7° in a local sweep. Only refine the prior using measured force scatter if the weighted RMS deviation in magnitude stays within the 5 mg noise floor. The force residual still limits individual outliers. Compare 60, 120 and 240 s windows to avoid losing sensitivity across the short final partial window. The 120 s window reduced peak error on this track to 2.8° and preserved the existing 300 s clean rotation test. The regression checks a 3° forward-direction bound for this trajectory only. This is separate from the stricter horizon and moving-quality gates.
