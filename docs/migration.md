@@ -20,4 +20,4 @@ For SisuCutAI, retain the legacy renderer and restore the previous local configu
 
 Assess each platform, model, mode, layout, profile, hold, backend and workload independently. Require verified decoding, timing, pose, seam, color, integration and rollback. Record `reference_quality` and `reference_speed` separately. Every applicable check must pass for the same configuration. Missing or ambiguous evidence blocks promotion. Keep the legacy default until the owner explicitly approves a change.
 
-Before distribution review licensing for original code, the retained reframe360 notice, actual FFmpeg configuration, bindings and optional NVIDIA components. No binary distribution or redistribution permission is implied by these instructions.
+Include the [Sisu360 MIT license](../LICENSE) in both packages. Check `share/Sisu360` in a fresh CMake prefix and the wheel’s `.dist-info/licenses` directory. Before binary distribution review attribution, the actual FFmpeg configuration, bindings and optional NVIDIA components separately.

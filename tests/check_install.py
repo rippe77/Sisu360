@@ -43,6 +43,10 @@ def main():
     for path in ["prefix/lib/cmake/Sisu360/Sisu360Config.cmake", "contract-sphere.y4m"]:
         if not (build / path).is_file():
             parser.error(f"Missing {path}. Run CTest and cmake --install first.")
+    source = Path(__file__).resolve().parents[1]
+    installed = build / "prefix/share/Sisu360/LICENSE"
+    if installed.read_bytes() != (source / "LICENSE").read_bytes():
+        parser.error("Incorrect installed Sisu360 license")
     with TemporaryDirectory() as root:
         work = Path(root)
         check_consumer(build, work / "optional", required=False, disabled=True)

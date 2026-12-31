@@ -203,9 +203,11 @@ Pass `--backend cuda --gpu-profile --json` to `examples/bench.py` for [kernel an
 
 For short, locally matched clips set `SISU360_ORIGINAL` and `SISU360_REFERENCE`, and optionally `SISU360_PROXY`. Run `python examples/compare.py --lens bare --start-pts 0 --frames 12` only for confirmed bare lenses with this timing and frame count. Use `--proxy` for the same verified companion used by the reference. The utility checks dimensions, relative timestamps and frame count, then reports channel and spatial errors. Set per-frame angles with `--moving` as described in `--help`. Encoded references include codec and color conversion effects. Keep reports local. The [comparison protocol](docs/superpowers/plans/2026-12-31-sisu360.md#paired-comparison-with-reframe360) also requires independent quality and matched end-to-end speed tests.
 
-## Attribution and distribution
+## License and attribution
 
-Camera geometry, calibration and format conventions were adapted from the MIT-licensed reframe360 project. See [the upstream notice](https://github.com/joshp123/reframe360/blob/2c32239a7b32960861e955cbecaba8f92b3b77f4/LICENSE) and the reference revisions in the design. No separate license has yet been selected for original Sisu360 code. No camera media, third-party binaries, FFmpeg or NVIDIA SDK are bundled. Review the [FFmpeg licensing guidance](https://ffmpeg.org/legal.html) and the actual build configuration before distributing any package.
+Sisu360 is distributed under the [MIT License](LICENSE). Parts of its camera processing are based on [joshp123's work on reframe360](https://github.com/joshp123/reframe360) (© 2026 joshp123, MIT).
+
+No camera media, third-party binaries, FFmpeg or NVIDIA SDK are bundled. Review the [FFmpeg licensing guidance](https://ffmpeg.org/legal.html) and the actual build configuration before distributing any package.
 
 ### Video-only throughput
 

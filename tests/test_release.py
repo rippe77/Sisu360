@@ -1,6 +1,6 @@
 """Verify the installed version and the migration record in a source checkout."""
 
-from importlib.metadata import version
+from importlib.metadata import distribution, version
 from pathlib import Path
 import re
 
@@ -31,3 +31,11 @@ def test_release_record():
     assert s.__version__ in guide
     assert "legacy" in guide and "check_wheel.py" in guide
     assert "untested" in read("docs/support.md")
+
+
+def test_installed_license():
+    package = distribution("sisu360")
+    assert package.metadata["License-Expression"] == "MIT"
+    assert package.metadata.get_all("License-File") == ["LICENSE"]
+    path, = [f for f in package.files if str(f).endswith(".dist-info/licenses/LICENSE")]
+    assert path.read_text(encoding="utf-8") == read("LICENSE")
