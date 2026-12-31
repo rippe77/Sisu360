@@ -13,6 +13,8 @@ This [development evidence](validation.md) applies to observed configurations on
 | GoPro MAX original 5.6K | Synthetic equal-angle chart, one real pair of strips and experimental world, heading and FPV on Windows and WSL2 | Sensor lag, independent landmarks, held-out motion and seams |
 | MAX LRV, MAX2 | Unsupported | Independent layout and sensor evidence |
 
+Treat every combination absent from the table as untested. See the [migration guide](migration.md) before trying a new binary or changing a consumer environment.
+
 ## X3 inspection
 
 Use `SISU360_X3` for the primary `VID_…_00_…insv` component, with the original `10` sibling in the same folder. Run `python -m pytest -q tests/test_legacy.py`. The reader bounds the backward descriptor chain and checks identity, creation time, dimensions, frame count, duration and initial presentation timestamps. Synthetic tests also cover the single-file form, the differing companion names and a high-rate warning. Unknown optics stay unknown. X3 open and rendering remain disabled.

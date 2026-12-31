@@ -179,6 +179,8 @@ For a matched video-only H.264 reference set `SISU360_REFERENCE` and add `--comp
 
 ### Rehearse a wheel update offline
 
+Follow the [migration and rollback guide](docs/migration.md) before changing any installed application.
+
 Use the target Python interpreter, its standard venv and ensurepip modules, the matching FFmpeg shared libraries, and trusted local Sisu360 and NumPy wheels for the same OS, interpreter and architecture. On Debian install python3-venv. On Windows set `FFMPEG_ROOT` to the SDK root. Set `CANDIDATE_WHEEL`, `PREVIOUS_WHEEL` and `NUMPY_WHEEL` to the full names of the local wheel files.
 
 Windows PowerShell
