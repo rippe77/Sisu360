@@ -36,3 +36,9 @@ python -m pytest -q -rs tests/check_consumer_inspection.py tests/check_preview_c
 ```
 
 `check_consumer_inspection.py` imports a synthetic X4 with aligned seeded audio, verifies the lens question and checks that a mismatched proxy preserves the prior manifest. `check_preview_consumer.py` exercises the application's presentation table and interpolation through ±180°, still and moving views, original and proxy decode counts, and the stitched roll comparison. The production renderer, preview cache and export path are unchanged.
+
+## Mixed cut and audio
+
+Run `python -m pytest -q tests/test_mixed.py` with FFmpeg and FFprobe available. The test trims three artificial source files and projects the middle ten pictures across ±180°. It combines five flat, ten spherical and five flat frames at 30000/1001 with the source PCM. Guard impulses sit just outside the half-open cuts. Verify every decoded timestamp and source ID, the lossless BGR result and the 32,032-sample mono audio timeline at 48 kHz. A Windows trial placed the two impulses at samples 8,008 and 24,024 exactly. The seven cases passed on Windows and Linux including injected missing or duplicate pictures, timestamp faults, a lost impulse and an excessive delay.
+
+The fixture uses external FFmpeg, FFV1, PCM and NUT. Production encoder integration, original-only delivery and audio behavior after lossy compression remain open.
