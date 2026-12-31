@@ -157,3 +157,17 @@ On Windows compare the `2bd1196` CUDA build and the optimized build based on `47
 | LRV four | 280.99–302.69 | 725.07–810.46 | 3.99 | 1.54 | 3.11 → 1.06 | 185 → 214 |
 
 The four-view and LRV improvements exceeded the spread, with about 30 MiB extra peak working set. Retain the change for these cases. The original moving ranges overlap. One optimized run reached 37.87 ms p95, above the 33.3 ms preview target. Its median decode time alone was 16.77 ms. Repeating the 96-view lens coverage comparison per source still gave p99 0 and maximum 1. These runs exclude audio, encoding and desktop display. The experimental world-view discrepancy remains a separate quality blocker.
+
+## Gyro fit under acceleration
+
+A 76-second analytic pan with independent pitch and roll, a 0.004 rad/s offset on each axis and sustained 0.05 g sinusoidal accelerations exposed a failure in the original estimator. It interpreted part of the acceleration as a precisely measurable drift. Maximum forward-axis error reached 25.7° in a local sweep. Only refine the prior using measured force scatter if the weighted RMS deviation in magnitude stays within the 5 mg noise floor. The force residual still limits individual outliers. Compare 60, 120 and 240 s windows to avoid losing sensitivity across the short final partial window. The 120 s window reduced peak error on this track to 2.8° and preserved the existing 300 s clean rotation test. The regression checks a 3° forward-direction bound for this trajectory only. This is separate from the stricter horizon and moving-quality gates.
+
+Stress cases with other periodic accelerations still have substantial drift. For example, with 0.65 rad amplitude pitch and roll and slow panning, forward error reached about 22° over five minutes. Gravity does not identify absolute yaw. More refinement passes alone increased errors in noisy cases.
+
+Repeating the 12-frame original reference comparisons at indices 0, 1134 and 2257 gave world MAE 8.058, 12.097 and 20.543. Lowest frame correlation by interval was 0.9704, 0.6049 and 0.3820 respectively. These improve on the earlier world results but still diverge. Camera heading at index 0 gave 8.017 MAE on the original. World at index 0 on the proxy gave 5.561. At the same initial index, camera-relative views at +90°, −90° and 180° gave MAE 2.341, 2.549 and 2.074, with worst frame p95 8, 8 and 7 codes respectively. These results include H.264 compression. Compare moving seam crossings before tuning the fixed blend.
+
+## Local camera checks on both systems
+
+On the same RTX A1000 laptop, Windows MSVC and Debian GCC under WSL2 ran both CPU and CUDA wheels. Use a CUDA wheel, set `SISU360_TEST_CUDA=1`, `SISU360_ORIGINAL`, `SISU360_PROXY` and `SISU360_MAX` for confirmed 30000/1001 fixtures and run `python -m pytest -q -k local tests/test_inspect.py tests/test_orientation.py tests/test_max.py tests/test_camera_gpu.py`. Each platform passed six tests. The Linux media test used three individual read-only mounts and no network. No input was incorporated in the image.
+
+Each parity test uses independent NVDEC sources with downloaded CPU or device-resident CUDA projection. At start, middle and last covered frame compare four horizontal directions, two poles and two seam views per hold. The X4 original and LRV use four holds each and MAX uses camera and world. All 240 BGR8 images per platform matched to within one code. The comparison includes retained image use after closing the decoder. This does not measure optical quality or cross-platform bit identity.

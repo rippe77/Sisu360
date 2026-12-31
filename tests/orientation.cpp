@@ -129,6 +129,33 @@ void handheld() {
     }
 }
 
+void correlated_acceleration() {
+    // Smooth pans with sustained non-gravitational force and a small constant
+    // sensor bias. Compute body rates from the analytic yaw, pitch and roll.
+    std::vector<MotionSample> samples;
+    std::vector<Vec> truth;
+    for (int i = 0; i <= 15200; ++i) {
+        const float t = float(i * step);
+        const float yaw = 1.65f * std::sin(.1f * t), pitch = .2f * std::sin(.7f * t);
+        const float roll = .2f * std::sin(.4f * t);
+        const Mat attitude = ry(yaw) * rx(pitch) * rz(roll);
+        truth.push_back(attitude.c);
+        const Vec dy{0, .165f * std::cos(.1f * t), 0};
+        const Vec dp{.14f * std::cos(.7f * t), 0, 0};
+        const Vec dr{0, 0, .08f * std::cos(.4f * t)};
+        const Vec rate = rz(-roll) * (rx(-pitch) * dy + dp) + dr;
+        const Vec force{.05f * std::sin(.2f * t), .05f * std::sin(3 * t), .05f * std::sin(.6f * t)};
+        samples.push_back({i * step, rate + Vec{.004f, -.004f, .004f}, attitude.inv() * up + force});
+    }
+    const OrientationTrack track(samples, 0);
+    for (size_t i = 0; i < samples.size(); i += 100) {
+        const Vec direction = track.camera_to_world(samples[i].seconds).c;
+        const Vec cross = direction.cross(truth[i]);
+        const float error = std::atan2(std::sqrt(cross.dot(cross)), direction.dot(truth[i]));
+        close(error / rad, 0, 3);
+    }
+}
+
 void invalid_motion() {
     reject([] { OrientationTrack({}, 0); });
     MotionSample samples[] = {{0, {}, up}, {.01, {}, up}};
@@ -162,6 +189,7 @@ int main() try {
     gravity();
     rotations();
     handheld();
+    correlated_acceleration();
     invalid_motion();
     std::cout << "synthetic orientation passed\n";
 } catch (const std::exception& e) {

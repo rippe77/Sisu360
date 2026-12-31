@@ -12,8 +12,8 @@ namespace {
 constexpr double max_interval_s = .05;
 constexpr double bucket_s = .1;
 // The linearized drift model loses accuracy over long recordings. Estimate one
-// common bias using local gravity directions and a fresh reach integral per minute.
-constexpr size_t fit_window = size_t(60 / bucket_s);
+// common bias using local gravity directions and a fresh reach integral every two minutes.
+constexpr size_t fit_window = size_t(120 / bucket_s);
 constexpr double gravity_sigma_s = 15;
 constexpr double gravity_noise_g = .18;
 constexpr double gyro_error_rad_s = .007;
@@ -116,12 +116,19 @@ void add_window(double (&normal)[3][4], std::span<const Bucket> steps, bool refi
     if (refine) {
         // After the first fit, clean gravity measurements constrain small residual
         // errors much more tightly. Keep a 5 mg floor to avoid amplifying roundoff.
-        double scatter = 0;
+        constexpr double quiet_g = .005;
+        double scatter = 0, magnitude_error = 0;
         for (const auto& step : steps) {
             const Vec residual = step.force - gravity;
+            const double deviation = std::sqrt(step.force.dot(step.force)) - 1;
+            magnitude_error += step.trust * deviation * deviation;
             scatter += step.trust * residual.dot(residual);
         }
-        noise2 = std::clamp(scatter / total, .005 * .005, noise2);
+        // Correlated acceleration can mimic gyro drift for many seconds.
+        // Tighten the fit only when the observed magnitude is consistent
+        // with gravity to within the same 5 mg noise floor.
+        if (magnitude_error <= total * quiet_g * quiet_g)
+            noise2 = std::clamp(scatter / total, quiet_g * quiet_g, noise2);
     }
     const Vec up = gravity.unit();
     for (const auto& step : steps) {
