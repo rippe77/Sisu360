@@ -1,8 +1,12 @@
 // MAX strip and GPMF conventions adapted from reframe360.
 #include "max.hpp"
 #include "detail.hpp"
+#include "orientation.hpp"
+#include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <string_view>
 
 namespace sisu360 {
@@ -32,43 +36,110 @@ Field take(Bytes& bytes) {
     return field;
 }
 
-void channel(Bytes bytes, bool& orientation, bool& gravity) {
-    Field stamp, scale, rows;
+std::uint64_t unsigned_value(Bytes bytes) {
+    std::uint64_t value = 0;
+    for (unsigned char c : bytes)
+        value = (value << 8) | c;
+    return value;
+}
+
+struct Channel {
+    Bytes rows;
+    size_t width = 0;
+    double scale = 1;
+    std::uint64_t timestamp = 0;
+    std::optional<std::uint64_t> total;
+    size_t count() const { return width ? rows.size() / width : 0; }
+
+    double component(size_t i, int axis) const {
+        const int n = be16(rows.substr(i * width + 2 * axis, 2));
+        return (n < 32768 ? n : n - 65536) / scale;
+    }
+
+    Mat rotation(size_t i, bool image) const {
+        const double w = component(i, 0), x = component(i, 1);
+        const double y = component(i, 2), z = component(i, 3);
+        const double n2 = w * w + x * x + y * y + z * z;
+        require(std::abs(n2 - 1) <= .02, "invalid MAX quaternion");
+        const double n = std::sqrt(n2);
+        // IORI is an optional in-camera roll of at most 20 degrees.
+        if (image && std::abs(w / n) < .99999)
+            require(std::abs(x / n) <= .0001 && std::abs(y / n) <= .0001 &&
+                        std::abs(w / n) >= std::cos(10.005 * rad),
+                    "unsupported MAX image rotation");
+        return MotionQuaternion{w / n, x / n, y / n, z / n}.matrix();
+    }
+
+    Vec down(size_t i) const {
+        const Vec v{float(component(i, 0)), float(component(i, 1)), float(component(i, 2))};
+        require(std::abs(std::sqrt(v.dot(v)) - 1) <= .02f, "invalid MAX gravity");
+        return v.unit();
+    }
+};
+
+// Non-owning views into one demuxed packet. Only the derived rotations survive.
+struct Sensors {
+    Channel camera, gravity, image, shutter;
+};
+
+void channel(Bytes bytes, Sensors& sensors, bool motion) {
+    Field stamp, scale, counter, rows;
+    bool duplicate = false;
     while (!bytes.empty()) {
         const auto field = take(bytes);
+        auto assign = [&](Field& dest) {
+            duplicate |= !dest.key.empty();
+            dest = field;
+        };
         if (field.key == "STMP")
-            stamp = field;
+            assign(stamp);
         else if (field.key == "SCAL")
-            scale = field;
-        else if (field.key == "CORI" || field.key == "GRAV") {
-            require(rows.key.empty(), "duplicate GPMF sensor data");
-            rows = field;
-        }
+            assign(scale);
+        else if (field.key == "TSMP")
+            assign(counter);
+        else if (field.key == "CORI" || field.key == "GRAV" ||
+                 (motion && (field.key == "IORI" || field.key == "SHUT")))
+            assign(rows);
     }
     if (rows.key.empty())
         return;
-    const bool quaternion = rows.key == "CORI";
-    bool& seen = quaternion ? orientation : gravity;
-    require(!seen && rows.type == 's' && rows.width == (quaternion ? 8u : 6u) && !rows.data.empty(),
+    auto& out = rows.key == "CORI"   ? sensors.camera
+                : rows.key == "GRAV" ? sensors.gravity
+                : rows.key == "IORI" ? sensors.image
+                                     : sensors.shutter;
+    const bool shutter = rows.key == "SHUT";
+    const auto width = shutter ? 4u : rows.key == "GRAV" ? 6u : 8u;
+    require(!duplicate && !out.count() && rows.type == (shutter ? 'f' : 's') &&
+                rows.width == width && !rows.data.empty(),
             "invalid MAX sensor rows");
     require(stamp.type == 'J' && stamp.width == 8 && stamp.data.size() == 8,
             "invalid MAX sensor timestamp");
-    require(scale.type == 's' && scale.width == 2 && scale.data.size() == 2 &&
-                be16(scale.data) > 0 && be16(scale.data) <= 32767,
-            "invalid MAX sensor scale");
-    seen = true;
+    if (!shutter) {
+        require(scale.type == 's' && scale.width == 2 && scale.data.size() == 2 &&
+                    be16(scale.data) > 0 && be16(scale.data) <= 32767,
+                "invalid MAX sensor scale");
+        out.scale = be16(scale.data);
+    }
+    if (motion && !counter.key.empty()) {
+        require(counter.type == 'L' && counter.width == 4 && counter.data.size() == 4,
+                "invalid MAX sensor counter");
+        out.total = unsigned_value(counter.data);
+    }
+    out.rows = rows.data;
+    out.width = width;
+    out.timestamp = unsigned_value(stamp.data);
 }
 
 // Check identity only in the device that owns both attitude channels. Ignore
 // unrelated sensor contents and never copy arbitrary metadata to Info.
-void check_identity(Bytes bytes) {
-    bool found = false;
+Sensors sensors(Bytes bytes, bool motion) {
+    Sensors result;
     while (!bytes.empty()) {
         auto device = take(bytes);
         if (device.key != "DEVC")
             continue;
         require(device.type == 0, "invalid GPMF device");
-        bool orientation = false, gravity = false;
+        Sensors values;
         Field name;
         while (!device.data.empty()) {
             const auto field = take(device.data);
@@ -77,17 +148,143 @@ void check_identity(Bytes bytes) {
                 name = field;
             } else if (field.key == "STRM") {
                 require(field.type == 0, "invalid GPMF stream");
-                channel(field.data, orientation, gravity);
+                channel(field.data, values, motion);
             }
         }
-        if (orientation || gravity) {
-            require(!found && orientation && gravity && name.data == "GoPro Max",
+        if (values.camera.count() || values.gravity.count() || values.image.count()) {
+            require(!result.camera.count() && values.camera.count() && values.gravity.count() &&
+                        name.data == "GoPro Max",
                     "unsupported MAX device or missing sensor channels");
-            found = true;
+            result = values;
         }
     }
-    require(found, "missing MAX device and sensor evidence");
+    require(result.camera.count(), "missing MAX device and sensor evidence");
+    return result;
 }
+
+// CORI/GRAV and optional IORI must describe the same rows within each packet
+// for this profile. A counter may start midway through a recording chapter.
+struct Timeline {
+    struct Boundary {
+        size_t poses, exposures;
+        double shutter_error_us;
+    };
+    std::shared_ptr<MaxMotion> motion = std::make_shared<MaxMotion>();
+    std::vector<Vec> carried_up;
+    std::vector<Boundary> packets;
+    std::optional<std::uint64_t> origins[4];
+    std::uint64_t start_us = 0;
+    bool image = false, shutter = false;
+    size_t frames;
+    double period_s;
+
+    Timeline(const AVStream& video, std::int64_t count)
+        : frames(size_t(count)), period_s(1 / av_q2d(video.avg_frame_rate)) {
+        require(count > 0 && count <= 300000, "invalid MAX motion frame count");
+        const auto period = av_inv_q(video.avg_frame_rate);
+        const auto ticks = av_rescale_q(1, period, video.time_base);
+        require(ticks > 0 && ticks <= std::numeric_limits<std::int64_t>::max() / count &&
+                    av_compare_ts(1, period, ticks, video.time_base) == 0,
+                "nonintegral MAX frame clock");
+        motion->ticks = ticks;
+        motion->poses.reserve(frames);
+        carried_up.reserve(frames);
+    }
+
+    double error_us(const Channel& c, size_t offset, int index) {
+        const size_t end = offset + c.count();
+        require(end <= frames + 2, "excessive MAX sensor count");
+        auto& origin = origins[index];
+        if (c.total) {
+            require(*c.total >= end, "invalid MAX cumulative count");
+            if (packets.empty())
+                origin = *c.total - end;
+            require(origin && *origin == *c.total - end, "gap in MAX sensor counter");
+        } else {
+            require(!origin, "missing MAX sensor counter");
+        }
+        const double us = c.timestamp >= start_us ? double(c.timestamp - start_us)
+                                                  : -double(start_us - c.timestamp);
+        return std::abs(us - double(offset) * period_s * 1e6);
+    }
+
+    void append(const Sensors& s) {
+        if (packets.empty()) {
+            start_us = s.camera.timestamp;
+            image = s.image.count() != 0;
+            shutter = s.shutter.count() != 0;
+        }
+        const size_t count = s.camera.count(), at = motion->poses.size();
+        require(s.gravity.count() == count && s.image.count() == (image ? count : 0) &&
+                    bool(s.shutter.count()) == shutter,
+                "inconsistent MAX sensor packet");
+        require(error_us(s.camera, at, 0) <= 1000 && error_us(s.gravity, at, 1) <= 1000 &&
+                    (!image || error_us(s.image, at, 2) <= 1000),
+                "shifted MAX attitude clock");
+        require(origins[0] == origins[1] && (!image || origins[0] == origins[2]),
+                "inconsistent MAX attitude counters");
+        const size_t exposures = packets.empty() ? 0 : packets.back().exposures;
+        const double error = shutter ? error_us(s.shutter, exposures, 3) : 0;
+        for (size_t i = 0; i < s.shutter.count(); ++i) {
+            const auto bits = std::uint32_t(unsigned_value(s.shutter.rows.substr(4 * i, 4)));
+            const float seconds = std::bit_cast<float>(bits);
+            require(seconds > 0 && seconds <= 1, "invalid MAX exposure");
+        }
+        for (size_t i = 0; i < count; ++i) {
+            const Mat camera = s.camera.rotation(i, false);
+            const Mat roll = image ? s.image.rotation(i, true) : Mat{};
+            carried_up.push_back(camera.inv() * (s.gravity.down(i) * -1.f));
+            motion->poses.push_back(roll * camera);
+        }
+        packets.push_back({at + count, exposures + s.shutter.count(), error});
+    }
+
+    void check_shutter(bool tail) const {
+        const size_t n = packets.size(), count = packets.back().exposures;
+        if (tail) {
+            require(n >= 3 && image && shutter && origins[0] && origins[0] == origins[1] &&
+                        origins[0] == origins[2] && origins[0] == origins[3] &&
+                        (count == frames || count + 1 == frames),
+                    "unverified MAX orientation tail");
+        } else if (shutter) {
+            require(count >= frames, "incomplete MAX exposure clock");
+        }
+        // A brief shutter timestamp error is distinct from a missing attitude.
+        // Never relax the CORI, GRAV or IORI clock tolerance.
+        size_t late = 0, run = 0;
+        for (size_t i = 0; i < n; ++i) {
+            const auto [poses, exposures, error] = packets[i];
+            const bool last = i + 1 == n;
+            if (tail && !last)
+                require(poses <= exposures + 2 && exposures <= poses + 1 &&
+                            (i + 2 != n || poses == exposures || poses == exposures + 1),
+                        "unaligned MAX exposure tail");
+            if (error <= 1000) {
+                run = 0;
+                continue;
+            }
+            ++late;
+            ++run;
+            const bool supported =
+                tail ? error <= 13000 && run <= 5 && late * 2 < n &&
+                           (!last || (count + 1 == frames && run == 1 && error <= 2000))
+                     : !last && error <= 10000 && run <= 2 && late <= std::max<size_t>(1, n / 10) &&
+                           origins[3] && count == motion->poses.size();
+            require(i > 0 && supported, "shifted MAX exposure clock");
+        }
+    }
+
+    std::shared_ptr<const MaxMotion> finish() {
+        const size_t count = motion->poses.size();
+        require(!packets.empty() && count + 1 >= frames, "incomplete MAX attitude");
+        check_shutter(count + 1 == frames);
+        const size_t usable = std::min(frames, count);
+        motion->poses.resize(usable);
+        carried_up.resize(usable);
+        level_attitudes(motion->poses, carried_up, period_s);
+        return motion;
+    }
+};
 
 void check_strip(const AVStream& stream, bool lower) {
     const auto& p = *stream.codecpar;
@@ -117,7 +314,13 @@ void check_strip(const AVStream& stream, bool lower) {
 }
 }
 
-void validate_max(AVFormatContext& input, const AVStream& upper, const AVStream& lower) {
+const Mat& MaxMotion::world_to_image(std::int64_t pts) const {
+    require(pts >= 0 && pts < end_pts() && pts % ticks == 0, "frame outside MAX attitude clock");
+    return poses[size_t(pts / ticks)];
+}
+
+std::shared_ptr<const MaxMotion> validate_max(AVFormatContext& input, const AVStream& upper,
+                                             const AVStream& lower, bool motion) {
     check_strip(upper, false);
     check_strip(lower, true);
     require(upper.codecpar->color_range == lower.codecpar->color_range &&
@@ -139,22 +342,50 @@ void validate_max(AVFormatContext& input, const AVStream& upper, const AVStream&
     std::unique_ptr<AVPacket, decltype(release)> packet(av_packet_alloc());
     if (!packet)
         throw std::bad_alloc();
-    // Bound the initial probe independently of clip duration. This does not
-    // validate the full sensor timeline or authorize any stabilized view.
-    for (int n = 0; n < 512; ++n) {
+    std::optional<Timeline> timeline;
+    std::vector<AVDiscard> flags;
+    if (motion) {
+        timeline.emplace(upper, std::min(upper.nb_frames, lower.nb_frames));
+        // Skip compressed video and audio while reading the timed metadata.
+        // The caller rewinds before decoding and closes this context on error.
+        for (unsigned j = 0; j < input.nb_streams; ++j) {
+            auto* stream = input.streams[j];
+            flags.push_back(stream->discard);
+            if (stream != data)
+                stream->discard = AVDISCARD_ALL;
+        }
+    }
+    std::int64_t previous = -1;
+    size_t bytes = 0;
+    int skipped = 0;
+    for (;;) {
         const int result = av_read_frame(&input, packet.get());
         if (result == AVERROR_EOF)
             break;
         check(result, "read MAX metadata");
         if (packet->stream_index == data->index) {
-            require(packet->pts == 0 && packet->size > 0 && packet->size <= 1024 * 1024 &&
+            require((previous < 0 ? packet->pts == 0 : packet->pts > previous) &&
+                        packet->size > 0 && packet->size <= 1024 * 1024 &&
                         !(packet->flags & AV_PKT_FLAG_CORRUPT),
-                    "invalid first GPMF packet");
-            check_identity({reinterpret_cast<const char*>(packet->data), size_t(packet->size)});
-            return;
+                    "invalid GPMF packet");
+            bytes += size_t(packet->size);
+            require(bytes <= 256 * 1024 * 1024, "excessive GPMF data");
+            const auto payload = Bytes(reinterpret_cast<const char*>(packet->data), packet->size);
+            const auto values = sensors(payload, motion);
+            if (!timeline)
+                return {};
+            timeline->append(values);
+            previous = packet->pts;
+            skipped = 0;
+        } else {
+            require(++skipped < 512, "missing GPMF packet");
         }
         av_packet_unref(packet.get());
     }
-    throw std::invalid_argument("missing initial GPMF packet");
+    require(timeline && data->nb_frames == std::int64_t(timeline->packets.size()),
+            "incomplete GPMF track");
+    for (size_t j = 0; j < flags.size(); ++j)
+        input.streams[j]->discard = flags[j];
+    return timeline->finish();
 }
 }

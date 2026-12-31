@@ -229,6 +229,39 @@ MotionQuaternion MotionQuaternion::interpolate(MotionQuaternion other, double sh
         {a * w + b * other.w, a * x + b * other.x, a * y + b * other.y, a * z + b * other.z});
 }
 
+void level_attitudes(std::span<Mat> rotations, std::span<const Vec> up, double frame_s) {
+    check(!up.empty() && rotations.size() == up.size() && frame_s > 0 && frame_s <= bucket_s,
+          "invalid frame attitude clock");
+    // The camera has already estimated gravity. Average the residual in the
+    // carried frame without integrating gyro again or inferring yaw from tilt.
+    std::vector<Bucket> steps;
+    for (size_t i = 0; i < up.size();) {
+        const auto first = i;
+        const double end = double(steps.size() + 1) * bucket_s;
+        Bucket step;
+        do {
+            step.force = step.force + up[i++];
+        } while (i < up.size() && double(i) * frame_s < end);
+        step.force = step.force * (1.f / float(i - first));
+        step.trust = 1;
+        steps.push_back(step);
+    }
+    const auto corrections = gravity_corrections(steps);
+    const Mat initial = corrections.front().matrix() * rotations.front().inv();
+    // At a pole the right axis still defines a local heading.
+    const float heading = std::hypot(initial.c.x, initial.c.z) < .01f
+                              ? std::atan2(-initial.a.z, initial.a.x)
+                              : std::atan2(initial.c.x, initial.c.z);
+    const Mat zero = ry(heading);
+    for (size_t i = 0; i < rotations.size(); ++i) {
+        const double t = std::max(0., double(i) * frame_s / bucket_s - .5);
+        const size_t a = std::min(size_t(t), corrections.size() - 1);
+        const size_t b = std::min(a + 1, corrections.size() - 1);
+        const auto lean = corrections[a].interpolate(corrections[b], t - double(a));
+        rotations[i] = rotations[i] * lean.matrix().inv() * zero;
+    }
+}
+
 OrientationTrack::OrientationTrack(std::span<const MotionSample> samples, double first_exposure_s) {
     check(samples.size() >= 2, "insufficient motion samples");
     for (size_t i = 0; i < samples.size(); ++i) {

@@ -151,6 +151,10 @@ print(frame.pts, frame.time_base, gray.shape)
 - BGR8 or native-endian BGR16, bilinear filtering. 16-bit output retains finer steps from a 10-bit input. Matrix/range conversion is provisional. No transfer function conversion or I-Log display transform. The default CPU path needs no NVIDIA runtime. `nvdec` requires compatible hardware and FFmpeg. `auto` falls back at device creation only. Inspect `source.info.backend` and `source.info.fallback`.
 - API and ABI may change before 1.0. Rebuild consumers against the exact release. No SisuCutAI configuration or installer changes are required for these tests.
 
+### Experimental GoPro MAX originals
+
+For a 5.6K MAX original use `sisu360.inspect(path)` to check strip geometry, timing and initial GPMF evidence. No proxy or MAX2 profile is available. Plain `open` exposes the common video interval. Set `motion=True` to validate the full sensor timeline and request a `world` view. IMU presence indicates a loaded trajectory, without a quality guarantee. In a verified one-sample tail mismatch this option trims the uncovered instant and adds a warning. Read `source.info.duration` after opening. There is no pose extrapolation. Use the optional `SISU360_MAX` fixture for `python -m pytest -q tests/test_max.py`.
+
 ### Experimental X4 stabilization
 
 Keep the default camera-relative mode for ordinary opens. For the confirmed bare X4 standard 30000/1001 profile, request motion loading with `Options::motion = true` or `sisu360.open(path, lens="bare", motion=True)`. A matching LRV uses the original's IMU and exposure tables. The solver runs once at open. Invalid sensor ranges, incomplete coverage and mismatched clocks raise errors. A retained frame shares the immutable trajectory.

@@ -10,6 +10,7 @@ extern "C" {
 }
 namespace sisu360 {
 class X4Motion;
+struct MaxMotion;
 using Picture=std::shared_ptr<AVFrame>;
 inline Picture picture() {
     AVFrame* p=av_frame_alloc();
@@ -31,6 +32,7 @@ struct Metadata {
     Lens lens[2]{};
     int front=0;
     std::shared_ptr<const X4Motion> motion;
+    std::shared_ptr<const MaxMotion> max_motion;
 };
 bool insta(Metadata&, const std::filesystem::path&, const Options&);
 struct FrameData {

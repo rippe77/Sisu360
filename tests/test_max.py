@@ -77,11 +77,12 @@ def strips(tmp_path_factory):
     return paths
 
 
-def telemetry(change):
-    def field(key, kind, value, size=1):
-        return (struct.pack(">4scBH", key, kind, size, len(value) // size)
-                + value + bytes(-len(value) % 4))
+def field(key, kind, value, size=1):
+    return (struct.pack(">4scBH", key, kind, size, len(value) // size)
+            + value + bytes(-len(value) % 4))
 
+
+def telemetry(change):
     def channel(key, *values):
         clock = field(b"STMP", b"J", struct.pack(">Q", 1000000), 8)
         divisor = 0 if change == "zero-scale" else 1000
@@ -232,3 +233,145 @@ def test_local_max():
             for yaw, pitch in ((0, 0), (90, 0), (180, 0), (-90, 0), (0, 90), (0, -90)):
                 assert frame.render(s.View(160, 90, yaw=yaw, pitch=pitch)).shape == (90, 160, 3)
             assert source.decoded == before
+    with s.open(path, motion=True) as source:
+        assert source.info.imu and not source.info.capabilities
+        assert source.seek(source.info.duration) is None
+        for t in (0, source.info.duration / 2, source.info.duration - 0.001):
+            frame = source.seek(t)
+            assert frame is not None
+            before = source.decoded
+            world = frame.render(s.View(160, 90, stabilization="world"))
+            assert world.shape == (90, 160, 3) and source.decoded == before
+        assert source.next() is None
+
+
+def motion_packet(offset, change):
+    # CORI transforms a fixed heading to the moving camera. Include quaternion
+    # sign changes and both poles. GRAV expresses down in that same camera.
+    h = 7071
+    one = (10000, 0, 0, 0)
+    down = (0, 10000, 0)
+    rotations = [one, (-h, 0, -h, 0), (0, 0, 10000, 0), (h, 0, -h, 0),
+                 (h, h, 0, 0), (-h, h, 0, 0)]
+    gravity = [down] * 4 + [(0, 0, 10000), (0, 0, -10000)]
+    if change.startswith("tail"):
+        rotations += [one] * 3
+        gravity += [down] * 3
+    if change in ("inverted", "image-roll", "initial-yaw", "vertical"):
+        rotations = [rotations[1] if change == "initial-yaw" else one] * 6
+        axis = {"inverted": (0, -10000, 0), "vertical": (0, 0, 10000)}.get(change, down)
+        gravity = [axis] * 6
+    if change == "null-rotation":
+        rotations[4] = (0, 0, 0, 0)
+    if change == "null-gravity":
+        gravity[4] = (0, 0, 0)
+
+    def channel(key, rows):
+        delay = 1001 if offset and change == "drift" and key == b"GRAV" else 0
+        count = 900 + offset + 3 + int(bool(offset) and change == "lost-sample")
+        count += int(change == "shifted-counter" and key == b"GRAV")
+        clock = field(b"STMP", b"J", struct.pack(">Q", 1000000 + offset * 40000 + delay), 8)
+        clock += field(b"TSMP", b"L", struct.pack(">I", count), 4)
+        divisor = field(b"SCAL", b"s", struct.pack(">h", 10000), 2)
+        packed = b"".join(struct.pack(f">{len(r)}h", *r) for r in rows[offset:offset+3])
+        return field(b"STRM", b"\0", clock + divisor + field(key, b"s", packed, len(packed)//3))
+
+    name = b"Other Max" if offset and change == "switched" else b"GoPro Max"
+    payload = field(b"DVNM", b"c", name) + channel(b"CORI", rotations) + channel(b"GRAV", gravity)
+    if change in ("image-roll", "image-pitch"):
+        turn = (9962, 0, 0, 872) if change == "image-roll" else (9962, 872, 0, 0)
+        payload += channel(b"IORI", [one] * 3 + [turn] * 3)
+    if change.startswith("tail"):
+        if change != "tail-no-image":
+            payload += channel(b"IORI", [one] * 9)
+        # A counted final exposure may lack a corresponding attitude sample.
+        n = 4 if offset == 6 and change != "tail-closed" else 3
+        delay = 7300 if offset == 3 else 0
+        if change == "tail-late" and offset == 6:
+            delay = 1001
+        start = 901 if change == "tail-misaligned" else 900
+        clock = field(b"STMP", b"J", struct.pack(">Q", 1000000 + offset * 40000 + delay), 8)
+        clock += field(b"TSMP", b"L", struct.pack(">I", start + offset + n), 4)
+        payload += field(b"STRM", b"\0", clock + field(b"SHUT", b"f", struct.pack(">f", .004) * n, 4))
+        # Keep the raw demuxer packet size fixed.
+        payload += field(b"JUNK", b"c", bytes(384 - len(payload)))
+    return field(b"DEVC", b"\0", payload)
+
+
+def moving_chart(root, strips, change):
+    packet = root / "attitude.bin"
+    frames = 10 if change.startswith("tail") else 6
+    packets = [motion_packet(k, change) for k in range(0, frames - 1, 3)]
+    assert len({len(p) for p in packets}) == 1
+    packet.write_bytes(packets[0] if change == "short" else b"".join(packets))
+    path = root / "moving.360"
+    ffmpeg("-stream_loop", str(frames // 2 - 1), "-i", strips[0],
+           "-stream_loop", str(frames - 1), "-i", strips[1],
+           "-f", "data", "-raw_packet_size", str(len(packets[0])), "-i", packet,
+           "-map", "0:v", "-map", "1:v", "-map", "2:0", "-c", "copy", "-tag:d", "gpmd",
+           "-bsf:d", "setts=pts=N*10800:dts=N*10800:duration=10800",
+           "-video_track_timescale", "90000", "-movflags", "write_colr", "-f", "mov", path)
+    return path
+
+
+def test_max_attitude(tmp_path, strips):
+    path = moving_chart(tmp_path, strips, "")
+    world = s.View(1, 1, stabilization="world")
+    assert not s.inspect(path).imu
+    with s.open(path, motion=True) as source:
+        assert source.info.imu and source.decoded == 0
+        for i, face in enumerate((1, 2, 4, 0, 5, 3)):
+            frame = source.next()
+            assert frame.pts == i * 3600 and source.decoded == 2 * (i + 1)
+            _, expected = probe(face, 0.5, 0.5, False)
+            np.testing.assert_allclose(frame.render(world)[0, 0], expected, atol=0.51, rtol=0)
+        assert source.next() is None
+        # A seek between pictures uses the selected frame's own attitude.
+        held = source.seek_pts(7199)
+        assert held.pts == 3600
+        assert source.seek_pts(0).pts == 0
+        with pytest.raises(ValueError):
+            held.render(s.View(1, 1, stabilization="fpv"))
+    np.testing.assert_array_equal(held.render(world), held.render(s.View(1, 1, yaw=90)))
+
+
+@pytest.mark.parametrize("change,pitch,roll", [
+    ("inverted", 0, 180), ("image-roll", 0, np.degrees(2 * np.arctan2(872, 9962))),
+    ("initial-yaw", 0, 0), ("vertical", 90, 0),
+])
+def test_max_reference_basis(tmp_path, strips, change, pitch, roll):
+    path = moving_chart(tmp_path, strips, change)
+    with s.open(path, motion=True) as source:
+        frame = source.seek_pts(14400)
+        world = frame.render(s.View(47, 31, stabilization="world"))
+        camera = frame.render(s.View(47, 31, pitch=pitch, roll=roll))
+        np.testing.assert_allclose(world, camera, atol=1, rtol=0)
+
+
+@pytest.mark.parametrize("change", [
+    "switched", "drift", "lost-sample", "short", "null-rotation", "null-gravity", "image-pitch",
+    "tail-late", "tail-misaligned", "tail-no-image", "shifted-counter",
+])
+def test_invalid_motion(tmp_path, strips, change):
+    path = moving_chart(tmp_path, strips, change)
+    with s.open(path) as source:
+        assert not source.info.imu
+    with pytest.raises(ValueError, match="MAX|GPMF"):
+        s.open(path, motion=True)
+
+
+@pytest.mark.parametrize("change", ["tail", "tail-closed"])
+def test_unoriented_tail(tmp_path, strips, change):
+    path = moving_chart(tmp_path, strips, change)
+    with s.open(path) as source:
+        assert source.info.duration == pytest.approx(10 / 25)
+        assert source.seek_pts(9 * 3600).pts == 9 * 3600
+    with s.open(path, motion=True) as source:
+        assert source.info.duration == pytest.approx(9 / 25)
+        assert any("omitted" in msg for msg in source.info.warnings)
+        assert [source.next().pts for _ in range(9)] == [k * 3600 for k in range(9)]
+        assert source.next() is None and source.decoded == 18
+        assert source.seek_pts(9 * 3600) is None
+        assert source.seek(source.info.duration) is None
+        assert source.seek_pts(9 * 3600 - 1).pts == 8 * 3600
+        assert source.next() is None

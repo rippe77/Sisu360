@@ -346,12 +346,23 @@ struct Source::Impl {
             i.mode = "stitched";
             i.capabilities.emplace_back("camera");
         } else if (i.layout == "max_eac") {
-            validate_max(*tracks[0].format, *s, *tracks[1].stream);
+            m->max_motion = validate_max(*tracks[0].format, *s, *tracks[1].stream,
+                                         opt.motion && !headers_only);
             if (!headers_only)
                 check(av_seek_frame(tracks[0].format, s->index, i.start_pts, AVSEEK_FLAG_BACKWARD),
                       "rewind MAX strip");
             i.model = "GoPro MAX";
-            i.warnings.emplace_back("Experimental MAX layout. Only initial metadata checked. Orientation unverified.");
+            if (m->max_motion) {
+                i.imu = true;
+                i.warnings.emplace_back("Experimental MAX world view. Sensor alignment unverified.");
+                if (m->max_motion->poses.size() <
+                    size_t(std::min(s->nb_frames, tracks[1].stream->nb_frames))) {
+                    i.duration = m->max_motion->end_pts() * double(i.num) / i.den;
+                    i.warnings.emplace_back("Last MAX frame omitted because it lacks orientation.");
+                }
+            } else {
+                i.warnings.emplace_back("Experimental MAX layout. Only initial metadata checked. Orientation unverified.");
+            }
         } else {
             const bool known = native_profile && i.model == "Insta360 X4" && i.mode == "standard" && i.lens == "bare" &&
                                ((i.proxy && i.width == 1664 && s->codecpar->codec_id == AV_CODEC_ID_H264) ||
@@ -370,7 +381,7 @@ struct Source::Impl {
                                           : "Unverified model, mode, rate, lens or layout.");
         }
         if (headers_only) return;
-        if (opt.motion) {
+        if (opt.motion && !m->max_motion) {
             require(i.layout == "insta" && !i.capabilities.empty(), "unverified motion profile");
             if (i.tracks == 2) {
                 const auto* other = tracks[1].stream;
@@ -417,6 +428,7 @@ struct Source::Impl {
         if (target) {
             for (auto& track : tracks) track.pending.reset();
             if (*target < m->info.start_pts) return {};
+            if (m->max_motion && *target >= m->max_motion->end_pts()) return {};
             for (int k = 0; k < m->info.tracks; ++k) {
                 const auto* stream = tracks[k].stream;
                 ticks[k] = av_rescale_q_rnd(*target, base, stream->time_base, AV_ROUND_DOWN);
@@ -437,7 +449,12 @@ struct Source::Impl {
         }
         if (m->info.tracks == 2 && m->front) std::swap(d->pic[0], d->pic[1]);
         if (slot != resident_frames.end()) *slot = d;
-        ended = false;
+        if (m->max_motion) {
+            m->max_motion->world_to_image(d->pts); // Validate the decoded frame clock.
+            ended = d->pts == m->max_motion->end_pts() - m->max_motion->ticks;
+        } else {
+            ended = false;
+        }
         return Frame(d);
     }
     std::optional<Frame> seek(double t) {
