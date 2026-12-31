@@ -101,3 +101,14 @@ After adding coverage checks on Windows, compare the CPU and CUDA projectors on 
 A synthetic moving chart exercises signed quaternions, six directions, gravity sign, image roll, vertical and inverted starts, packet discontinuities, seek selection and a missing final pose. On the original under Windows the opt-in world path selected frames 0, 297 and 594 at 3003/90000 s per frame. Frame 595 was unavailable with a warning and remained available in camera-only mode. Across six directions and two holds per instant, comparing CPU projection of downloaded NVDEC surfaces with CUDA gave BGR8 p99 absolute difference 0 and maximum 1. The two paths downloaded 108 and 0 full input surfaces respectively. Reduced views showed the world direction holding during a large camera rotation.
 
 Against the consumer's original MAX export with NVDEC and NVENC, use the same zero-angle 12-frame stereographic diagnostic as for X4 with `--layout max_eac`. At index 0 the camera-relative MAE was 3.358, worst frame p95 16 and lowest correlation 0.9797. World MAE was 12.108, 11.258 and 11.366 at indices 0, 297 and 583, with worst p95 of 65, 61 and 59. Alignment needs further investigation. Do not treat these as horizon measurements or parity evidence.
+
+## Offline CPU wheel rehearsal
+
+With `tests/check_wheel.py`, tested replacement of a local `3205441` build by the `d2faea3` implementation, rollback, removal, clean install and removal in disposable Python 3.13 environments with NumPy 2.6.0. Both wheels were version 0.1.0. Each installation loaded the exact archived extension and wrapper, passed the synthetic sphere and required no Python OpenCV, consumer or reference package. The hashes identify local builds only.
+
+| System | Baseline SHA256 | Replacement SHA256 |
+|---|---|---|
+| Windows MSVC | `244b3b9e9d4e25779189ec58d0f8091dde02c35483fbd212d61f04be6f40c9ac` | `237ee98a1af9f8d235b0bed03e914ceeb60e312b5c3ef3f102434f3a4e87d6e3` |
+| Debian 13 GCC under WSL2 | `293e007cb4969deb66de9b27acece7ed60db4ac68bdb61a51bf2dc355c71dc05` | `d9840f8ac637eacfdcaeb1307f6cdd57b2b96ff60bcbd9e08cdf518cc13e22b2` |
+
+A separate Windows test used a local version-only 0.1.1 fixture based on `525a5e4` to exercise pip upgrade behavior. A deliberately inconsistent version failed the runtime probe and was rolled back to the baseline. This provides no evidence about future published version compatibility.

@@ -170,3 +170,25 @@ For short, locally matched clips set `SISU360_ORIGINAL` and `SISU360_REFERENCE`,
 ## Attribution and distribution
 
 Camera geometry, calibration and format conventions were adapted from the MIT-licensed reframe360 project. See [the upstream notice](https://github.com/joshp123/reframe360/blob/2c32239a7b32960861e955cbecaba8f92b3b77f4/LICENSE) and the reference revisions in the design. No separate license has yet been selected for original Sisu360 code. No camera media, third-party binaries, FFmpeg or NVIDIA SDK are bundled. Review the [FFmpeg licensing guidance](https://ffmpeg.org/legal.html) and the actual build configuration before distributing any package.
+
+### Rehearse a wheel update offline
+
+Use the target Python interpreter, its standard venv and ensurepip modules, the matching FFmpeg shared libraries, and trusted local Sisu360 and NumPy wheels for the same OS, interpreter and architecture. On Debian install python3-venv. On Windows set `FFMPEG_ROOT` to the SDK root. Set `CANDIDATE_WHEEL`, `PREVIOUS_WHEEL` and `NUMPY_WHEEL` to the full names of the local wheel files.
+
+Windows PowerShell
+
+```powershell
+python tests/check_wheel.py "$env:CANDIDATE_WHEEL" --previous "$env:PREVIOUS_WHEEL" --numpy "$env:NUMPY_WHEEL"
+```
+
+Linux
+
+```sh
+python3 tests/check_wheel.py "$CANDIDATE_WHEEL" --previous "$PREVIOUS_WHEEL" --numpy "$NUMPY_WHEEL"
+```
+
+The script uses a disposable virtual environment. It disables index access and automatic dependency installation. Each step runs a new interpreter with isolated imports and a PATH restricted to the virtual environment. It checks dependency consistency, absence of optional consumers and OpenCV, Python and native version agreement, installed wrapper and extension bytes, and the synthetic CPU sphere. It verifies removal before a clean candidate installation. A candidate failure still triggers a rollback attempt and returns a failing result. The caller's Python environment remains untouched.
+
+Omit `--previous` for a clean installation and removal check only. Supply two different builds of the same version to rehearse replacement. A version upgrade needs a strictly newer X.Y.Z wheel. Use the same synthetic CPU contract for both versions. Existing project history currently uses 0.1.0, so a direct comparison between two local commits exercises replacement only.
+
+This is a manual installation check. It cannot certify GPU execution, hardware independence of a CUDA build, camera quality, an external application's project compatibility, redistribution rights, or a release. Record platform, dependency and wheel hashes separately. Do not treat synthetic version numbers as published versions.
