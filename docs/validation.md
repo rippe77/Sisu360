@@ -237,3 +237,25 @@ Windows MSVC, RTX A1000, one diagnostic run per configuration, 30 warmup and 300
 | LRV four 360p | 0.14 / 0.25 | 0.27 / 0.29 | 0.052 / 0.077 | 0.91 / 1.02 |
 
 The timed host output totaled 1,866,240,000 bytes for 1080p or 829,440,000 bytes for four 360p views. The largest projection request and measured pool use were 6,220,804 or 691,204 bytes respectively. Each pool reserved 32 MiB at peak. No full input downloads or extra decodes occurred. The original decode cost and host output intervals merit investigation before changing projection arithmetic. The difference between equal-size output intervals on original and proxy is one reason to avoid treating these timings as raw bandwidth.
+
+## Inertial stress sweep
+
+Build the optional diagnostic with `cmake --build --preset release --target imu_stress` and run `build/release/imu_stress` (add `.exe` on Windows). The program emits CSV to standard output. It tests analytic motion at 200 Hz across durations of 76, 180 and 300 seconds, two tilt amplitudes, positive, reversed and zero bias vectors, and five acceleration or speed profiles. Compare nearest-rank p95 and worst error over all samples. Horizon is the residual angle of the true vertical after applying the estimate. Forward is the error in the optical axis. Keep the synthetic regressions in CTest separate from these stress diagnostics.
+
+MSVC and GCC completed all 90 cases. The largest horizon error was 2.007° (76 seconds, 0.65 rad amplitude, reversed bias, sensor-relative sinusoidal forces). World-relative periodic acceleration at 300 seconds and 0.2 rad amplitude with reversed bias produced 164.83° p95 and 179.58° maximum forward error, despite 0.68° p95 horizon error. A level horizon can coexist with severe yaw drift. Do not rely on this estimator for sustained world-space framing.
+
+A local experiment fitted a two-lag recurrence to sensor-axis residuals. The 300-second, 0.65 rad positive-bias periodic case improved from about 22.3° to 1°. A weak additional 0.005 g harmonic on the 0.2 rad case worsened the error from about 3° to 7°, and world-relative acceleration remained unresolved. Retain the current estimator pending evidence on broader motion and independent heading references.
+
+## Five paired video-only runs
+
+Repeat the [encoded original diagnostic](#encoded-original-diagnostic) with the Windows `a4a6ec6` CUDA build, SisuCutAI `fb62de6` and the same deployed reference. Use the same 120-frame camera-relative X4 shot, 1080p stereographic, 0.25° yaw step, H.264 NVENC and no audio. Alternate execution order, one process at a time, with no builds running. Use a previously accessed source, new process per invocation and no OS cache flush. Each reference time covers the legacy call from a running consumer. Each Sisu360 time includes Python startup and verification.
+
+| First | Reference s | Sisu360 s | Saved s | Paired ratio |
+|---|---:|---:|---:|---:|
+| Reference | 11.584 | 5.654 | 5.930 | 2.049 |
+| Sisu360 | 10.497 | 5.403 | 5.094 | 1.943 |
+| Reference | 10.001 | 5.681 | 4.320 | 1.760 |
+| Sisu360 | 10.525 | 5.433 | 5.092 | 1.937 |
+| Reference | 10.276 | 5.614 | 4.662 | 1.830 |
+
+Median paired ratio 1.94, range 1.76–2.05. Median saving 5.092 seconds. Peak Sisu360 parent memory was 590 MiB rounded up. Each run decoded 240 lens pictures, with zero full input downloads. The Python process delivered 21.12–22.21 verified frames per wall second including startup. A separate decoded comparison of all 120 frames gave MAE 1.7972, worst frame p95 6, maximum 33 and PSNR 39.91 dB. The results confirm an advantage for this short video-only workload. Cold file access, audio, stabilization, matched in-application execution and independent quality remain open.
