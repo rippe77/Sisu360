@@ -164,6 +164,14 @@ def test_reframe_cells(tmp_path, strips, backend):
             _, expected = probe(1, .999, .5, False) if col < 321 else probe(2, .001, .5, False)
             np.testing.assert_allclose(image[41, col], expected, atol=.51, rtol=0)
 
+        # Rounding an angle to float before choosing the face can swap one
+        # isolated sample onto the adjacent sensor. These rays differ by
+        # less than a float ULP at the 45 degree boundary.
+        for side in (-1, 1):
+            view = s.View(1, 1, yaw=45 + side*1.e-7, interpolation="reframe")
+            _, expected = probe(1, .999, .5, False) if side < 0 else probe(2, .001, .5, False)
+            np.testing.assert_allclose(frame.render(view)[0, 0], expected, atol=.51, rtol=0)
+
         # Across the duplicated 64 columns, interpolate the unsplit local
         # coordinate first, then mix the two copies using that coordinate.
         for width in (251, 511):

@@ -20,6 +20,11 @@ struct MaxMotion {
         const auto frame = index(pts);
         return std::visit([&](const auto& poses) { return poses.frame_pose(frame, hold); }, track);
     }
+    Mat64 world_to_image64(std::int64_t pts, Hold hold) const {
+        if (const auto* port = std::get_if<ReferenceOrientation>(&track))
+            return port->frame_pose64(index(pts), hold);
+        return world_to_image(pts, hold).as<double>();
+    }
 };
 
 // Inspect the first GPMF packet, or the complete orientation timeline on

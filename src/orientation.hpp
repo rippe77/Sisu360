@@ -26,6 +26,7 @@ struct MotionQuaternion {
     double w = 1, x = 0, y = 0, z = 0;
 
     Mat matrix() const;
+    Mat64 matrix64() const;
     MotionQuaternion operator*(MotionQuaternion right) const;
     MotionQuaternion interpolate(MotionQuaternion other, double share) const;
 };

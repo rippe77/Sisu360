@@ -25,21 +25,22 @@ S360_HD inline float bounded(float v, float low, float high) {
     return v < low ? low : v > high ? high : v;
 }
 
-S360_HD inline Vec ray(const Job& j, float u, float v) {
-    float r2 = u * u + v * v;
+template <typename T>
+S360_HD inline Vector3<T> ray(const Job& j, T u, T v) {
+    const T r2 = u * u + v * v;
     switch (j.projection) {
     case 0:
-        return Vec{u, v, 1}.unit();
+        return Vector3<T>{u, v, 1}.unit();
     case 1:
-        return Vec{2 * u, 2 * v, 1 - r2} * (1 / (1 + r2));
+        return Vector3<T>{2 * u, 2 * v, 1 - r2} * (1 / (1 + r2));
     case 2:
-        return Vec{2 * u, 2 * v, 1 - u * u}.unit();
+        return Vector3<T>{2 * u, 2 * v, 1 - u * u}.unit();
     default: {
-        float r = sqrtf(r2);
+        const T r = std::sqrt(r2);
         if (r == 0)
             return {0, 0, 1};
-        float angle = fminf(pi, r);
-        return {u * sinf(angle) / r, v * sinf(angle) / r, cosf(angle)};
+        const T angle = std::fmin(T(pi64), r);
+        return {u * std::sin(angle) / r, v * std::sin(angle) / r, std::cos(angle)};
     }
     }
 }
@@ -229,8 +230,9 @@ struct FacePoint {
     int track, offset;
     float u, v;
 };
-S360_HD inline FacePoint eac_point(Vec p) {
-    float ax = fabsf(p.x), ay = fabsf(p.y), az = fabsf(p.z), a, b;
+template <typename T>
+S360_HD inline FacePoint eac_point(Vector3<T> p) {
+    T ax = std::abs(p.x), ay = std::abs(p.y), az = std::abs(p.z), a, b;
     int offset, track;
     if (ax >= ay && ax >= az) {
         track = 0;
@@ -248,10 +250,18 @@ S360_HD inline FacePoint eac_point(Vec p) {
         a = track ? -p.y : p.x;
         b = track ? -p.x : p.y;
     }
-    float d = fmaxf(ax, fmaxf(ay, az));
-    float u = (.5f + 2 / pi * atan2f(a, d)) * (offset == 1376 ? 1344 : 1312) - .5f;
-    float v = (.5f + 2 / pi * atan2f(b, d)) * 1344 - .5f;
-    return {track, offset, u, v};
+    const T d = std::fmax(ax, std::fmax(ay, az));
+    const T u = (.5f + 2 / T(pi64) * std::atan2(a, d)) * (offset == 1376 ? 1344 : 1312) - .5f;
+    const T v = (.5f + 2 / T(pi64) * std::atan2(b, d)) * 1344 - .5f;
+    return {track, offset, float(u), float(v)};
+}
+
+S360_HD inline FacePoint reference_eac(const Job& j, int x, int y) {
+    // Keep both the face decision and the inverse EAC projection in double
+    // precision. Even an interior/boundary filter decision can change here.
+    const auto p = ray(j, (2 * x + 1 - j.width) * j.eac_scale,
+                       (2 * y + 1 - j.height) * j.eac_scale);
+    return eac_point(j.eac_view * p);
 }
 S360_HD inline Vec sample_eac(const Job& j, FacePoint p) {
     const auto& s = j.surface[p.track];
@@ -337,6 +347,8 @@ S360_HD inline bool write_pixel(const Job& j, int x, int y, uint8_t* out) {
                                 bounded(sample.z, 0.f, 1.f)};
         }
         color = color * .25f;
+    } else if (j.cells && j.layout == 2) {
+        color = sample_eac(j, reference_eac(j, x, y));
     } else if (!project(j, j.view * ray(j, u * j.scale, v * j.scale), color)) {
         return false;
     }

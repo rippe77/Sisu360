@@ -24,7 +24,7 @@ S360_HD inline void locate(const Job& j, int x, int y, Corner& result) {
 }
 
 S360_HD inline void locate(const Job& j, int x, int y, FacePoint& result) {
-    result = eac_point(direction(j, x, y));
+    result = reference_eac(j, x, y);
 }
 
 // Order is top left, top right, bottom left, bottom right. The final row

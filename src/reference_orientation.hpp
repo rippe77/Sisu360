@@ -17,6 +17,9 @@ class ReferenceOrientation {
     Mat frame_pose(std::size_t frame, Hold hold) const {
         return world_to_camera(times_.at(frame), hold);
     }
+    Mat64 frame_pose64(std::size_t frame, Hold hold) const {
+        return camera_rotation(times_.at(frame), hold).matrix64().inv();
+    }
     Mat camera_to_world(double seconds, Hold hold = Hold::world) const;
     Mat world_to_camera(double seconds, Hold hold = Hold::world) const;
     Mat pose_at(double center_s, double normalized_row, double readout_s,
@@ -29,5 +32,6 @@ class ReferenceOrientation {
     std::vector<double> followed_;
 
     void follow(double first_exposure_s, bool max_camera);
+    MotionQuaternion camera_rotation(double seconds, Hold hold) const;
 };
 } // namespace sisu360

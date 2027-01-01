@@ -442,11 +442,15 @@ double exposure_time(std::uint64_t stamp_us, std::uint64_t origin_us, double del
 }
 
 Mat MotionQuaternion::matrix() const {
+    return matrix64().as<float>();
+}
+
+Mat64 MotionQuaternion::matrix64() const {
     // Mat stores columns, ordered as the camera's right, down and forward axes.
     return {
-        {float(1 - 2 * (y * y + z * z)), float(2 * (x * y + w * z)), float(2 * (x * z - w * y))},
-        {float(2 * (x * y - w * z)), float(1 - 2 * (x * x + z * z)), float(2 * (y * z + w * x))},
-        {float(2 * (x * z + w * y)), float(2 * (y * z - w * x)), float(1 - 2 * (x * x + y * y))}};
+        {1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y)},
+        {2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x)},
+        {2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)}};
 }
 
 MotionQuaternion MotionQuaternion::interpolate(MotionQuaternion other, double share) const {

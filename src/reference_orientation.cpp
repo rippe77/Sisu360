@@ -56,11 +56,6 @@ struct Rows {
         check(std::isfinite(determinant) && determinant > 0, "invalid reference gyro fit");
         return (a * b.x + c * b.y + d * b.z) * (1 / determinant);
     }
-    Mat columns() const {
-        return {{float(x.x), float(y.x), float(z.x)},
-                {float(x.y), float(y.y), float(z.y)},
-                {float(x.z), float(y.z), float(z.z)}};
-    }
 };
 
 Rows matrix(Q q) {
@@ -430,10 +425,10 @@ void ReferenceOrientation::follow(double first_exposure_s, bool max_camera) {
                        [&](size_t i) { return headings[i]; });
 }
 
-Mat ReferenceOrientation::camera_to_world(double seconds, Hold hold) const {
+MotionQuaternion ReferenceOrientation::camera_rotation(double seconds, Hold hold) const {
     check(!times_.empty() && std::isfinite(seconds), "invalid reference orientation time");
     if (hold == Hold::fpv)
-        return matrix(at(times_, fpv_, seconds)).columns();
+        return at(times_, fpv_, seconds);
     double yaw = heading_;
     if (hold == Hold::camera_heading) {
         const auto [a, b, t] =
@@ -443,7 +438,11 @@ Mat ReferenceOrientation::camera_to_world(double seconds, Hold hold) const {
         check(hold == Hold::world, "invalid reference hold");
     }
     const Q anchor{std::cos(-.5 * yaw), 0, std::sin(-.5 * yaw), 0};
-    return matrix(after(anchor, at(times_, world_, seconds))).columns();
+    return after(anchor, at(times_, world_, seconds));
+}
+
+Mat ReferenceOrientation::camera_to_world(double seconds, Hold hold) const {
+    return camera_rotation(seconds, hold).matrix();
 }
 
 Mat ReferenceOrientation::world_to_camera(double seconds, Hold hold) const {

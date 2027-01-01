@@ -80,13 +80,27 @@ void validate_target(const View& v, void* dst, size_t stride, size_t bytes) {
             "short target");
 }
 
-float radians(double degrees) {
+double wrapped_degrees(double degrees) {
     // Both representations of a half turn and both signed zeros must
     // produce the same rotation, even for 16-bit output at the seam.
     const double wrapped = std::remainder(degrees, 360.);
     if (wrapped == 0.)
-        return 0.f;
-    return static_cast<float>(wrapped == 180. ? -180. : wrapped) * rad;
+        return 0.;
+    return wrapped == 180. ? -180. : wrapped;
+}
+
+float radians(double degrees) {
+    return static_cast<float>(wrapped_degrees(degrees)) * rad;
+}
+
+Mat64 precise_aim(const View& v) {
+    const double y = wrapped_degrees(v.yaw) * pi64 / 360;
+    const double p = wrapped_degrees(v.pitch) * pi64 / 360;
+    const double r = wrapped_degrees(v.roll) * pi64 / 360;
+    const MotionQuaternion yaw{std::cos(y), 0, std::sin(y), 0};
+    const MotionQuaternion pitch{std::cos(p), std::sin(p), 0, 0};
+    const MotionQuaternion roll{std::cos(r), 0, 0, std::sin(r)};
+    return (yaw * pitch * roll).matrix64();
 }
 
 Job prepare(const FrameData& data, const View& v, bool uncorrected = false) {
@@ -119,8 +133,15 @@ Job prepare(const FrameData& data, const View& v, bool uncorrected = false) {
     if (j.cells) {
         require(j.layout == 2 || (data.corrections && info.height >= 10),
                 "reframe interpolation requires MAX EAC or a reframe seam");
-        const float focal = (j.projection == 1 || j.projection == 2 ? .25f : .5f) / j.scale;
-        j.small = j.layout == 2 && focal * rad < 5;
+        if (j.layout == 2) {
+            const double half_angle = v.fov * pi64 / 360;
+            const bool wide = j.projection == 1 || j.projection == 2;
+            j.eac_scale = (j.projection == 3 ? half_angle :
+                           std::tan(wide ? half_angle / 2 : half_angle)) / v.width;
+            const double focal = (wide ? .25 : .5) / j.eac_scale;
+            j.small = focal * pi64 / 180 < 5;
+            j.eac_view = precise_aim(v);
+        }
     }
     j.view = ry(radians(v.yaw)) * rx(radians(v.pitch)) * rz(radians(v.roll));
     if (v.stabilization != "camera") {
@@ -136,7 +157,10 @@ Job prepare(const FrameData& data, const View& v, bool uncorrected = false) {
             throw std::invalid_argument("unknown stabilization");
         if (data.meta->max_motion) {
             // Stitched in-camera. A single projection applies to all faces.
-            j.view = data.meta->max_motion->world_to_image(data.pts, hold) * j.view;
+            if (j.cells)
+                j.eac_view = data.meta->max_motion->world_to_image64(data.pts, hold) * j.eac_view;
+            else
+                j.view = data.meta->max_motion->world_to_image(data.pts, hold) * j.view;
         } else {
             data.meta->motion->pose_rows(data.pts, j.pose, hold);
             j.rolling = true;
@@ -323,9 +347,10 @@ void pose_values(const Frame& frame, const View& view, std::span<double> values)
     const Job j = prepare(FrameAccess::get(frame), view);
     for (const auto& lens : j.pose) {
         for (const auto& row : lens) {
-            const Mat p = j.rolling ? row * j.view : j.view;
+            const Mat64 p = j.cells && j.layout == 2 ? j.eac_view :
+                            (j.rolling ? row * j.view : j.view).as<double>();
             // Row-major camera-from-view matrices, including the virtual aim.
-            for (float v : {p.a.x, p.b.x, p.c.x, p.a.y, p.b.y, p.c.y, p.a.z, p.b.z, p.c.z}) {
+            for (double v : {p.a.x, p.b.x, p.c.x, p.a.y, p.b.y, p.c.y, p.a.z, p.b.z, p.c.z}) {
                 values.front() = v;
                 values = values.subspan(1);
             }
