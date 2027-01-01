@@ -214,6 +214,14 @@ outside the timers. The JSON `seeks.total` includes each open.
 `seeks.retained.including_open_mean_ms` also spreads the single open across
 all requests. See [measurements and limitations](docs/validation.md#reopened-and-retained-random-seeks).
 
+For [ordered analysis samples](docs/validation.md#ordered-analysis-requests), use
+`--analysis --width 640 --warmup 3 --frames 30 --compare-stride 5 --json`.
+This renders one set per five source instants and times the intervening decodes.
+`ordered_seeks` replays the observed absolute PTS on one newly opened source,
+verifying all images and timestamps. Subtract `warmup_decoded` from `decoded`
+in each pass for the timed decode count. In this mode `fps` measures sampled
+view sets per second.
+
 ### Measuring CUDA work
 
 Pass `--backend cuda --gpu-profile --json` to `examples/bench.py` for [kernel and output event measurements](docs/validation.md#cuda-event-diagnostics), transferred bytes and projector workspace. Pool peaks include warmup and other users of that pool. NVDEC allocations are outside this measurement. Omit profiling for throughput comparisons.

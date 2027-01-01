@@ -70,9 +70,16 @@ def gpu_summary(samples):
     return dict(gpu_profile=profile)
 
 
-def sample(src, views, target=None, gpu_samples=None, outputs=None, signatures=None):
+def sample(src, views, target=None, gpu_samples=None, outputs=None, signatures=None,
+           *, skip=0, exact=False):
     start = clock()
-    frame = src.next() if target is None else src.seek(target)
+    if target is None:
+        for _ in range(skip):
+            if src.next() is None:
+                return None
+        frame = src.next()
+    else:
+        frame = src.seek_pts(target) if exact else src.seek(target)
     selected = clock()
     if frame is None:
         return None
@@ -110,7 +117,9 @@ def open_source(args):
                   backend=args.backend, layout=args.layout, **options)
 
 
-def retained_seeks(args, requests, outputs):
+def retained_seeks(args, requests, outputs, *, ordered=False):
+    warmup = args.warmup if ordered else 0
+    warmup_decoded = 0
     times = []
     gpu_samples = [] if args.gpu_profile else None
     start = clock()
@@ -118,15 +127,19 @@ def retained_seeks(args, requests, outputs):
         opened = (clock() - start) * 1000
         for i, (target, expected) in enumerate(requests):
             actual = []
-            timing = sample(src, views_at(args, i), target, gpu_samples, outputs, actual)
+            timing = sample(src, views_at(args, i), target,
+                            gpu_samples if i >= warmup else None, outputs, actual, exact=ordered)
             if timing is None or actual[0] != expected:
                 raise ValueError(f"retained seek {i} returned a different timestamp or image")
-            times.append(timing)
+            if i < warmup:
+                warmup_decoded = src.decoded
+            else:
+                times.append(timing)
         decoded = src.decoded
         downloads = getattr(src, "downloads", None)
     sought, rendered, render_decodes = np.array(times).T
     total = summarize(sought + rendered)
-    return dict(matched=len(times), open_ms=opened, decoded=decoded,
+    return dict(matched=len(times), open_ms=opened, decoded=decoded, warmup_decoded=warmup_decoded,
                 decoded_frame_downloads=downloads, render_decodes=int(render_decodes.sum()),
                 seek=summarize(sought), render=summarize(rendered), total=total,
                 including_open_mean_ms=total["mean_ms"] + opened / len(times),
@@ -169,6 +182,7 @@ def cold_seeks(args, duration, outputs=None):
 
 
 def benchmark(args):
+    signatures = [] if args.compare_stride else None
     start = clock()
     with open_source(args) as src:
         opened = (clock() - start) * 1000
@@ -181,7 +195,8 @@ def benchmark(args):
         for i in range(args.warmup + args.frames):
             # Prepare the request before timing either fixed or moving views.
             timing = sample(src, views_at(args, i), 0 if i == 0 and args.warmup else None,
-                            gpu_samples if i >= args.warmup else None, outputs)
+                            gpu_samples if i >= args.warmup else None, outputs, signatures,
+                            skip=args.compare_stride - 1 if i and args.compare_stride else 0)
             if timing is None:
                 break
             if i < args.warmup:
@@ -194,6 +209,12 @@ def benchmark(args):
             raise ValueError("no frames to measure after warmup")
         decoded = src.decoded
         downloads = getattr(src, "downloads", None)
+    ordered = None
+    if signatures is not None:
+        # Replay the actual absolute PTS, including warmup and nonuniform intervals.
+        requests = ((record[0], record) for record in signatures)
+        ordered = retained_seeks(args, requests, outputs, ordered=True)
+        ordered["stride"] = args.compare_stride
     seeks = cold_seeks(args, info.duration, outputs) if args.seek_seed is not None else None
     peak = peak_rss_bytes()
     decode, render, render_decodes = np.array(times).T
@@ -216,6 +237,7 @@ def benchmark(args):
         render_decodes=int(render_decodes.sum()), open_ms=opened, seek0_ms=first_seek,
         decode=summarize(decode), render=summarize(render), **total,
         fps=1000 / total["mean_ms"], peak_rss_bytes=peak, seeks=seeks,
+        **({"ordered_seeks": ordered} if ordered else {}),
         **gpu_summary(gpu_samples),
         **({"reuse_output": True} if args.reuse_output else {}),
     )
@@ -249,6 +271,8 @@ def main():
     p.add_argument("--seek-seed", type=int, help="also measure seeded cold random seeks")
     p.add_argument("--compare-seeks", action="store_true",
                    help="repeat the same seeks on one open source and verify timestamps and images")
+    p.add_argument("--compare-stride", type=int, metavar="N",
+                   help="render every Nth decoded instant and compare with ordered exact PTS seeks")
     p.add_argument("--seeks", type=int, help="cold seeks per run (default 30 with --seek-seed)")
     p.add_argument("--json", action="store_true")
     args = p.parse_args()
@@ -262,6 +286,8 @@ def main():
         p.error("frames and views must be positive, width >= 2 and warmup >= 0")
     if args.compare_seeks and args.seek_seed is None:
         p.error("--compare-seeks requires --seek-seed")
+    if args.compare_stride is not None and args.compare_stride < 1:
+        p.error("--compare-stride requires a positive interval")
     if args.seeks is not None and (args.seek_seed is None or args.seeks < 1):
         p.error("--seeks requires --seek-seed and a positive count")
     args.seeks = args.seeks or 30
@@ -291,6 +317,8 @@ def main():
         print("GPU profile", result["gpu_profile"])
     if result["seeks"]:
         print("cold seeks", result["seeks"])
+    if args.compare_stride:
+        print("ordered seeks", result["ordered_seeks"])
 
 
 if __name__ == "__main__":

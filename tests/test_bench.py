@@ -113,6 +113,40 @@ def test_seek_comparison_rejects_mismatches(monkeypatch, mismatch):
     assert len(calls) == 3 and calls[-1] == calls[0] + calls[1]
 
 
+@pytest.mark.parametrize("warmup,wanted,complete", [(0, 3, True), (1, 2, False)])
+def test_compare_stride(command, warmup, wanted, complete):
+    import sisu360 as s
+
+    result = stats(command, "--analysis", "--pattern", "moving", "--compare-stride", "2",
+                   "--frames", "3", "--warmup", str(warmup), "--reuse-output", "--bits", "16")
+    assert result["complete"] is complete and result["frames"] == wanted
+    assert result["decoded"] == 5 and result["warmup_decoded"] == warmup
+    replay = result["ordered_seeks"]
+    assert replay["stride"] == 2 and replay["matched"] == wanted
+    assert replay["warmup_decoded"] == warmup
+    # A seek can decode earlier pictures, even with an intra-only fixture.
+    with s.open(command[2], layout="equirect") as source:
+        assert [source.seek_pts(t).pts for t in (0, 2, 4)] == [0, 2, 4]
+        assert replay["decoded"] == source.decoded
+    assert replay["render_decodes"] == 0
+    assert replay["total"]["p95_ms"] >= replay["total"]["p50_ms"] > 0
+    assert result["seeks"] is None
+
+
+def test_stride_replays_actual_vfr_timestamps(command):
+    from test_time import encode
+
+    path = Path(command[2])
+    command[2] = str(encode(
+        path, "vfr.mp4", "-r", 5, "-i", path, "-vf",
+        "settb=1/25,setpts='11+3*eq(N,1)+7*eq(N,2)+8*eq(N,3)'",
+        "-fps_mode", "passthrough", "-enc_time_base", "1:25", "-frames:v", 4,
+        "-video_track_timescale", 25, "-bf", 0, "-c:v", "mpeg4", "-bsf:v", "setts=duration=5",
+    ))
+    result = stats(command, "--warmup", "1", "--frames", "1", "--compare-stride", "3")
+    assert result["decoded"] == 4 and result["ordered_seeks"]["matched"] == 1
+
+
 def test_analysis_and_partial_sample(command):
     result = stats(command, "--analysis", "--frames", "10")
     assert result["views"] == 4 and result["frames"] == 4
@@ -242,7 +276,7 @@ def test_rejects_repeated_decoding():
 
 
 @pytest.mark.parametrize("option", [("--warmup", "5"), ("--frames", "0"), ("--views", "0"),
-                                     ("--compare-seeks",)])
+                                     ("--compare-seeks",), ("--compare-stride", "0")])
 def test_empty_measurement_rejected(command, option):
     run = subprocess.run([*command, *option, "--json"], capture_output=True, text=True)
     assert run.returncode != 0 and not run.stdout

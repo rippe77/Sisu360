@@ -620,3 +620,22 @@ On Windows CUDA, compare the wheels before and after the change using 83 approve
 [Manual Actions run 53106615091](https://github.com/rippe77/Sisu360/actions/runs/53106615091) at `402e791` passed MSVC, clang-cl, GCC and Clang, including the optional CUDA compilation on the two primary toolchains. The hosted jobs used only synthetic inputs. The separate GPU runner was skipped.
 
 Local GPU tests used the same RTX A1000 Laptop GPU and 621.47 driver on Windows and in Debian 13 under WSL2. Windows used NVCC 12.8 with MSVC. Linux used the pinned NVCC 13.1 toolkit with GCC. Both used the FFmpeg 9.1 and OpenCV 5.1 development SDKs. On each system seven CUDA CTests, the installed OpenCV consumer, the synthetic sphere and 271 Python tests passed with 11 skips. In a separate run nine checks passed for the local X4 pairs at both rates and one MAX original. The Linux media test used an offline container with read-only mounts. This is one GPU on two host environments. It does not establish support across GPU models or distributions.
+
+## Ordered analysis requests
+
+On the same Windows GPU and FFmpeg 9.1 SDK as [the gyro checks](#cross-platform-check-after-the-gyro-change), run `examples/bench.py` with `--backend cuda --analysis --width 640 --stabilization world --projection stereographic --lens bare --reuse-output --warmup 3 --frames 30 --compare-stride N --json`. Use the original first argument and add `--proxy` for the LRV. Each row uses one confirmed X4 standard 30000/1001 pair, three runs and a separate process per run. Deliver four BGR8 views at each sampled instant. Read through the intervening pictures first, then reopen once and seek to each exact observed PTS, including warmup. The time columns give the median of the three run means and the median of the three p95 values, in ms per four-view set. The left entry in each pair is continuous reading and the right entry is exact seeking.
+
+| Input | Stride | Pictures decoded over 30 sets | Mean ms | p95 ms |
+|---|---:|---:|---:|---:|
+| Original | 1 | 60 / 590 | 10.09 / 85.19 | 14.03 / 146.99 |
+| Original | 5 | 300 / 510 | 38.04 / 69.03 | 40.38 / 136.83 |
+| Original | 15 | 900 / 490 | 116.64 / 75.19 | 151.45 / 145.61 |
+| Original | 30 | 1800 / 360 | 259.98 / 70.67 | 316.05 / 132.21 |
+| LRV | 1 | 30 / 295 | 1.34 / 14.90 | 1.78 / 23.41 |
+| LRV | 5 | 150 / 255 | 5.99 / 12.44 | 6.87 / 20.34 |
+| LRV | 15 | 450 / 245 | 15.93 / 11.77 | 16.53 / 19.72 |
+| LRV | 30 | 900 / 180 | 30.14 / 8.99 | 31.18 / 14.96 |
+
+Selection includes skipping pictures. Opening, hashing, warmup and closing are outside both latency distributions. The decode columns deduct warmup. All 720 timed PTS pairs and 2,880 delivered image pairs matched. Neither method downloaded decoded pictures or decoded while rendering. Median process peaks ranged from 569 to 572 MiB for the original and 216 to 218 MiB for the LRV. These peaks include both passes.
+
+On this input continuous reading won at strides 1 and 5. At stride 15 on the LRV, seeking improved the mean but increased p95. At stride 30, seeking won on both metrics. Repeat with other starting offsets, GOPs and variable presentation clocks before deriving a scheduling rule. The fixed pass order can favor the second pass in a warm filesystem cache. These are analysis timings, separate from preview and export.
