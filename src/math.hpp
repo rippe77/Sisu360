@@ -7,6 +7,10 @@
 #endif
 
 namespace sisu360 {
+template <class T> S360_HD inline T bounded(T v, T low, T high) {
+    return v < low ? low : v > high ? high : v;
+}
+
 constexpr double pi64=3.14159265358979323846;
 constexpr float pi=float(pi64);
 constexpr float rad=pi/180.f;

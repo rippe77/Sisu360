@@ -8,7 +8,8 @@ Port source: [rippe77/reframe360, local-render-speed, 969555648c4b95d203faa097dd
 This fork includes [joshp123/reframe360, 2c32239a7b32960861e955cbecaba8f92b3b77f4](https://github.com/joshp123/reframe360/tree/2c32239a7b32960861e955cbecaba8f92b3b77f4).
 
 The optical mapping, overlap grid and blend in `src/metadata.cpp`, `src/render.cpp`,
-`src/seam_samples.cuh`, `src/project.cuh` and `src/grid.cuh` draw on `lens.blood`,
+`src/seam_samples.cuh`, `src/reference_sampling.cuh`, `src/project.cuh` and
+`src/grid.cuh` draw on `lens.blood`,
 `seam.blood`, `stitch.blood`, `max_eac.blood` and `view.blood`.
 The matching algorithm in `src/seam.cpp`
 and `src/seam.hpp` is translated from `seam.blood` with the temporal update

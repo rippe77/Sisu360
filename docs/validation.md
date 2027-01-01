@@ -1413,3 +1413,15 @@ Repeat the X4 portion of [the revision 9 comparisons](#reference-motion-precisio
 | CUDA | 8 | 2,194 | 99.996550% | 1 |
 
 A small maximum still leaves differences. Check the filter order, colour blend and final rounding against the fork separately.
+
+### Reference filtering and colour
+
+Pixel revision 11 evaluates the fork's Catmull–Rom columns in order, interpolates the left-sited chroma vertically first and keeps limited-range P010 values through the lens or MAX overlap blend. Convert the result with the fork's BT.709 coefficients, then round RGB48 to the nearest byte when BGR8 is requested. The test chart independently computes 1,089 lens positions and expected codes in NumPy. It failed at revision 10. The alternate direct projection modes retain their own filters and byte conversion.
+
+Windows Release used the [same 184 input-verified pictures](#reference-motion-precision). The first 144 are moving stereographic views of three original X4 recordings, their paired LRVs and three MAX originals. The other 40 are later rectilinear shots, with a new seam at each X4 start. Compare all 91,238,400 pixels per backend and depth. A pixel counts only when the three channels match. BGR8 is compared against a separate integer reduction of the fork's lossless pre-encoder RGB48.
+
+On the first 16-frame X4 and MAX stereographic sequences, CUDA with multiply-add contraction still differed at 47,415 of 7,372,800 RGB48 pixels and 185 BGR8 pixels. Synthetic tests reproduced the error with identical NVDEC samples. Only the reference kernels compile with `--fmad=false` under NVCC. Native kernels keep their existing compilation options.
+
+After the change, **all 184 decoded inputs and all 184 output frames matched** on both CPU and CUDA. No 16-bit channel differed before encoding, no 8-bit channel differed after rounding and all 15,360 X4 angular records matched. The comparison downloaded 304 CUDA surfaces explicitly for source verification. Production rendering did not perform these downloads. The tests used MSVC Release and NVCC 12.8 with FFmpeg 9.1 on Windows. The CPU wheel passed 456 synthetic tests with 26 optional skips. Both installations passed CTest (6 CPU, 9 CUDA), the focused filter tests and the independent installed CMake consumer with and without OpenCV.
+
+This result applies to the tested native-size, single-exposure, ungraded settings. Keep the shot-wide lens reduction, virtual shutter, encoded delivery and unseen material separate.

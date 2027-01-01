@@ -101,7 +101,7 @@ S360_HD inline bool draw(const Job& j, const Corner* points, int x, int y, uint8
     const int dx = x % size;
     const float down = float(y % size) / size;
     const Vec shift = step(a.colour, b.colour, c.colour, d.colour, dx, down);
-    Vec color{};
+    Vec recorded{};
     for (int k = 0; k < 2; ++k) {
         const float weight = step(a.weight[k], b.weight[k], c.weight[k], d.weight[k], dx, down);
         if (weight <= 0)
@@ -116,15 +116,18 @@ S360_HD inline bool draw(const Job& j, const Corner* points, int x, int y, uint8
         const auto& s = j.surface[k];
         const float col = step(p.u, q.u, r.u, t.u, dx, down);
         const float row = step(p.v, q.v, r.v, t.v, dx, down);
+        if (!finite_coordinate(col) || !finite_coordinate(row))
+            return write_pixel<false>(j, x, y, out);
         if (!inside_lens(col, row, s.height) && !covered(j, x, y))
             return false;
         const float edge = float(s.height - 8);
         const float u = bounded(col, 2.f, edge);
         const float v = bounded(row, 2.f, edge);
         const int offset = s.width == s.height ? 0 : k * s.height;
-        color = color + pixel(s, u, v, offset, s.height, false, k ? shift * -1.f : shift) * weight;
+        const Vec sample = reference::Region{s, offset}.interior(u, v);
+        recorded = recorded + (sample + (k ? shift * -1.f : shift)) * weight;
     }
-    store_color(j, color, out);
+    store_color(j, reference::to_bgr(recorded), out);
     return true;
 }
 

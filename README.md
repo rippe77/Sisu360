@@ -196,6 +196,12 @@ Set `view.interpolation = "reframe"` in C++ or pass `interpolation="reframe"`
 to `sisu360.View` to reproduce the fork's 8 × 8 cells on CPU or CUDA. This
 requires the experimental seam on X4. On MAX EAC, leave `seam="fixed"`.
 The cell path interpolates sampling positions, lens weights and color offsets.
+It combines limited-range P010 samples before applying the BT.709 matrix.
+The 16-bit output corresponds to the ungraded RGB48 image in BGR order.
+The 8-bit path rounds each 16-bit channel to the nearest byte using
+`(code + 128) / 257` with integer division. These settings describe one
+exposure at native decode size. The fork can choose a smaller lens raster
+for an entire shot, and its virtual shutter can combine several views.
 It uses exact rays across cube edges and for small MAX views. On X4 a cell
 can include a corner beyond a sensor edge. The renderer keeps its projected
 position for interpolation and checks the actual ray before extending an
@@ -215,6 +221,8 @@ Each X4 view using reference cells also uploads 3,840 bytes for lens
 calibration, readout matrices and angular displacements. The GPU profile
 reports this upload separately. The cell corners use double precision until
 the sampling coordinates and weights are ready for interpolation.
+NVCC compiles the reference cell kernels separately with multiply-add
+contraction disabled to preserve the same rounding steps as the fork.
 These are architectural limits. Interactive seek latency remains unqualified.
 
 The fork starts its recursive seam filter at the first picture of each shot.

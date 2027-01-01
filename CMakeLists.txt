@@ -22,7 +22,11 @@ if(SISU360_CUDA)
   enable_language(CUDA)
   find_package(CUDAToolkit REQUIRED)
   target_compile_definitions(sisu360 PRIVATE SISU360_CUDA=1)
-  target_sources(sisu360 PRIVATE src/cuda.cu)
+  target_sources(sisu360 PRIVATE src/cuda.cu src/reference_cells.cu)
+  # The reference renderer rounds after each multiply and add. Keep its
+  # reconstruction order without changing the existing native kernels.
+  set_source_files_properties(src/reference_cells.cu PROPERTIES COMPILE_OPTIONS
+    "$<$<CUDA_COMPILER_ID:NVIDIA>:--fmad=false>")
   set_target_properties(sisu360 PROPERTIES CUDA_STANDARD 20 CUDA_STANDARD_REQUIRED YES
     CUDA_EXTENSIONS NO CUDA_RUNTIME_LIBRARY None)
   target_link_libraries(sisu360 PRIVATE CUDA::cudart_static CUDA::cuda_driver)

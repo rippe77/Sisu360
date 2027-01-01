@@ -1,7 +1,7 @@
 // Projection conventions adapted from reframe360.
 #pragma once
 #include "math.hpp"
-#include "seam_samples.cuh"
+#include "reference_sampling.cuh"
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -16,16 +16,13 @@ namespace sisu360 {
 #ifdef SISU360_CUDA
 void project_cuda(const Job&, CUcontext, CUstream, const DeviceTarget&);
 struct GpuProfile;
+void launch_cells(Job, const CellOptics*, uint8_t*, size_t, unsigned*, CUstream);
 void project_cuda_to_host(const Job&, CUcontext, CUstream, void*, size_t, GpuProfile* = nullptr);
 void gather_cuda(const Surface&, const Surface&, const seam::Spot*, seam::Pair*, CUcontext,
                  CUstream);
 #endif
 
 // The CPU and GPU kernels evaluate the same output pixel from the original planes.
-template <class T> S360_HD inline T bounded(T v, T low, T high) {
-    return v < low ? low : v > high ? high : v;
-}
-
 template <typename T>
 S360_HD inline Vector3<T> ray(const Job& j, T u, T v) {
     const T r2 = u * u + v * v;
@@ -55,7 +52,7 @@ S360_HD inline float cubic(float a, float b, float c, float d, float t) {
 }
 
 S360_HD inline float sample(const Surface& s, int ch, float u, float v, int offset, int width,
-                            bool wrap, bool linear = false) {
+                            bool wrap) {
     int div = ch ? 2 : 1, plane = ch && s.packed ? 1 : ch;
     width /= div;
     float x = ch ? (u - s.chroma_x) * .5f : u;
@@ -65,7 +62,7 @@ S360_HD inline float sample(const Surface& s, int ch, float u, float v, int offs
     int ix = int(floorf(x)), iy = int(y);
     float fx = x - ix, fy = y - iy;
     int a = ix < 0 ? width - 1 : ix, b = ix + 1 == width ? (wrap ? 0 : ix) : ix + 1;
-    const bool cubic_luma = s.cubic && ch == 0 && !linear;
+    const bool cubic_luma = s.cubic && ch == 0;
     auto row = [&](int r) {
         auto at = [&](int col) -> float {
             int k = col + offset / div;
@@ -97,10 +94,10 @@ template <class T> S360_HD inline bool finite_coordinate(T value) {
 }
 
 S360_HD inline Vec pixel(const Surface& s, float u, float v, int offset, int w, bool wrap = false,
-                         Vec shift = {}, bool linear = false) {
+                         Vec shift = {}) {
     if (!finite_coordinate(u) || !finite_coordinate(v))
         return {};
-    float y = sample(s, 0, u, v, offset, w, wrap, linear);
+    float y = sample(s, 0, u, v, offset, w, wrap);
     float cb = sample(s, 1, u, v, offset, w, wrap) - 128;
     float cr = sample(s, 2, u, v, offset, w, wrap) - 128;
     if (s.reference_levels) {
@@ -287,19 +284,28 @@ S360_HD inline Vec sample_eac(const Job& j, FacePoint p) {
     const auto& s = j.surface[p.track];
     const float u = p.u, v = p.v;
     const int offset = p.offset;
+    if (!finite_coordinate(u) || !finite_coordinate(v))
+        return {};
     auto region = [&](float x, int start, int width) {
-        // max_region uses bounded bilinear taps near a face or half-face edge.
-        const bool edge = j.cells && (x < 1 || x > width - 8 || v < 1 || v >= 1342);
-        return pixel(s, x, v, start, width, false, {}, edge);
+        if (!j.cells)
+            return pixel(s, x, v, start, width);
+        const reference::Region face{s, start};
+        return x >= 1 && x <= width - 8 && v >= 1 && v < s.height - 2 ? face.interior(x, v)
+                                                                      : face.edge(x, v, width);
     };
+    Vec result;
     if (offset == 1376)
-        return region(u, offset, 1344);
-    if (u <= 624)
-        return region(u, offset, 688);
-    if (u >= 687)
-        return region(u - 624, offset + 688, 688);
-    float t = (u - 624) / 63;
-    return region(u, offset, 688) * (1 - t) + region(u - 624, offset + 688, 688) * t;
+        result = region(u, offset, 1344);
+    else if (u <= 624)
+        result = region(u, offset, 688);
+    else if (u >= 687)
+        result = region(u - 624, offset + 688, 688);
+    else {
+        const float t = (u - 624) / 63;
+        const Vec a = region(u, offset, 688), b = region(u - 624, offset + 688, 688);
+        result = j.cells ? a + (b - a) * t : a * (1 - t) + b * t;
+    }
+    return j.cells ? reference::to_bgr(result) : result;
 }
 S360_HD inline bool project(const Job& j, Vec p, Vec& color) {
     if (j.layout == 2) {
@@ -338,7 +344,11 @@ S360_HD inline void store_color(const Job& j, Vec color, uint8_t* out) {
     float channels[] = {color.x, color.y, color.z};
     for (float c : channels) {
         c = bounded(c, 0.f, 1.f);
-        if (j.bits == 8)
+        if (j.bits == 8 && j.cells) {
+            // The fork delivers RGB48. Round that code to the nearest byte.
+            const auto code = uint32_t(c * 65535 + .5f);
+            *out++ = uint8_t((code + 128) / 257);
+        } else if (j.bits == 8)
             *out++ = uint8_t(c * 255 + .5f);
         else {
             uint16_t value = uint16_t(c * 65535 + .5f);

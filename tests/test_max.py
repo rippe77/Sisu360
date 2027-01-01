@@ -171,8 +171,18 @@ def test_source_digest_stacks_the_two_strips(tmp_path, strips, backend):
         os.getenv("SISU360_TEST_CUDA") != "1", reason="optional NVDEC and CUDA")),
 ])
 def test_reframe_cells(tmp_path, strips, backend):
-    with s.open(mux(tmp_path, strips), backend=backend) as source:
+    path = mux(tmp_path, strips)
+    with s.open(path, backend=backend) as source:
         frame = source.next()
+        if backend == "cuda":
+            # Compare identical NVDEC input through both projectors. Exercise
+            # the small-view fallback and interpolation across the split face.
+            with s.open(path, backend="nvdec") as cpu:
+                host = cpu.next()
+            for width in (251, 641):
+                view = s.View(width, 93, yaw=89, pitch=3, roll=5, fov=50,
+                              interpolation="reframe", bits=16)
+                np.testing.assert_array_equal(frame.render(view), host.render(view))
         # A cell straddles the boundary between the front and right
         # faces. Their chroma markers must stay distinct right up to the join.
         edge = s.View(642, 83, yaw=45, fov=50, interpolation="reframe")

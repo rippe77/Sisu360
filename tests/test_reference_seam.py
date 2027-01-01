@@ -186,6 +186,58 @@ def test_cell_corner_coordinates_and_camera_aim(tmp_path):
                                atol=2e-14, rtol=0)
 
 
+def test_reference_p010_filter_and_channel_rounding(tmp_path):
+    # At cell vertices the exact lens position is known independently.
+    # Restrict the FOV to the front lens, outside the seam fade.
+    y, x = np.indices((128, 256))
+    luma = (64 + (x*29 + y*432 + x*y*17) % 876).astype("<u2")
+    cb = (64 + (x[::2, ::2]*131 + y[::2, ::2]*89) % 896).astype("<u2")
+    cr = (64 + (x[::2, ::2]*71 + y[::2, ::2]*217) % 896).astype("<u2")
+    path = tmp_path / "colours.y4m"
+    path.write_bytes(b"YUV4MPEG2 W256 H128 F24:1 Ip A1:1 C420p10 XCOLORRANGE=LIMITED\nFRAME\n"
+                     + luma.tobytes() + cb.tobytes() + cr.tobytes())
+    with s.open(calibrated(path, focal=58), lens="bare", seam="reframe") as source:
+        frame = source.next()
+    w = 257
+    py, px = np.mgrid[-128:129:8, -128:129:8]
+    focal = (w / 2) / np.tan(np.radians(28))
+    scale = 58 / (np.sqrt(px**2 + py**2 + focal**2) + focal)
+    u, v = [(64 + t * scale).astype(np.float32) for t in (px, py)]
+
+    # Reference Catmull-Rom weights. Sample columns vertically before reducing across.
+    def taps(a):
+        t = a - np.trunc(a)
+        return (((1 - .5*t)*t - .5)*t, (1.5*t - 2.5)*t*t + 1,
+                ((2 - 1.5*t)*t + .5)*t, (.5*t - .5)*t*t)
+
+    col, row = u.astype(int), v.astype(int)
+    a, b = taps(u), taps(v)
+    y = luma.astype(np.float32)*64
+    light = sum(a[i] * sum(b[k] * y[row+k-1, col+i-1] for k in range(4)) for i in range(4))
+
+    def chroma(plane):
+        xx, yy = u * .5, v * .5 - .25
+        ix, iy = xx.astype(int), yy.astype(int)
+        data = plane.astype(np.float32)*64
+
+        def at(x):
+            return data[iy, x] + (data[iy+1, x] - data[iy, x]) * (yy - np.trunc(yy))
+        return at(ix) + (at(ix+1) - at(ix)) * (xx - np.trunc(xx))
+
+    y = (light - 4096) / 56064
+    b = (chroma(cb) - 32768) / 57344
+    r = (chroma(cr) - 32768) / 57344
+    channels = [y + 1.8556*b, y - .187324*b - .468124*r, y + 1.5748*r]
+    rgb = np.stack(channels, axis=-1).clip(0, 1)
+    expected = (rgb * 65535 + .5).astype(np.uint16)
+    for bits in (8, 16):
+        view = s.View(w, w, fov=56, interpolation="reframe", bits=bits)
+        codes = expected
+        if bits == 8:
+            codes = ((expected.astype(np.uint32) + 128) // 257).astype(np.uint8)
+        np.testing.assert_array_equal(frame.render(view)[::8, ::8], codes)
+
+
 def test_cell_interpolation(tmp_path):
     # Interpolate weight and colour separately between corners. The last
     # partial cell must use the next grid point outside the picture.
@@ -422,7 +474,7 @@ def test_cuda_overlap(tmp_path):
                     "-pix_fmt", "yuv420p", "-video_track_timescale", "1000", path], check=True)
     calibrated(path)
     options = dict(lens="bare", seam="reframe")
-    views = [s.View(160, 90, yaw=yaw, interpolation=mode, bits=depth)
+    views = [(mode, s.View(160, 90, yaw=yaw, interpolation=mode, bits=depth))
              for yaw in (-90, 90) for mode in ("bilinear", "cubic", "bilinear_2x2", "reframe")
              for depth in (8, 16)]
     with (s.open(path, backend="nvdec", **options) as host,
@@ -431,9 +483,11 @@ def test_cuda_overlap(tmp_path):
             a, b = host.seek_pts(tick), device.seek_pts(tick)
             assert a.pts == b.pts == tick//40*40
             np.testing.assert_array_equal(a._seam(), b._seam())
-            for view in views:
+            for mode, view in views:
                 expected, actual = a.render(view), b.render(view)
                 assert expected.dtype == actual.dtype
+                if mode == "reframe":
+                    np.testing.assert_array_equal(actual, expected)
                 delta = np.abs(expected.astype(np.int32) - actual)
                 assert delta.max() <= (1 if expected.dtype == np.uint8 else 257)
                 assert np.percentile(delta, 99) <= 1
