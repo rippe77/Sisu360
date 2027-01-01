@@ -195,6 +195,16 @@ Use `python examples/imu_drift.py --lens bare --frames 21 --stride 6` on a local
 
 ### Measuring X4 seam alignment
 
+To reproduce the synthetic chart from a checkout, install the CPU package and run
+`python examples/compare_seam.py --case all`. Add `--yaw -90 --direction -1`
+for a reversed crossing at the other seam. Set `--reference` to a local
+reframe360 executable for paired ProRes HQ comparisons. This optional step
+needs FFmpeg and FFprobe on PATH or in `FFMPEG` and `FFPROBE`. The driver
+generates all inputs locally. It checks both lens streams, timestamps and
+coverage and reports pole failures separately from similarity. See
+[the fixed control](docs/validation.md#installed-fixed-blend-control) and
+[the local pre-encoder test hook](tests/reference/reframe360-9695556.md).
+
 Set `SISU360_ORIGINAL` to an approved bare X4 original. With the installed
 Python package and OpenCV, run `python examples/seam_alignment.py --lens bare --frames 12`.
 Use `--start-pts` for an exact native timestamp. To test its matching proxy

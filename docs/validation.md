@@ -1155,3 +1155,19 @@ The ideal midpoint view favors geometry that stays close to a single pinhole. A 
 Windows x64, MSVC 19.44 Release, FFmpeg 9.1, installed CPU wheel at `50eb09a`, pixel revision 4, NumPy 2.6. The [reproducible chart](../tests/seam_scene.py) uses the same scene definitions as the exploratory comparison. Each of the 18 central sensor images matched the original generator byte for byte. The exact moving center is now `10.5 * (frame - 10)`, with strict open edges. Seven of the 112 right-side midpoint frames differ from the exploratory images by one boundary column due to the earlier floating-point evaluation. Regenerate all sides of a comparison together.
 
 Single-frame tests used full-range packed Y4M, no encoder, explicit bare lenses, camera coordinates, 640 × 360 rectilinear, 50° horizontal FOV, cubic luma and yaw ±90°. At index 4, the fixed blend scored 0.99769 band SSIM for zero parallax, 0.47454 at 1.2 m and 0.32046–0.32047 at 0.42 m. On both seams the pole at index 10 reached only 141.83 against the expected 220, with zero detectable runs at the 170 threshold. This is a known failure in the fixed control. These individual frames do not establish sequence quality.
+
+The [local sequence driver](../examples/compare_seam.py) reproduced all 112 frames at +90° and forward motion on Windows with the installed CPU wheel at `f73afb3`, FFmpeg 9.1 and deployed reframe360 0.6.8 (SHA-256 `ff76bc68334ba10d7b613d42dc4c5f96107622d9b78c05555be66a3fcfee10dd`). The packed Y4M and two lossless PNG tracks had identical gray sample hashes. Both routes used 30 fps, the same camera keys and the profile above. Every timestamp and frame count matched. No output frame failed coverage. Scores are mean band SSIM versus midpoint truth. The two ProRes columns include color conversion, precision and encoder differences. The deployed binary has no raw tap.
+
+| Scene | Fixed raw | Fixed ProRes HQ | Deployed ProRes HQ |
+|---|---:|---:|---:|
+| Zero | .99760 | .99634 | .99669 |
+| Far | .60330 | .60300 | .99623 |
+| Plane | .47403 | .47337 | .99511 |
+| Near | .31898 | .31904 | .98696 |
+| Gain | .60100 | .60091 | .99623 |
+| Tilt | .50004 | .49940 | .96257 |
+| Layers | .49021 | .49027 | .64446 |
+| Wide | .47683 | .47660 | .44095 |
+| Pole | .76009 | .75931 | .63083 |
+
+The fixed raw pole disappeared in 3/21 frames and the deployed ProRes pole in 2/21. Neither had double runs. Maximum position error when visible was 16.5 and 15 pixels respectively. The higher mean in the fixed control conceals a lost object. Both fail that case.
