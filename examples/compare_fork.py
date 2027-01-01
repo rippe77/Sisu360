@@ -4,8 +4,8 @@ Set SISU360_ORIGINAL (also SISU360_PROXY for --proxy) or SISU360_MAX for
 --layout max_eac. Provide SISU360_TRACE or use --diagnostic to capture a
 new trace in a temporary directory. Supply --frames from the intended
 shot. Require native CFR, zero virtual shutter and ungraded RGB48LE.
-Verify the recording, lens, grade and hold independently. The trace has
-no source identity or decoded PTS. Use this for diagnostics only.
+Use --check-source to verify the decoded pictures. Older saved traces
+need independent recording, timing, lens, grade and hold checks.
 """
 
 import argparse
@@ -14,6 +14,7 @@ import json
 import math
 import os
 from pathlib import Path
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -148,11 +149,12 @@ def check_trace(args, info, folder, aims, *, chart_interval=None):
         require(row["source_rate_num"] > 0 and row["source_rate_den"] > 0
                 and interval == Fraction(row["source_rate_den"], row["source_rate_num"]),
                 "reference rate mismatch")
-        require(row["decode_px"] == info.height and row["source_lens_px"] >= row["decode_px"]
-                and (dual or info.height == 1344), "reference decode size mismatch")
-        numeric(row["sensor_s"], (2,))
+        require(row["source_lens_px"] == row["decode_px"] == info.height
+                and (dual or info.height == 1344), "reference decode size mismatch, require full native resolution")
+        sensor = numeric(row["sensor_s"], (2,))
+        exposure = numeric(row["exposure_s"], (2,))
         readout = numeric(row["readout_s"], ())
-        require(np.all(numeric(row["exposure_s"], (2,)) >= 0) and readout >= 0,
+        require(np.all(exposure >= 0) and readout >= 0,
                 "invalid exposure timing")
         require(len(row["views"]) == 1, "motion blur or missing view")
         view = row["views"][0]
@@ -169,6 +171,8 @@ def check_trace(args, info, folder, aims, *, chart_interval=None):
             require(all(type(b["choice"]) is int and 0 <= b["choice"] < 40 for b in row["seam"]),
                     "invalid seam choice")
         else:
+            require(np.allclose(sensor, float(frame * interval), atol=1e-9, rtol=0)
+                    and 0 < exposure[0] == exposure[1] <= 1, "invalid MAX clock or exposure")
             require(readout == 0 and np.all(poses == poses[0]), "invalid MAX centre pose")
         rows.append((info.start_pts + frame * step, rgb, poses, bins))
     return rows
@@ -203,20 +207,144 @@ def shot_spec(args, original, rate, aims):
     return spec
 
 
-def export_trace(args, original, info, folder, aims):
+def json_object(data, message):
+    try:
+        value = json.loads(data)
+    except (ValueError, RecursionError):
+        raise Mismatch(message) from None
+    require(isinstance(value, dict), message)
+    return value
+
+
+def same_file(path, reported):
+    try:
+        return isinstance(reported, str) and path.samefile(reported)
+    except (OSError, ValueError):
+        return False
+
+
+def integer_fields(row, **expected):
+    return isinstance(row, dict) and all(type(row.get(k)) is int and row[k] == value
+                                         for k, value in expected.items())
+
+
+def check_export(args, data, source, destination, rate):
+    """Check the fork's own selection before inspecting the encoded result."""
+    facts = json_object(data, "invalid diagnostic JSON")
+    require(same_file(source, facts.get("rendered_from")), "diagnostic rendered_from mismatch")
+    require(same_file(destination, facts.get("output_path")), "diagnostic output path mismatch")
+    require(facts.get("decoder") == "software" and facts.get("encoder") == "prores_ks",
+            "diagnostic decoder or encoder mismatch")
+    require(integer_fields(facts, interpolated_frames=0)
+            and facts.get("vfi_warning") is None, "unexpected interpolation or VFI fallback")
+    valid = facts.get("validation")
+    require(isinstance(valid, dict) and valid.get("valid") is True
+            and valid.get("projection") == args.projection
+            and same_file(source, valid.get("recording")), "diagnostic recording or validation mismatch")
+
+    # The fork rounds these values to hundredths. Its end time is the last
+    # source sample, not the exclusive endpoint in the shot specification.
+    def rounded(value, expected):
+        return type(value) in (float, int) and abs(value - float(expected)) <= .005001
+
+    duration = args.frames / rate
+    require(integer_fields(valid, duration_frames=args.frames)
+            and rounded(valid.get("duration_s"), duration)
+            and rounded(valid.get("frames_per_second"), rate)
+            and rounded(valid.get("source_start_s"), args.start_frame / rate)
+            and rounded(valid.get("source_end_s"), (args.start_frame + args.frames - 1) / rate),
+            "diagnostic shot timing mismatch")
+    if args.proxy:
+        require(facts.get("is_preview") is True and facts.get("source_quality") == "proxy"
+                and integer_fields(facts, start_frame=0, end_frame=args.frames,
+                                   width=args.width, height=args.height)
+                and rounded(facts.get("duration_s"), duration),
+                "diagnostic preview selection, dimensions or interval mismatch")
+    else:
+        verified = facts.get("verification")
+        require(facts.get("metadata_stripped") is True
+                and integer_fields(verified, width=args.width, height=args.height,
+                                   frame_count=args.frames, unexpected_repeated_frames=0)
+                and verified.get("verified") is True and verified.get("has_audio") is False
+                and verified.get("codec") == "prores" and verified.get("pix_fmt") == "yuv422p10le"
+                and rounded(verified.get("video_duration_s"), duration)
+                and rounded(verified.get("frames_per_second"), rate),
+                "diagnostic export verification mismatch")
+
+
+def probe_output(args, destination, rate):
+    """Independently decode every preview or export frame on its exact output clock."""
+    probe = os.environ.get("FFPROBE")
+    if not probe and os.name == "nt" and (binary := shutil.which(args.diagnostic)):
+        local = Path(binary).with_name("ffprobe.exe")
+        if local.is_file():
+            probe = str(local)
+    entries = ("stream=codec_type,codec_name,profile,pix_fmt,width,height,time_base,duration_ts"
+               ":frame=width,height,pts")
+    try:
+        result = subprocess.run([probe or "ffprobe", "-v", "error", "-threads", "1",
+                                 "-of", "json", "-show_entries", entries, destination],
+                                capture_output=True, timeout=300)
+    except (OSError, subprocess.SubprocessError):
+        raise Mismatch("cannot run ffprobe on diagnostic output, check FFPROBE or PATH") from None
+    require(result.returncode == 0 and not result.stderr.strip(), "diagnostic ffprobe failed")
+    report = json_object(result.stdout, "invalid ffprobe JSON")
+    streams, frames = report.get("streams"), report.get("frames")
+    require(isinstance(streams, list) and len(streams) == 1, "unexpected diagnostic streams")
+    stream = streams[0]
+    require(integer_fields(stream, width=args.width, height=args.height)
+            and stream.get("codec_type") == "video"
+            and stream.get("codec_name") == "prores" and stream.get("profile") == "HQ"
+            and stream.get("pix_fmt") == "yuv422p10le", "diagnostic stream mismatch")
+    try:
+        tick = Fraction(stream["time_base"])
+    except (KeyError, ValueError, TypeError, ZeroDivisionError):
+        raise Mismatch("invalid diagnostic time base") from None
+    require(tick > 0, "invalid diagnostic time base")
+    require(type(stream.get("duration_ts")) is int and stream["duration_ts"] * tick == args.frames / rate,
+            "diagnostic duration mismatch")
+    require(isinstance(frames, list) and len(frames) == args.frames, "diagnostic frame count mismatch")
+    for i, frame in enumerate(frames):
+        require(integer_fields(frame, width=args.width, height=args.height),
+                "diagnostic frame dimensions mismatch")
+        require(type(frame.get("pts")) is int and frame["pts"] * tick == i / rate,
+                "diagnostic output PTS mismatch")
+
+
+def check_window(args, info):
     require(info.motion_step_pts > 0 and info.num > 0 and info.den > 0, "missing CFR clock")
+    require(0 <= args.start_frame < args.start_frame + args.frames <= info.motion_frames,
+            "shot outside motion timeline")
+
+
+def export_trace(args, original, info, folder, aims, *, proxy=""):
+    require(not args.proxy or max(args.width, args.height) <= 960,
+            "shot-preview limits the longer side to 960 pixels")
+    check_window(args, info)
     rate = Fraction(info.den, info.num * info.motion_step_pts)
-    spec = shot_spec(args, Path(original).resolve(strict=True), rate, aims)
+    require(math.isclose(float(rate), info.fps), "source rate mismatch")
+    original = Path(original).resolve(strict=True)
+    source = Path(proxy) if args.proxy else original
+    require(not args.proxy or (source.is_file() and not source.samefile(original)),
+            "expected a distinct LRV for preview")
+    spec = shot_spec(args, original, rate, aims)
     destination = folder.parent / "export.mov"
     folder.mkdir()
-    env = dict(os.environ, REFRAME360_RAW_DIR=str(folder), REFRAME360_RAW_RGB="1")
+    env = dict(os.environ, REFRAME360_RAW_DIR=str(folder), REFRAME360_RAW_RGB="1",
+               REFRAME360_RAW_SOURCE="1" if getattr(args, "check_source", False) else "")
     command = [args.diagnostic, "shot-preview" if args.proxy else "clip-export", "-",
                "--decoder", "software", "--color-grade", "none"]
     if not args.proxy:
         command.append("--strip-metadata")
-    result = subprocess.run([*command, "-o", destination], capture_output=True, timeout=600,
-                            env=env, input=json.dumps(spec, allow_nan=False).encode())
-    require(result.returncode == 0 and destination.is_file(), "local diagnostic export failed")
+    try:
+        result = subprocess.run([*command, "-o", destination], capture_output=True, timeout=600,
+                                env=env, input=json.dumps(spec, allow_nan=False).encode())
+    except (OSError, subprocess.SubprocessError):
+        raise Mismatch("cannot run diagnostic or export timed out") from None
+    require(result.returncode == 0 and destination.is_file() and destination.stat().st_size > 0,
+            "local diagnostic export failed")
+    check_export(args, result.stdout, source, destination, rate)
+    probe_output(args, destination, rate)
 
 
 def compare(args):
@@ -236,9 +364,8 @@ def compare(args):
     if dual and args.start_frame and not args.continuous_seam:
         # A fresh shot has no preceding seam estimates. Keep the original IMU
         # clock and reset the recursive colour and displacement filter only.
-        info = s.inspect(original, proxy=proxy, lens="bare", motion=True)
-        require(info.motion_step_pts > 0 and args.start_frame + args.frames <= info.motion_frames,
-                "shot outside motion timeline")
+        info = s.inspect(original, proxy=proxy, lens="bare", motion=True, **options)
+        check_window(args, info)
         options["seam_reset_pts"] = info.start_pts + args.start_frame * info.motion_step_pts
     with s.open(original, proxy=proxy, lens="bare" if dual else "auto", motion=True,
                 seam="reframe" if dual else "fixed", backend=args.backend, **options) as src:
@@ -248,11 +375,25 @@ def compare(args):
         if args.diagnostic:
             with TemporaryDirectory() as temp:
                 folder = Path(temp) / "trace"
-                export_trace(args, original, src.info, folder, aims)
+                export_trace(args, original, src.info, folder, aims, proxy=proxy)
                 return compare_sequence(args, src, folder, aims)
+        check_window(args, src.info)
         folder = os.environ["SISU360_TRACE"]
         require(folder, "empty trace variable")
         return compare_sequence(args, src, Path(folder), aims)
+
+
+def source_digests(folder, count):
+    paths = [folder / f"source-{i}-0.sha256" for i in range(count)]
+    require(set(folder.glob("*.sha256")) == set(paths), "missing or extra source digests")
+    digests = []
+    for path in paths:
+        require(path.stat().st_size == 65, "invalid source digest")
+        raw = path.read_bytes()
+        require(raw.endswith(b"\n") and all(c in b"0123456789abcdef" for c in raw[:-1]),
+                "invalid source digest")
+        digests.append(bytes.fromhex(raw[:-1].decode("ascii")))
+    return digests
 
 
 def frame_error(diff, histogram):
@@ -273,10 +414,13 @@ def compare_sequence(args, src, folder, aims, *, chart_interval=None, observe=No
     frames = []
     info = src.info
     rows = check_trace(args, info, folder, aims, chart_interval=chart_interval)
+    digests = source_digests(folder, len(rows)) if getattr(args, "check_source", False) else []
     for i, (pts, rgb, poses, bins) in enumerate(rows):
         frame = src.seek_pts(pts) if i == 0 and args.start_frame else src.next()
         require(frame is not None and frame.pts == pts and frame.time_base == (info.num, info.den),
                 "source PTS mismatch or premature EOF")
+        if digests:
+            require(frame._matches_source(digests[i]), f"decoded source mismatch at output {i}")
         aim = aims[i]
         settings = dict(yaw=aim.yaw, pitch=aim.pitch, roll=aim.roll, fov=aim.fov,
                         projection=args.projection, interpolation=args.interpolation,
@@ -320,6 +464,9 @@ def compare_sequence(args, src, folder, aims, *, chart_interval=None, observe=No
     if dual:
         history = "source" if info.seam_reset_pts is None else "shot"
     return dict(version=s.__version__, pixel_revision=s.pixel_revision, frames=len(frames),
+                capture="live" if getattr(args, "diagnostic", None) else "saved",
+                verified_inputs=len(digests),
+                diagnostic_downloads=len(digests)*info.tracks if digests and args.backend == "cuda" else 0,
                 seam_history=history, pixels=pixels, bgr8=bgr8_report,
                 layout=args.layout, proxy=args.proxy, start_frame=args.start_frame,
                 width=args.width, height=args.height, yaw=args.yaw, pitch=args.pitch,
@@ -335,6 +482,8 @@ def main():
     parser.add_argument("--frames", type=int, required=True)
     parser.add_argument("--check-8bit", action="store_true",
                         help="also test native BGR8 against rounded pre-encoder RGB48")
+    parser.add_argument("--check-source", action="store_true",
+                        help="verify decoded P010LE inputs, including full diagnostic downloads on CUDA")
     parser.add_argument("--start-frame", type=int, default=0)
     parser.add_argument("--continuous-seam", action="store_true",
                         help="negative control for later X4 shots, warm the seam from source start")

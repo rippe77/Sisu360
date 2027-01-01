@@ -1,6 +1,7 @@
 """The experimental seam belongs to a source picture, independent of the view."""
 
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import os
 import subprocess
 
@@ -33,6 +34,58 @@ def clip(tmp_path, count=18, *, focal=48):
             row = bytes([y[0]]) * side + bytes([y[1]]) * side
             file.write(b"FRAME\n" + row * side + bytes([128]) * side**2)
     return calibrated(path, focal=focal), fps
+
+
+@pytest.mark.parametrize("depth", [8, 10])
+def test_source_digest_uses_both_lenses_and_interleaved_chroma(tmp_path, depth):
+    path = tmp_path / "ramp.y4m"
+    y = (np.arange(256*128).reshape(128, 256) * 13 + 19) % (1 << depth)
+    cb, cr = y[1::2, ::2], y[::2, 1::2]
+    chroma = "420p10" if depth == 10 else "420mpeg2"
+    dtype = "<u2" if depth == 10 else "u1"
+    path.write_bytes(f"YUV4MPEG2 W256 H128 F24:1 Ip A1:1 C{chroma} XCOLORRANGE=LIMITED\nFRAME\n".encode()
+                     + b"".join(p.astype(dtype).tobytes() for p in (y, cb, cr)))
+    with s.open(calibrated(path), lens="bare") as src:
+        frame = src.next()
+
+    def digest(y, u, v):
+        pairs = np.stack([u, v], axis=-1).reshape(64, 256)
+        p010 = (np.vstack([y, pairs]) << (16 - depth)).astype("<u2")
+        return hashlib.sha256(p010).digest()
+
+    assert frame._matches_source(digest(y, cb, cr))
+    assert not frame._matches_source(digest(y, cr, cb))
+    for column in (0, 255):
+        changed = y.copy()
+        changed[-1, column] ^= 1
+        assert not frame._matches_source(digest(changed, cb, cr))
+    with pytest.raises(ValueError, match="digest"):
+        frame._matches_source(b"short")
+
+
+@pytest.mark.parametrize("order", [1, 2])
+def test_source_digest_uses_logical_lens_order(tmp_path, order):
+    path = encode(tmp_path / "input", "two.mp4",
+                  "-f", "lavfi", "-i", "color=black:s=128x128:r=24:d=0.1",
+                  "-f", "lavfi", "-i", "color=white:s=128x128:r=24:d=0.1",
+                  "-map", "0:v", "-map", "1:v", "-c:v", "mpeg4")
+    with s.open(calibrated(path, order), lens="bare") as src:
+        frame = src.next()
+    levels = [235, 16] if order == 1 else [16, 235]
+    packed_y = np.tile(np.repeat(levels, 128), (128, 1))
+    uv = np.full((64, 256), 128)
+    for data, match in [(packed_y, True), (packed_y[:, ::-1], False)]:
+        digest = hashlib.sha256((np.vstack([data, uv]) << 8).astype("<u2")).digest()
+        assert frame._matches_source(digest) == match
+
+
+def test_source_digest_converts_full_range(tmp_path):
+    frame = packed(tmp_path, lens(48), lens(48))
+    # FFmpeg's full-to-TV 8-bit to 10-bit ramp maps 0 to 64 and 200 to 749.
+    y = np.tile(np.repeat([64, 749], 128), (128, 1))
+    uv = np.full((64, 256), 512)
+    digest = hashlib.sha256((np.vstack([y, uv]) << 6).astype("<u2")).digest()
+    assert frame._matches_source(digest)
 
 
 def test_history_and_retention(tmp_path):

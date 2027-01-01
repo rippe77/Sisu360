@@ -1,0 +1,19 @@
+diff --git a/src/shot.blood b/src/shot.blood
+--- a/src/shot.blood
++++ b/src/shot.blood
+@@ -398,2 +398,3 @@
+     let save_rgb = trace != "" && (std.sys.Env.var("REFRAME360_RAW_RGB") ?? "") == "1"
++    let hash_source = trace != "" && (std.sys.Env.var("REFRAME360_RAW_SOURCE") ?? "") == "1"
+     if trace != "" && stitcher.pair.take() is .Some(pair) {
+@@ -423,2 +424,11 @@
+                 trace_exposure(trace, shot.clip, exposure, pose, stitcher, done, part, is_last_part, is_new_frame, lens_px)?
++                if hash_source {
++                    // The drawing task joined above. Only next_frame may contain prefetched data.
++                    let path = "$trace/source-$done-$part.sha256"
++                    if std.sys.Fs.exists(path) ?? true { fail problem("Use a new empty directory for diagnostic hashes") }
++                    let digest = std.enc.hex_str(std.crypto.sha256(frame.view_of()))
++                    std.sys.Fs.write_atomic(path, "$digest\n") catch {
++                        std.sys.IoError { kind, .. } => fail problem("Cannot write diagnostic hash: $kind"),
++                    }
++                }
+                 left -= 1

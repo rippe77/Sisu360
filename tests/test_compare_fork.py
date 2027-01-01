@@ -121,6 +121,25 @@ def test_reject_16bit_substitution_for_native_8bit(trace):
     trace.run("--check-8bit", error="invalid 8-bit rendered frame")
 
 
+def test_source_checks_reject_missing_shifted_and_malformed_inputs(trace, tmp_path):
+    source = [tmp_path / f"source-{i}-0.sha256" for i in range(2)]
+    for i, frame in enumerate(trace.frames):
+        frame._matches_source = lambda value, byte=i: value == bytes([byte])*32
+    trace.run("--check-source", error="source digests")
+    for i, path in enumerate(source):
+        path.write_text(f"{i:02x}" * 32 + "\n", encoding="ascii", newline="")
+    report = trace.run("--check-source")
+    assert report["verified_inputs"] == 2 and report["diagnostic_downloads"] == 0
+    assert "01010101" not in json.dumps(report)
+    source[1].write_bytes(source[0].read_bytes())
+    trace.run("--check-source", error="decoded source mismatch")
+    source[1].write_bytes(b"private_" * 8 + b"\n")
+    trace.run("--check-source", error="invalid source digest")
+    source[1].write_bytes(b"0" * 1000)
+    trace.run("--check-source", error="invalid source digest")
+    assert trace.run()["verified_inputs"] == 0
+
+
 def test_native_motion_control(trace):
     row = trace.run("--stabilization", "fpv", "--orientation", "native")
     assert trace.src.options["orientation"] == row["orientation"] == "native"
@@ -195,37 +214,166 @@ def test_seam_band_against_spherical_rays(projection):
     np.testing.assert_array_equal(module["seam_band"](args, rotation, aim.focal), expected)
 
 
-def test_capture_temporary_trace_and_remove_private_outputs(trace, tmp_path, monkeypatch):
+@pytest.fixture
+def capture(trace, tmp_path, monkeypatch):
+    original, lrv = tmp_path / "private_original", tmp_path / "private_proxy"
+    original.touch()
+    lrv.touch()
+    monkeypatch.setenv("SISU360_ORIGINAL", str(original))
+    monkeypatch.setenv("SISU360_PROXY", str(lrv))
+    monkeypatch.delenv("SISU360_TRACE")
+    monkeypatch.setenv("FFPROBE", "private_probe")
+    calls = []
+
+    def run(proxy=False, *, start=0, change=lambda facts, probe: None, error=None,
+            bad_json=False, probe_error=False):
+        trace.src.info.proxy = proxy
+        for i, (row, frame) in enumerate(zip(trace.rows, trace.frames, strict=True)):
+            row["source_frame"] = start + i
+            frame.pts = 13 + (start + i) * 3003
+        selected = str(lrv if proxy else original)
+        validation = dict(valid=True, recording=selected, projection="rectilinear",
+                          duration_frames=2, duration_s=.07, frames_per_second=29.97,
+                          source_start_s=round(start * 1001/30000, 2),
+                          source_end_s=round((start + 1) * 1001/30000, 2))
+        facts = dict(rendered_from=selected, decoder="software", encoder="prores_ks",
+                     interpolated_frames=0, validation=validation)
+        if proxy:
+            facts.update(is_preview=True, source_quality="proxy", width=32, height=16,
+                         start_frame=0, end_frame=2, duration_s=.07)
+        else:
+            facts.update(metadata_stripped=True,
+                         verification=dict(verified=True, frame_count=2, width=32, height=16,
+                                           video_duration_s=.07, frames_per_second=29.97,
+                                           has_audio=False, codec="prores", pix_fmt="yuv422p10le",
+                                           unexpected_repeated_frames=0))
+        probe = dict(streams=[dict(codec_type="video", codec_name="prores", profile="HQ",
+                                   pix_fmt="yuv422p10le", width=32, height=16,
+                                   time_base="1/30000", duration_ts=2002)],
+                     frames=[dict(width=32, height=16, pts=i*1001) for i in range(2)])
+
+        def command(argv, *, capture_output, timeout, input=None, env=None):
+            assert capture_output and timeout > 0
+            calls.append(argv[0])
+            if argv[0] == "private_probe":
+                assert "-show_entries" in argv and "pts" in argv[argv.index("-show_entries") + 1]
+                assert Path(argv[-1]).samefile(facts["output_path"])
+                return SimpleNamespace(returncode=0, stdout=json.dumps(probe).encode(),
+                                       stderr=b"private_corrupt" if probe_error else b"")
+            assert argv[:3] == ["test_cli", "shot-preview" if proxy else "clip-export", "-"]
+            flags = [] if proxy else ["--strip-metadata"]
+            assert argv[3:-1] == ["--decoder", "software", "--color-grade", "none", *flags, "-o"]
+            assert env["REFRAME360_RAW_RGB"] == "1" and str(original) not in argv
+            spec = json.loads(input)
+            assert Path(spec["recording"]) == original.resolve()
+            assert spec["frame_rate"] == {"frames": 30000, "seconds": 1001}
+            assert spec["source_time_s"][-1]["value"] == pytest.approx((start+2)*1001/30000)
+            assert spec["lens_profile"] == "bare" and spec["virtual_shutter_angle_deg"][0]["value"] == 0
+            folder = Path(env["REFRAME360_RAW_DIR"])
+            assert not any(folder.iterdir())
+            for path in tmp_path.glob("*.*"):
+                (folder/path.name).write_bytes(path.read_bytes())
+            facts["output_path"] = str(argv[-1])
+            Path(argv[-1]).write_bytes(b"synthetic stub")
+            change(facts, probe)
+            stdout = b"private_invalid" if bad_json else json.dumps(facts).encode()
+            return SimpleNamespace(returncode=0, stdout=stdout)
+
+        monkeypatch.setattr(subprocess, "run", command)
+        flags = ["--proxy"] if proxy else []
+        calls.clear()
+        report = trace.run("--diagnostic", "test_cli", "--start-frame", str(start), *flags, error=error)
+        if not error:
+            assert calls == ["test_cli", "private_probe"]
+            assert report["codes"]["max_abs"] == 0
+            assert report["capture"] == "live"
+            assert report["verified_inputs"] == 0
+        return calls
+
+    return run
+
+
+@pytest.mark.parametrize("proxy", [False, True])
+def test_capture_temporary_trace_and_remove_private_outputs(capture, proxy):
+    targets = []
+    capture(proxy, start=10, change=lambda f, p: targets.append(Path(f["output_path"])))
+    assert not targets[0].parent.exists()
+    capture(proxy, bad_json=True, error="diagnostic JSON")
+    capture(proxy, probe_error=True, error="ffprobe failed")
+
+
+def test_failed_capture(trace, tmp_path, monkeypatch):
     original = tmp_path / "private_original"
     original.touch()
     monkeypatch.setenv("SISU360_ORIGINAL", str(original))
-    monkeypatch.delenv("SISU360_TRACE")
-    seen = []
-
-    def export(command, *, input, env, capture_output, timeout):
-        assert command[1:3] == ["clip-export", "-"]
-        assert command[3:-1] == ["--decoder", "software", "--color-grade", "none",
-                                "--strip-metadata", "-o"]
-        assert capture_output and timeout > 0 and env["REFRAME360_RAW_RGB"] == "1"
-        assert str(original) not in command
-        spec = json.loads(input)
-        assert Path(spec["recording"]) == original.resolve()
-        assert spec["frame_rate"] == {"frames": 30000, "seconds": 1001}
-        assert spec["source_time_s"][-1]["value"] == pytest.approx(2002 / 30000)
-        assert spec["lens_profile"] == "bare" and spec["virtual_shutter_angle_deg"][0]["value"] == 0
-        folder = Path(env["REFRAME360_RAW_DIR"])
-        assert not any(folder.iterdir())
-        seen.append(folder)
-        for path in tmp_path.glob("*.*"):
-            (folder/path.name).write_bytes(path.read_bytes())
-        Path(command[-1]).touch()
-        return SimpleNamespace(returncode=0)
-
-    monkeypatch.setattr(subprocess, "run", export)
-    assert trace.run("--diagnostic", "test_cli")["codes"]["max_abs"] == 0
-    assert not seen[0].parent.exists()
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=1))
     trace.run("--diagnostic", "test_cli", error="diagnostic export failed")
+
+    def missing(*a, **k):
+        raise FileNotFoundError("private_missing")
+
+    monkeypatch.setattr(subprocess, "run", missing)
+    trace.run("--diagnostic", "test_cli", error="cannot run diagnostic")
+
+
+@pytest.mark.parametrize("proxy", [False, True])
+def test_capture_checks_file_identity(capture, tmp_path, proxy):
+    expected = tmp_path / ("private_proxy" if proxy else "private_original")
+    other = tmp_path / ("private_original" if proxy else "private_proxy")
+    alias = tmp_path / "private_alias"
+    alias.hardlink_to(expected)
+    capture(proxy, change=lambda f, p: f.update(rendered_from=str(alias)))
+    for path in [other, tmp_path / "private_missing"]:
+        capture(proxy, change=lambda f, p: f.update(rendered_from=str(path)), error="rendered_from")
+    capture(proxy, change=lambda f, p: f["validation"].update(recording=str(other)), error="recording")
+    capture(proxy, change=lambda f, p: f.update(output_path=str(other)), error="output path")
+
+
+@pytest.mark.parametrize("proxy,change,error", [
+    (True, lambda f: f.update(source_quality="original"), "preview"),
+    (True, lambda f: f.update(start_frame=1), "preview"),
+    (True, lambda f: f.update(start_frame=False), "preview"),
+    (True, lambda f: f.update(end_frame=2.0), "preview"),
+    (True, lambda f: f.update(width=30), "preview"),
+    (True, lambda f: f.update(decoder="nvdec"), "decoder"),
+    (True, lambda f: f.update(vfi_warning="private_fallback"), "interpolation"),
+    (False, lambda f: f.update(interpolated_frames=1), "interpolation"),
+    (False, lambda f: f.update(interpolated_frames=False), "interpolation"),
+    (False, lambda f: f.update(metadata_stripped=False), "verification"),
+    (False, lambda f: f["verification"].update(verified=1), "verification"),
+    (False, lambda f: f["verification"].update(frame_count=1), "verification"),
+    (False, lambda f: f["verification"].update(unexpected_repeated_frames=False), "verification"),
+    (False, lambda f: f["verification"].update(height=18), "verification"),
+    (False, lambda f: f["validation"].update(source_end_s=.07), "timing"),
+    (True, lambda f: f["validation"].update(frames_per_second=30), "timing"),
+])
+def test_capture_rejects_mismatched_facts(capture, proxy, change, error):
+    assert capture(proxy, change=lambda facts, _: change(facts), error=error) == ["test_cli"]
+
+
+@pytest.mark.parametrize("proxy", [False, True])
+@pytest.mark.parametrize("change,error", [
+    (lambda p: p["streams"].append(dict(codec_type="audio")), "stream"),
+    (lambda p: p["streams"][0].update(width=30), "stream"),
+    (lambda p: p["streams"][0].update(time_base="1/0"), "time base"),
+    (lambda p: p["streams"][0].update(duration_ts=2003), "duration"),
+    (lambda p: p["frames"].pop(), "frame count"),
+    (lambda p: p["frames"][0].update(pts=1), "PTS"),
+    (lambda p: p["frames"][1].update(pts=1000), "PTS"),
+    (lambda p: p["frames"][1].update(height=8), "dimensions"),
+])
+def test_capture_rejects_mismatched_frames(capture, proxy, change, error):
+    capture(proxy, change=lambda _, probe: change(probe), error=error)
+
+
+def test_empty_output_is_not_verified(capture):
+    capture(change=lambda f, p: Path(f["output_path"]).write_bytes(b""), error="diagnostic export failed")
+
+
+def test_preview_cannot_resize_the_requested_view(trace, monkeypatch):
+    trace.src.info.proxy = True
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("unexpected export"))
+    trace.run("--proxy", "--diagnostic", "test_cli", "--width", "962", error="960")
 
 
 def test_distinct_angular_bin_and_seam_band_residuals(trace):
@@ -254,6 +402,7 @@ def test_max_offset_has_no_adaptive_seam(trace):
     trace.src.info.height = 1344
     for i, (row, frame) in enumerate(zip(trace.rows, trace.frames, strict=True)):
         row.update(source_frame=i + 2, source_lens_px=1344, decode_px=1344, seam=[],
+                   sensor_s=[(i + 2)*1001/30000]*2,
                    readout_s=0, camera_from_world=np.tile(np.eye(3), (34, 1, 1)).ravel().tolist())
         frame.pts += 6006
         frame._poses = lambda view: np.tile(YAW, (2, 17, 1, 1))
@@ -263,14 +412,27 @@ def test_max_offset_has_no_adaptive_seam(trace):
     assert trace.src.path == "private_MAX" and trace.src.options["seam"] == "fixed"
     assert trace.src.options["orientation"] == "reframe"
     assert row["per_frame"][0]["source_frame"] == 2
-    trace.rows[1]["readout_s"] = .01
-    trace.run("--layout", "max_eac", "--start-frame", "2", error="MAX centre pose")
+    for field, value, error in [
+        ("readout_s", .01, "MAX centre pose"),
+        ("sensor_s", [0.0, 0.0], "MAX clock"),
+        ("sensor_s", [3*1001/30000, 3*1001/30000 + 1e-5], "MAX clock"),
+        ("exposure_s", [.01, .02], "MAX clock"),
+        ("exposure_s", [0, 0], "MAX clock"),
+    ]:
+        old = trace.rows[1][field]
+        trace.rows[1][field] = value
+        trace.run("--layout", "max_eac", "--start-frame", "2", error=error)
+        trace.rows[1][field] = old
+    trace.src.info.height = 672
+    trace.rows[0].update(source_lens_px=672, decode_px=672)
+    trace.run("--layout", "max_eac", "--start-frame", "2", error="decode size")
 
 
 @pytest.mark.parametrize("change,error", [
     (dict(new_source=False), "sequence"), (dict(output=0), "sequence"),
     (dict(source_frame=0), "sequence"), (dict(part=1), "multiple exposures"),
     (dict(last_part=False), "multiple exposures"), (dict(source_rate_den=1000), "rate mismatch"),
+    (dict(source_lens_px=1664), "decode size"),
     (dict(decode_px=416), "decode size"), (dict(views=[{}, {}]), "motion blur"),
     (dict(sensor_s=[0, float("inf")]), "non-finite"), (dict(seam=[]), "bin count"),
     (dict(camera_from_world=[0]*306), "rotation"),
@@ -290,6 +452,14 @@ def test_fresh_shot_and_continuous_history_control(trace):
     assert "seam_reset_pts" not in trace.src.options
     trace.run("--continuous-seam", error="requires a later")
     trace.run("--start-frame", "11", error="outside motion timeline")
+
+
+def test_all_windows_need_complete_motion_coverage(trace):
+    trace.run("--start-frame", "11", "--continuous-seam", error="outside motion timeline")
+    trace.src.info.motion_frames = 1
+    trace.run(error="outside motion timeline")
+    trace.src.info.layout = "max_eac"
+    trace.run("--layout", "max_eac", error="outside motion timeline")
 
 
 def test_wrong_view_or_time(trace):

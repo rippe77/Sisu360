@@ -18,8 +18,7 @@ extern "C" {
 #endif
 
 namespace sisu360 {
-namespace {
-Surface surface(const AVFrame& f) {
+Surface decoded_surface(const AVFrame& f) {
     Surface s;
     int format = f.format;
 #ifdef SISU360_CUDA
@@ -73,6 +72,7 @@ Surface surface(const AVFrame& f) {
     return s;
 }
 
+namespace {
 void validate_target(const View& v, void* dst, size_t stride, size_t bytes) {
     size_t minimum = row_size(v);
     require(dst && stride >= minimum && bytes >= minimum &&
@@ -179,7 +179,7 @@ Job prepare(const FrameData& data, const View& v, bool uncorrected = false) {
         require(f.width == info.width && f.height == info.height, "source dimensions changed");
         require((f.format == AV_PIX_FMT_CUDA) == (data.pic[0]->format == AV_PIX_FMT_CUDA),
                 "inconsistent frame storage");
-        j.surface[k] = surface(f);
+        j.surface[k] = decoded_surface(f);
         j.surface[k].cubic = v.interpolation == "cubic" || j.cells;
         if (j.cells)
             require(j.surface[k].kr == .2126f && j.surface[k].kb == .0722f,
@@ -295,7 +295,7 @@ void sample_overlap(const FrameData& data, std::span<const seam::Spot> grid,
         require(pic.width == info.width && pic.height == info.height, "source dimensions changed");
         require((pic.format == AV_PIX_FMT_CUDA) == (info.backend == "cuda"),
                 "inconsistent overlap storage");
-        input[k] = surface(pic);
+        input[k] = decoded_surface(pic);
         require(input[k].kr == .2126f && input[k].kb == .0722f,
                 "reference seam requires BT.709 matrix");
     }
@@ -336,10 +336,6 @@ void Frame::render_into(const View& v, void* dst, size_t stride, size_t bytes) c
     else
         render_cpu<false>(j, dst, stride);
 }
-
-struct FrameAccess {
-    static const FrameData& get(const Frame& frame) { return frame.data(); }
-};
 
 void pose_values(const Frame& frame, const View& view, std::span<double> values) {
     row_size(view);

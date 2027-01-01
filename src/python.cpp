@@ -144,6 +144,9 @@ PYBIND11_MODULE(_sisu360,m) {
         .def("render",&render)
         .def("_lens_samples", &lens_samples, "view"_a,
              "Unblended front and rear BGR float samples. Missing rays are NaN.")
+        .def("_matches_source", [](const Frame& frame, const py::bytes& expected) {
+            return matches_source(frame, static_cast<std::string>(expected));
+        }, "expected"_a, "Verify a private P010LE digest. Downloads device inputs for diagnostics.")
         .def("_seam", [](const Frame& frame) {
             py::array_t<double> bins({seam_steps, 5});
             seam_values(frame, {bins.mutable_data(), seam_steps * 5});

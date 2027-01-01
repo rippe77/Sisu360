@@ -1,6 +1,7 @@
 """Synthetic GoPro MAX EAC packing only. No real model, pose or LRV evidence."""
 
 from itertools import product
+import hashlib
 import os
 import shutil
 import struct
@@ -143,6 +144,26 @@ def probe(face, across, down, full, interpolation="bilinear"):
     bgr = np.array([1.8556 * cb, -0.187324 * cb - 0.468124 * cr, 1.5748 * cr])
     expected = level + bgr if full else 255 * ((level - 16) / 219 + bgr / 224)
     return view, np.clip(expected, 0, 255)
+
+
+@pytest.mark.parametrize("backend", [
+    "cpu", pytest.param("cuda", marks=pytest.mark.skipif(
+        os.getenv("SISU360_TEST_CUDA") != "1", reason="optional NVDEC and CUDA")),
+])
+def test_source_digest_stacks_the_two_strips(tmp_path, strips, backend):
+    # The reference stacks both luma planes, then the two interleaved UV planes.
+    planes = [np.frombuffer(strip(k), np.uint8) for k in range(2)]
+    area = 1344 * 4096
+    digest = hashlib.sha256()
+    for data in planes:
+        digest.update(data[:area].astype("<u2") << 8)
+    for data in planes:
+        uv = data[area:].reshape(2, -1).T
+        digest.update(np.ascontiguousarray(uv, dtype="<u2") << 8)
+    with s.open(mux(tmp_path, strips), backend=backend) as source:
+        frame = source.next()
+        assert frame._matches_source(digest.digest())
+        assert not frame._matches_source(bytes(32))
 
 
 @pytest.mark.parametrize("backend", [

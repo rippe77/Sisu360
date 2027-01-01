@@ -1373,3 +1373,18 @@ Pixel revision 8 on Windows used the same trajectory, output size and 16 native 
 Worst window MAE was .002408 and maximum angular difference was .00001271°. These comparisons check the intended native indices, decode sizes and view geometry. They predate independent verification of the fork's decoded source buffers. They establish the effect of this correction on the tested views. Exact bytes, encoded delivery and untested modes require separate evidence.
 
 MSVC Release passed six CPU and nine CUDA CTests, synthetic sphere, both standalone installed consumers with and without OpenCV and the focused CUDA tests. The CPU wheel passed 403 tests with 25 optional skips.
+
+### Exact pixels and source identity
+
+Repeat the [moving comparisons](#x4-cell-edges) with the installed pixel revision 8 wheels and `--check-8bit`. Each backend renders both depths from the same frame. Count an exact pixel only if every channel matches the fork. For BGR8 round the fork's RGB48 to the nearest byte, including at the endpoints. Each row represents 44,236,800 pixels per input group, 132,710,400 across the three groups.
+
+| Backend | Depth | X4 originals | X4 LRVs | MAX originals | Exact pixels overall | Maximum channel error in native codes |
+|---|---|---:|---:|---:|---:|---:|
+| CPU | 16 | 56.4873% | 75.6663% | 98.7923% | 102,163,087 | 99 |
+| CPU | 8 | 99.5686% | 99.8380% | 99.9945% | 132,445,492 | 1 |
+| CUDA | 16 | 56.9464% | 75.9175% | 98.8108% | 102,485,444 | 101 |
+| CUDA | 8 | 99.5767% | 99.8403% | 99.9946% | 132,450,088 | 1 |
+
+The [additional diagnostic patch](../tests/reference/reframe360-9695556-input.patch) records a digest of what the fork actually received at the draw call. All 120 Blood tests passed on Windows. The five-frame dual-lens and three-frame MAX synthetic controls kept the same MOV, pre-encoder RGB48 and pose files, with exact input matches. The installed Sisu360 tests also check 8/10-bit levels, full range, both lens orders, interleaved chroma, vertical strip order and deliberate corruption.
+
+For a separate real-input check, recapture the stereographic column for all nine streams with [both diagnostics](../tests/reference/reframe360-9695556.md#compare-the-installed-wheel). Verify the fork's actual file selection, exact output timestamps, frame count, dimensions and codec. Match every normalized input from each Sisu360 decoder to the fork's draw buffer before scoring the views. All 144 input pictures matched on CPU. The same 144 inputs matched on CUDA/NVDEC with 240 explicit surface downloads for this diagnostic. The maximum difference per output channel on these views was one 8-bit code. The fork exposes a requested source index and exact decoded samples. It does not expose original packet PTS at the draw call. Repeated identical pictures still require a clock check.

@@ -46,6 +46,10 @@ struct FrameData {
     int64_t pts;
     std::shared_ptr<const seam::Result> corrections;
 };
+struct FrameAccess {
+    static const FrameData& get(const Frame& frame) { return frame.data(); }
+};
+Surface decoded_surface(const AVFrame&);
 std::vector<seam::Spot> seam_spots(const Metadata&);
 void sample_overlap(const FrameData&, std::span<const seam::Spot>, std::span<seam::Pair>);
 }
