@@ -24,7 +24,7 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     container: debian:13-slim
-    timeout-minutes: 30
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -38,10 +38,18 @@ jobs:
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates git cmake ninja-build g++ clang libomp-dev libclang-rt-dev \
-            libavformat-dev libavcodec-dev libavutil-dev ffmpeg libopencv-dev python3-dev python3-venv
+            curl xz-utils pkg-config python3-dev python3-venv
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Provision FFmpeg 9.1 and OpenCV 5.1
+        shell: bash
+        run: |
+          bash scripts/sdk.sh
+          source build/sdk/env.sh
+          printf 'FFMPEG_ROOT=%s\nOpenCV_DIR=%s\nLD_LIBRARY_PATH=%s\n' \
+            "$FFMPEG_ROOT" "$OpenCV_DIR" "$LD_LIBRARY_PATH" >> "$GITHUB_ENV"
+          echo "$FFMPEG_ROOT/bin" >> "$GITHUB_PATH"
       - name: Build and verify the installed C++ library
         run: |
           cmake --preset release
@@ -53,7 +61,7 @@ jobs:
         run: |
           python3 -m venv /tmp/wheel-test
           . /tmp/wheel-test/bin/activate
-          python -m pip install . opencv-python-headless pytest
+          python -m pip install ".[opencv]" opencv-python-headless==5.1.0.95 pytest
           python -I -c "import sisu360, importlib.util as u; assert u.find_spec('sisucutai') is None"
           python tests/sphere.py
           python -m pytest -q tests
@@ -96,25 +104,12 @@ jobs:
           python-version: "3.13"
       - name: Fetch and verify Windows x64 SDKs
         shell: pwsh
-        working-directory: ${{ runner.temp }}
         run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $ff = 'ffmpeg-n8.1.4-54-gc9f829d653-win64-lgpl-shared-8.1'
-          $release = 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-31-12-43'
-          Invoke-WebRequest "$release/$ff.zip" -OutFile ffmpeg.zip
-          if ((Get-FileHash ffmpeg.zip).Hash -ne 'a861de492ca5d21878357dace93e3d7392e4f08e89277cd5a7db07589914dce8') {
-            throw 'Unexpected FFmpeg archive digest'
-          }
-          7z x -y ffmpeg.zip
-          Invoke-WebRequest 'https://github.com/opencv/opencv/releases/download/4.12.0/opencv-4.12.0-windows.exe' -OutFile opencv.exe
-          if ((Get-FileHash opencv.exe).Hash -ne 'b753b14d880b9bc8d89d6acd3b665c040baec0211078435432fcae117db707af') {
-            throw 'Unexpected OpenCV archive digest'
-          }
-          7z x -y opencv.exe 'opencv\build\*'
-          "FFMPEG_ROOT=$PWD\$ff" >> $env:GITHUB_ENV
-          "OpenCV_DIR=$PWD\opencv\build\x64\vc16\lib" >> $env:GITHUB_ENV
-          "$PWD\$ff\bin" >> $env:GITHUB_PATH
-          "$PWD\opencv\build\x64\vc16\bin" >> $env:GITHUB_PATH
+          & .\scripts\sdk.ps1
+          "FFMPEG_ROOT=$env:FFMPEG_ROOT" >> $env:GITHUB_ENV
+          "OpenCV_DIR=$env:OpenCV_DIR" >> $env:GITHUB_ENV
+          "$env:FFMPEG_ROOT\bin" >> $env:GITHUB_PATH
+          (Resolve-Path "$env:OpenCV_DIR\..\bin").Path >> $env:GITHUB_PATH
       - name: Build and verify the installed C++ library and wheel
         shell: pwsh
         run: |
@@ -135,7 +130,7 @@ jobs:
           python tests/check_install.py build/release
           python -m venv build/wheel-test
           $python = 'build\wheel-test\Scripts\python.exe'
-          & $python -m pip install . opencv-python-headless pytest
+          & $python -m pip install ".[opencv]" opencv-python-headless==5.1.0.95 pytest
           & $python -I -c "import sisu360, importlib.util as u; assert u.find_spec('sisucutai') is None"
           & $python tests/sphere.py
           & $python -m pytest -q tests

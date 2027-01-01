@@ -6,7 +6,7 @@ Use English in the repository. Use Finnish with the owner. Never commit private 
 
 ## Build and verification
 
-Follow the [Windows and Linux commands](README.md#build-and-install) with separate Ninja builds per compiler. Use C++20 throughout. Verify MSVC and GCC as primary toolchains and Clang and clang-cl for CPU portability. Check the installed C++ consumer with and without OpenCV and test the wheel in a separate environment. Record any untested platform, driver or hardware combination. Keep CI manual via `workflow_dispatch` and synthetic only.
+Follow the [Windows and Linux commands](README.md#build-and-install) with separate Ninja builds per compiler. Use C++20 throughout. Verify MSVC and GCC as primary toolchains and Clang and clang-cl for CPU portability. Check the installed C++ consumer with and without OpenCV and test the wheel in a separate environment. Record any untested platform, driver or hardware combination. Target current stable SDKs only. Use FFmpeg 9.1 and OpenCV 5.1 on both platforms. Keep OpenCV optional in the core and use `opencv-python-headless>=5.1,<6` for the Python integration. Use the pinned setup scripts in `scripts/` for local checks and CI. Upgrade pins and verify both platforms together when the baseline changes. Keep historical evidence and skip legacy dependency matrices. Keep CI manual via `workflow_dispatch` and synthetic only.
 
 ## Sisu360 integration in SisuCutAI
 

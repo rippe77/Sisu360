@@ -2,6 +2,8 @@
 
 Sisu360 0.1.0 is a development version. No release or renderer switch has been approved. The [validation notes](validation.md#offline-cpu-wheel-rehearsal) identify the exact replacement and rollback experiments. Treat a wheel as a specific binary. The same version can describe different commits, FFmpeg builds or CUDA configurations.
 
+The active development SDKs are FFmpeg 9.1 and OpenCV 5.1. Reconfigure from fresh build directories when changing SDKs. Rebuild the extension, C++ library and consumers. Keep the matching shared libraries available to each environment. Rolling back a binary also requires restoring its original runtime dependencies.
+
 ## Before replacing a build
 
 1. Preserve the baseline wheel, matching NumPy wheel, FFmpeg libraries, consumer revision, configuration and catalogue. Use separate temporary environments and projects for trials. Never migrate an existing project in place during qualification.

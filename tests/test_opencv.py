@@ -10,6 +10,10 @@ import sisu360 as s
 from sphere import sphere
 
 
+def test_opencv_version():
+    assert (5, 1) <= tuple(map(int, cv2.__version__.split(".")[:2])) < (6, 0)
+
+
 @pytest.mark.parametrize("bits,dtype", [(8, np.uint8), (16, np.uint16)])
 def test_independent_images(tmp_path, bits, dtype):
     path = tmp_path / "sphere.y4m"

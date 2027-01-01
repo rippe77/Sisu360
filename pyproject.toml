@@ -10,5 +10,8 @@ dependencies = ["numpy>=1.26"]
 license = "MIT"
 license-files = ["LICENSE"]
 
+[project.optional-dependencies]
+opencv = ["opencv-python-headless>=5.1,<6"]
+
 [tool.scikit-build]
 wheel.packages = []

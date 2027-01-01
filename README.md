@@ -10,44 +10,46 @@ Experimental standalone C++20 library for projecting several virtual cameras fro
 
 ## Build and install
 
-Use CMake 3.24+, Ninja, an ISO C++20 compiler and shared FFmpeg development libraries (avformat, avcodec and avutil). The CPU package has no OpenCV, Python or NVIDIA requirement. OpenMP is detected automatically. Use an empty build tree per compiler. Keep older Visual Studio generator builds outside the presets' `build/` directory on case-insensitive filesystems.
+Use CMake 3.24+, Ninja, an ISO C++20 compiler and shared FFmpeg 9.1 development libraries. The CPU core works without OpenCV, Python or NVIDIA. OpenMP is detected automatically. Use an empty build tree per compiler. After changing SDKs, configure with `--fresh`, reinstall and rebuild consumers and wheels.
 
-| Platform | Locally exercised CPU configurations | Installed consumers |
-|---|---|---|
-| Windows x64 | MSVC 19.44 Debug, Release, RelWithDebInfo and ASan. clang-cl 22 Release without OpenMP | FFmpeg 8.1, C++ OpenCV 4.12 on both compilers, Python 3.13 wheel with MSVC |
-| Debian 13 x86_64 | GCC 14 Debug, Release, RelWithDebInfo and ASan/UBSan. Clang 19 Release without OpenMP | FFmpeg 7.1, C++ OpenCV 4.10 on both compilers, Python 3.13 wheel with GCC |
+### Dependencies
 
-These are synthetic checks. Newer toolchains, other distributions, cameras and GPU paths require their own verification. Keep both platforms in scope for every feature.
+- The core calls `libavformat` for streams, packets and seeking, `libavcodec` for CPU or NVDEC decoding and `libavutil` for timestamps, frame storage and hardware contexts. It has no FFmpeg command-line process in the playback loop. Sisu360 handles camera geometry, stabilization, seams and projection. Test fixtures, independent probes and export examples use the `ffmpeg` and `ffprobe` programs separately.
+- For OpenCV integration use 5.1 or later in the 5.x series. The C++ consumer uses `core` and `imgproc`. The optional Python extra installs `opencv-python-headless>=5.1,<6` for the same version range as SisuCutAI. The base wheel requires NumPy and the FFmpeg runtime.
+- Local setup and manual CI pin [FFmpeg 9.1 shared builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-12-31-12-43) at `n9.1-70-g8012bd6348` and [OpenCV 5.1.0](https://github.com/opencv/opencv/releases/tag/5.1.0). The Windows SDK is the LGPL build with libopenh264. The Linux development SDK is the GPL build with libx264 for synthetic tests. Keep these third-party downloads under the ignored build directory. Review distribution terms separately before packaging any binaries.
+- The scripts verify archive digests and leave system installations unchanged. For a manually supplied SDK, set `FFMPEG_ROOT` to a prefix containing matching `include`, `lib` and `bin` directories and put its programs and shared libraries on the executable and library search paths. For the strict example set `OpenCV_DIR` to the directory containing `OpenCVConfig.cmake` and make the matching runtime available. Use the same environment when running the application.
 
 ### Windows x64
 
-Use an x64 Developer PowerShell for MSVC Build Tools with the Windows SDK. The Visual Studio IDE is optional. Set `FFMPEG_ROOT` to an SDK with matching headers, import libraries and DLLs in `include`, `lib` and `bin`. For the OpenCV path, set `OpenCV_DIR` to the directory containing OpenCVConfig.cmake and add the matching runtime directory to PATH.
+Use an x64 Developer PowerShell for MSVC Build Tools with the Windows SDK and 7-Zip. The Visual Studio IDE is optional. Run the SDK script again in each new shell to activate the cached files.
 
 ```powershell
 $env:CXX = "cl"
-$env:PATH = "$env:FFMPEG_ROOT\bin;$env:PATH"
-cmake --preset release
+& .\scripts\sdk.ps1
+cmake --preset release --fresh
 cmake --build --preset release
 ctest --preset release
 cmake --install build/release
-cmake -S examples -B build/app -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$PWD/build/release/prefix"
+cmake -S examples -B build/app --fresh -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$PWD/build/release/prefix" -DSISU360_REQUIRE_OPENCV=ON
 cmake --build build/app
 .\build\app\views.exe build/release/contract-sphere.y4m --equirect
 ```
 
 ### Linux x86_64
 
-On Debian 13, omit `libopencv-dev` for a plain C++ consumer. Install `clang` and `libomp-dev` for an alternative toolchain.
+On Debian 13 use the following commands. For Clang install `clang` and `libomp-dev` and select `CXX=clang++` in a separate build tree. The first SDK setup builds OpenCV from source. In subsequent shells source the generated environment file.
 
 ```sh
 sudo apt-get update
-sudo apt-get install cmake ninja-build g++ libavcodec-dev libavformat-dev libavutil-dev libopencv-dev
+sudo apt-get install ca-certificates curl xz-utils pkg-config cmake ninja-build g++
 export CXX=g++
-cmake --preset release
+bash scripts/sdk.sh
+. build/sdk/env.sh
+cmake --preset release --fresh
 cmake --build --preset release
 ctest --preset release
 cmake --install build/release
-cmake -S examples -B build/app -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/build/release/prefix"
+cmake -S examples -B build/app --fresh -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/build/release/prefix" -DSISU360_REQUIRE_OPENCV=ON
 cmake --build build/app
 build/app/views build/release/contract-sphere.y4m --equirect
 ```
@@ -112,10 +114,10 @@ void process(const std::filesystem::path& path) {
 
 ## Python and OpenCV
 
-Build the thin extension from this checkout with the same compiler and FFmpeg SDK. On Windows run `python -m venv .venv` and `.\.venv\Scripts\Activate.ps1`. On Debian install `python3-dev python3-venv`, then run `python3 -m venv .venv` and `. .venv/bin/activate`. Test with the installed wheel in either activated environment.
+Build the thin extension from this checkout with the same compiler and FFmpeg SDK. On Windows run `python -m venv .venv` and `.\.venv\Scripts\Activate.ps1`. On Debian install `python3-dev python3-venv`, then run `python3 -m venv .venv` and `. .venv/bin/activate`. Use `python -m pip install .` for just the bindings. For the full test suite install the OpenCV extra as follows.
 
 ```sh
-python -m pip install . opencv-python-headless pytest
+python -m pip install ".[opencv]" pytest
 python tests/sphere.py
 python -m pytest -q tests
 ```
