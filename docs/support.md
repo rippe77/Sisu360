@@ -62,6 +62,9 @@ include both original-only 2160p delivery and a clipped proxy preview.
 The three authorized MAX originals in the local reference set had no
 same-stem LRV companions. MAX proxy qualification requires a matching
 native pair and independently verified geometry, clock and sensor coverage.
+The MAX reference orientation requires raw GYRO and ACCL streams with
+valid clocks. The native solver can use the frame-aligned attitude
+channels without those streams.
 The shot fallback uses nearest source pictures for rate conversion.
 Optical-flow interpolation, grading and sound are outside this evidence.
 

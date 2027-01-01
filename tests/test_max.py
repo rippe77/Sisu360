@@ -398,6 +398,25 @@ def gyro_packet(offset, change):
     return field(b"STRM", b"\0", clock + scale + matrix + field(key, b"s", samples.tobytes(), 6))
 
 
+def accel_packet(offset, change):
+    rows = 1 if offset and change == "accel-short" else 24
+    stamp = 1010000 + offset * 40000
+    if change == "accel-shift":
+        stamp += 40001
+    if offset and change == "accel-rate":
+        stamp += 180000
+    total = 10000 + (offset // 3) * 24 + rows + int(bool(offset) and change == "accel-count")
+    clock = field(b"STMP", b"J", struct.pack(">Q", stamp), 8)
+    clock += field(b"TSMP", b"L", struct.pack(">I", total), 4)
+    scale = field(b"SCAL", b"s", struct.pack(">h", 1000), 2)
+    axes = np.eye(3, dtype=">f4")
+    if change == "accel-matrix":
+        axes[-1, -1] = 0
+    matrix = field(b"MTRX", b"f", axes.tobytes(), 36)
+    data = struct.pack(">3h", 0, -9807, 0) * rows
+    return field(b"STRM", b"\0", clock + scale + matrix + field(b"ACCL", b"s", data, 6))
+
+
 def motion_packet(offset, change):
     # CORI transforms a fixed heading to the moving camera. Include quaternion
     # sign changes and both poles. GRAV expresses down in that same camera.
@@ -434,8 +453,10 @@ def motion_packet(offset, change):
 
     name = b"Other Max" if offset and change == "switched" else b"GoPro Max"
     payload = field(b"DVNM", b"c", name) + channel(b"CORI", rotations) + channel(b"GRAV", gravity)
-    if change.startswith("gyro-"):
+    if change != "absent-gyro":
         payload += gyro_packet(offset, change)
+    if change != "absent-accel":
+        payload += accel_packet(offset, change)
     if change in ("image-roll", "image-pitch"):
         turn = (9962, 0, 0, 872) if change == "image-roll" else (9962, 872, 0, 0)
         payload += channel(b"IORI", [one] * 3 + [turn] * 3)
@@ -451,8 +472,9 @@ def motion_packet(offset, change):
         clock = field(b"STMP", b"J", struct.pack(">Q", 1000000 + offset * 40000 + delay), 8)
         clock += field(b"TSMP", b"L", struct.pack(">I", start + offset + n), 4)
         payload += field(b"STRM", b"\0", clock + field(b"SHUT", b"f", struct.pack(">f", .004) * n, 4))
-        # Keep the raw demuxer packet size fixed.
-        payload += field(b"JUNK", b"c", bytes(384 - len(payload)))
+    # Keep the raw demuxer packet size fixed even if the last sensor
+    # group contains a different number of rows.
+    payload += field(b"JUNK", b"c", bytes(1536 - len(payload)))
     return field(b"DEVC", b"\0", payload)
 
 
@@ -544,6 +566,23 @@ def test_invalid_motion(tmp_path, strips, change):
     for action in (s.inspect, s.open):
         with pytest.raises(ValueError, match="MAX|GPMF"):
             action(path, motion=True)
+
+
+@pytest.mark.parametrize("change,message", [
+    ("absent-gyro", "GYRO stream"),
+    ("absent-accel", "ACCL stream"),
+    ("accel-shift", "ACCL start"),
+    ("accel-rate", "ACCL rate"),
+    ("accel-count", "ACCL counter"),
+    ("accel-short", "ACCL coverage"),
+    ("accel-matrix", "MAX IMU axes"),
+])
+def test_reference_max_validates_raw_imu(tmp_path, strips, change, message):
+    path = moving_chart(tmp_path, strips, change)
+    assert s.inspect(path, motion=True).imu
+    for read in (s.inspect, s.open):
+        with pytest.raises(ValueError, match=message):
+            read(path, motion=True, orientation="reframe")
 
 
 @pytest.mark.parametrize("change", ["tail", "tail-closed"])

@@ -90,12 +90,12 @@ struct Channel {
 
 // Non-owning views into one demuxed packet.
 struct Sensors {
-    Channel camera, gravity, image, shutter, gyro;
+    Channel camera, gravity, image, shutter, gyro, accel;
     Mat gyro_axes;
 };
 
-Mat gyro_axes(const Field& matrix) {
-    require(matrix.type == 'f' && matrix.data.size() == 36, "invalid MAX gyro matrix");
+Mat imu_axes(const Field& matrix) {
+    require(matrix.type == 'f' && matrix.data.size() == 36, "invalid MAX IMU matrix");
     auto axis = [&](size_t i) {
         return std::bit_cast<float>(std::uint32_t(unsigned_value(matrix.data.substr(i * 4, 4))));
     };
@@ -105,12 +105,12 @@ Mat gyro_axes(const Field& matrix) {
     require(unit(x) && unit(y) && unit(z) && std::abs(x.dot(y)) < .05f &&
                 std::abs(y.dot(z)) < .05f && std::abs(z.dot(x)) < .05f &&
                 std::abs(x.cross(y).dot(z) - 1) < .05f,
-            "invalid MAX gyro axes");
+            "invalid MAX IMU axes");
     // MTRX stores rows from sensor to body. Camera axes are -Y, -X, -Z.
     return Mat{y * -1.f, x * -1.f, z * -1.f}.inv();
 }
 
-void channel(Bytes bytes, Sensors& sensors, bool motion) {
+void channel(Bytes bytes, Sensors& sensors, bool motion, bool read_accel) {
     Field stamp, scale, counter, rows, matrix;
     bool duplicate = false;
     while (!bytes.empty()) {
@@ -128,7 +128,8 @@ void channel(Bytes bytes, Sensors& sensors, bool motion) {
         else if (motion && field.key == "MTRX")
             assign(matrix);
         else if (field.key == "CORI" || field.key == "GRAV" ||
-                 (motion && (field.key == "IORI" || field.key == "SHUT" || field.key == "GYRO")))
+                 (motion && (field.key == "IORI" || field.key == "SHUT" || field.key == "GYRO")) ||
+                 (read_accel && field.key == "ACCL"))
             assign(rows);
     }
     if (rows.key.empty())
@@ -137,9 +138,11 @@ void channel(Bytes bytes, Sensors& sensors, bool motion) {
                 : rows.key == "GRAV" ? sensors.gravity
                 : rows.key == "IORI" ? sensors.image
                 : rows.key == "GYRO" ? sensors.gyro
+                : rows.key == "ACCL" ? sensors.accel
                                      : sensors.shutter;
     const bool shutter = rows.key == "SHUT";
-    const auto width = shutter ? 4u : (rows.key == "GRAV" || rows.key == "GYRO") ? 6u : 8u;
+    const bool vector = rows.key == "GRAV" || rows.key == "GYRO" || rows.key == "ACCL";
+    const auto width = shutter ? 4u : vector ? 6u : 8u;
     require(!duplicate && !out.count() && rows.type == (shutter ? 'f' : 's') &&
                 rows.width == width && !rows.data.empty(),
             "invalid MAX sensor rows");
@@ -157,7 +160,9 @@ void channel(Bytes bytes, Sensors& sensors, bool motion) {
         out.total = unsigned_value(counter.data);
     }
     if (rows.key == "GYRO")
-        sensors.gyro_axes = gyro_axes(matrix);
+        sensors.gyro_axes = imu_axes(matrix);
+    if (rows.key == "ACCL")
+        imu_axes(matrix);
     out.rows = rows.data;
     out.width = width;
     out.timestamp = unsigned_value(stamp.data);
@@ -165,7 +170,7 @@ void channel(Bytes bytes, Sensors& sensors, bool motion) {
 
 // Check identity only in the device that owns both attitude channels. Ignore
 // unrelated sensor contents and never copy arbitrary metadata to Info.
-Sensors sensors(Bytes bytes, bool motion) {
+Sensors sensors(Bytes bytes, bool motion, bool read_accel) {
     Sensors result;
     while (!bytes.empty()) {
         auto device = take(bytes);
@@ -181,7 +186,7 @@ Sensors sensors(Bytes bytes, bool motion) {
                 name = field;
             } else if (field.key == "STRM") {
                 require(field.type == 0, "invalid GPMF stream");
-                channel(field.data, values, motion);
+                channel(field.data, values, motion, read_accel);
             }
         }
         if (values.camera.count() || values.gravity.count() || values.image.count()) {
@@ -194,6 +199,41 @@ Sensors sensors(Bytes bytes, bool motion) {
     require(result.camera.count(), "missing MAX device and sensor evidence");
     return result;
 }
+
+// ACCL is required by the reference input contract. The MAX orientation
+// solver uses GRAV, so retain only the raw accelerometer clock and counters.
+struct AccelerometerClock {
+    static constexpr double nominal_hz = 200;
+    std::uint64_t stamp = 0;
+    std::size_t rows = 0;
+    std::optional<std::uint64_t> total;
+    double base_s = 0, step_s = 1 / nominal_hz;
+
+    void append(const Channel& channel, std::uint64_t origin, double period_s) {
+        const double us = channel.timestamp >= origin ? double(channel.timestamp - origin)
+                                                      : -double(origin - channel.timestamp);
+        if (rows == 0) {
+            require(std::abs(us / 1e6) <= period_s, "invalid MAX ACCL start");
+        } else {
+            require(channel.timestamp > stamp, "non-increasing MAX ACCL clock");
+            require(!total || !channel.total || *channel.total == *total + channel.count(),
+                    "invalid MAX ACCL counter");
+            step_s = double(channel.timestamp - stamp) / (1e6 * double(rows));
+            const double ratio = step_s * nominal_hz;
+            require(ratio >= .5 && ratio <= 2., "invalid MAX ACCL rate");
+        }
+        stamp = channel.timestamp;
+        rows = channel.count();
+        total = channel.total;
+        base_s = us / 1e6 - .010;
+    }
+
+    void check_coverage(double last_frame_s, double period_s) const {
+        require(rows > 0, "GoPro MAX requires an ACCL stream");
+        const double last = base_s + double(rows - 1) * step_s;
+        require(last + period_s >= last_frame_s, "incomplete MAX ACCL coverage");
+    }
+};
 
 // Keep at most one raw packet while waiting for the next STMP to establish
 // its sample interval. The output holds one angular velocity per video frame.
@@ -271,6 +311,7 @@ template <class T> struct Timeline {
     std::vector<Vec> carried_up;
     std::vector<ReferenceMaxFrame> precise;
     GyroClock<T> gyro;
+    AccelerometerClock accel;
     std::vector<Boundary> packets;
     std::optional<std::uint64_t> origins[4];
     std::uint64_t start_us = 0;
@@ -324,6 +365,10 @@ template <class T> struct Timeline {
             require(bool(s.gyro.count()) == !gyro.pending.empty(), "missing MAX gyro packet");
         if (s.gyro.count())
             gyro.append(s.gyro, s.gyro_axes, start_us, frames, period_s);
+        if constexpr (reference) {
+            if (s.accel.count())
+                accel.append(s.accel, start_us, period_s);
+        }
         require(s.gravity.count() == count && s.image.count() == (image ? count : 0) &&
                     bool(s.shutter.count()) == shutter,
                 "inconsistent MAX sensor packet");
@@ -394,6 +439,8 @@ template <class T> struct Timeline {
         const size_t usable = std::min(frames, count);
         const auto rates = gyro.finish(usable, period_s);
         if constexpr (reference) {
+            require(!rates.empty(), "GoPro MAX requires a GYRO stream");
+            accel.check_coverage(double(usable - 1) / gyro.fps, period_s);
             precise.resize(usable);
             return std::make_shared<MaxMotion>(
                 MaxMotion{ticks, !rates.empty(), ReferenceOrientation(precise, gyro.fps, rates)});
@@ -492,7 +539,7 @@ static std::shared_ptr<const MaxMotion> read_max(AVFormatContext& input, const A
             bytes += size_t(packet->size);
             require(bytes <= 256 * 1024 * 1024, "excessive GPMF data");
             const auto payload = Bytes(reinterpret_cast<const char*>(packet->data), packet->size);
-            const auto values = sensors(payload, motion);
+            const auto values = sensors(payload, motion, motion && std::is_same_v<T, double>);
             if (!timeline)
                 return {};
             timeline->append(values);

@@ -89,6 +89,9 @@ workload. See the [execution plan](2026-12-31-sisu360.md), the
      decode error. Select CPU automatically when FFmpeg has no NVDEC
      configuration for the codec. Require the auto lens profile for a
      MAX Shot. Each case has a synthetic regression.
+   - [x] Require GYRO and ACCL streams for MAX reference motion and
+     validate the accelerometer axes, counters, rate and video coverage.
+     Exercise synthetic failures and three original MAX recordings.
    - [ ] Validate unsupported NVDEC profiles on real hardware separately
      from FFmpeg's codec-wide capabilities. A decode-time failure currently
      follows the same recovery contract as other decoder errors.
@@ -104,7 +107,10 @@ workload. See the [execution plan](2026-12-31-sisu360.md), the
    cube boundaries, mixed shutter samples and output color metadata
    against the fork. Retain the ungraded path and the existing Rec.709
    regressions. Use approved native I-Log samples to qualify each claimed
-   camera mode.
+   camera mode. [Insta360's I-Log mode list](https://onlinemanual.insta360.com/x5/en-us/operating_tutorials/capture-preview/shooting-function/i-log)
+   covers X5 and X6. [X4 and X4 Air](https://onlinemanual.insta360.com/x6/en-us/specs/color-chroma)
+   have no Log mode. Qualifying I-Log from an original therefore also
+   requires a qualified X5 or X6 input profile and sensor clock.
 
 ## Reference behavior for this phase
 
