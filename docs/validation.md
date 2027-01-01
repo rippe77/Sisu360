@@ -441,3 +441,21 @@ Repeat the [post-correction test](#post-correction-video-comparison) on Windows 
 | Reference | 10.485 | 4.360 | 6.125 | 2.405 |
 
 Median paired ratio 2.40 and median saving 5.959 seconds. The absolute Sisu360 times improved over the earlier median but reference times were lower too. With verification and startup, throughput was 26.37–28.53 fps. Peak parent RSS stayed below 579 MiB and the frame counts were unchanged, with zero full-input downloads. A separate decoded comparison produced MAE 1.7964, worst frame p95 6, maximum 29 and PSNR 39.92 dB. Audio, stabilized delivery, UI preview and complete consumer export remain outside this result.
+
+## Repeatable transfer and fallback checks
+
+Run CTest with `SISU360_GPU_TESTS=ON` first. The GPU contract executable accepts `nvdec`, `host` and `device` for one workload per profiler process. With Nsight Systems 2026.5.2 on Linux and the CUDA Release build, run from the project root in a fresh local trace directory as follows.
+
+```sh
+traces=$(mktemp -d)
+for mode in nvdec host device; do
+  nsys profile --trace=cuda --sample=none --cpuctxsw=none --output="$traces/$mode" \
+    build/cuda-release/gpu_contract build/cuda-release/synthetic-360.mp4 "$mode"
+  nsys export -t sqlite -o "$traces/$mode.sqlite" "$traces/$mode.nsys-rep"
+done
+python tests/check_transfers.py "$traces"
+```
+
+The check reads SQLite exports in read-only mode. On this Linux driver and profiler the device-output mode executed 12 projection kernels and no D2H copies. Host-output CUDA executed 12 projections and downloaded 12 × 172,800 bytes. NVDEC with CPU projection downloaded the 131,072-byte and 65,536-byte planes 12 times each. These agree with the [original transfer trace](#gpu-ownership-and-transfers). The test isolates a stitched input. A native dual-fisheye projection has an additional four-byte lens coverage check. Keep traces local. The three workloads also ran on Windows, where transfer counts were not independently profiled.
+
+On a CPU wheel without an NVIDIA device, set `SISU360_TEST_NO_DRIVER=1` and run `python -m pytest -q tests/test_driverless.py`. The driverless Debian 13 container verified CPU output, explicit fallback reporting and matching pixels for `auto`, device creation failure for mandatory NVDEC and an explicit build error for mandatory CUDA. This does not make the CUDA binary loadable without its driver.

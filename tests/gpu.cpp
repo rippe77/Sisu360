@@ -122,6 +122,32 @@ void check_limit(Source& source) {
           "failed to resume after releasing a frame");
 }
 
+// Keep one mode per process so a profiler can attribute every host transfer.
+void trace(const std::filesystem::path& path, std::string_view mode) {
+    Options options;
+    options.layout = "equirect";
+    options.backend = mode == "nvdec" ? "nvdec" : "cuda";
+    auto source = open(path, options);
+    check(source.info().width == 512 && source.info().height == 256 &&
+              source.info().tracks == 1 && source.info().source_bits == 8,
+          "use the synthetic H.264 GPU fixture for transfer checks");
+    const View view{320, 180};
+    constexpr size_t pitch = 320 * 3, bytes = pitch * 180;
+    void* target = nullptr;
+    if (mode == "device")
+        cuda_check(cudaMalloc(&target, bytes));
+    std::unique_ptr<void, decltype(&cudaFree)> owner(target, cudaFree);
+    for (int i = 0; i < 12; ++i) {
+        const auto frame = source.next().value();
+        if (target)
+            render_device(frame, view, {target, pitch, bytes, 0, nullptr});
+        else
+            check(frame.render(view).pixels.size() == bytes, "unexpected host image size");
+    }
+    check(source.decoded() == 12 && source.downloads() == (mode == "nvdec" ? 12u : 0u),
+          "unexpected decode or full-frame download count");
+}
+
 void run(const std::filesystem::path& path) {
     Options options;
     options.layout = "equirect";
@@ -171,11 +197,14 @@ void run(const std::filesystem::path& path) {
 } // namespace
 
 int main(int argc, char** argv) try {
-    check(argc == 2 || (argc == 3 && std::string_view(argv[2]) == "preinitialized"),
-          "expected a synthetic 2:1 NVDEC fixture path and optional preinitialized");
+    check(argc == 2 || argc == 3, "expected a synthetic 2:1 NVDEC fixture and optional mode");
+    const std::string_view mode = argc == 3 ? argv[2] : "";
     if (argc == 2) {
         run(argv[1]);
+    } else if (mode == "device" || mode == "host" || mode == "nvdec") {
+        trace(argv[1], mode);
     } else {
+        check(mode == "preinitialized", "unknown GPU test mode");
         // A consumer may already own allocations in the primary context.
         cuda_check(cudaSetDevice(0));
         void* data = nullptr;
