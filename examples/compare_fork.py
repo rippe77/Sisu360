@@ -256,7 +256,8 @@ def check_export(args, data, source, destination, rate):
     require(facts.get("decoder") == "software" and facts.get("encoder") == "prores_ks",
             "diagnostic decoder or encoder mismatch")
     require(integer_fields(facts, interpolated_frames=0)
-            and facts.get("vfi_warning") is None, "unexpected interpolation or VFI fallback")
+            and (getattr(args, "allow_vfi_fallback", False) or facts.get("vfi_warning") is None),
+            "unexpected interpolation or VFI fallback")
     valid = facts.get("validation")
     require(isinstance(valid, dict) and valid.get("valid") is True
             and valid.get("projection") == args.projection
@@ -268,11 +269,14 @@ def check_export(args, data, source, destination, rate):
         return type(value) in (float, int) and abs(value - float(expected)) <= .005001
 
     duration = args.frames / rate
+    bounds = getattr(args, "source_bounds", None)
+    if bounds is None:
+        bounds = (args.start_frame / rate, (args.start_frame + args.frames - 1) / rate)
     require(integer_fields(valid, duration_frames=args.frames)
             and rounded(valid.get("duration_s"), duration)
             and rounded(valid.get("frames_per_second"), rate)
-            and rounded(valid.get("source_start_s"), args.start_frame / rate)
-            and rounded(valid.get("source_end_s"), (args.start_frame + args.frames - 1) / rate),
+            and rounded(valid.get("source_start_s"), bounds[0])
+            and rounded(valid.get("source_end_s"), bounds[1]),
             "diagnostic shot timing mismatch")
     if args.proxy:
         require(facts.get("is_preview") is True and facts.get("source_quality") == "proxy"
@@ -380,6 +384,11 @@ def decoded_hashes(args, tool, path, tick, rate):
 
 
 def compare_exports(args, src, folder, aims, ref):
+    return compare_prores(args, folder, ref,
+                          lambda sink: compare_sequence(args, src, folder, aims, observe=sink))
+
+
+def compare_prores(args, folder, ref, compare):
     expected = decoded_hashes(args, ref.tool, ref.path, ref.tick, ref.rate)
     primaries, transfer = ref.tags
     suffix = f":color_primaries={primaries}:color_trc={transfer}" if primaries else ""
@@ -410,7 +419,7 @@ def compare_exports(args, src, folder, aims, ref):
         def collect(bgr, _):
             raw.write(np.ascontiguousarray(bgr[..., ::-1], dtype="<u2"))
 
-        report = compare_sequence(args, src, folder, aims, observe=collect)
+        report = compare(collect)
         differing = encode(raw, "Sisu360 ProRes export")
         # Re-encode the validated reference RGB48 as a control for the pipeline.
         raw.seek(0)

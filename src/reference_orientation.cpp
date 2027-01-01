@@ -451,15 +451,20 @@ void ReferenceOrientation::follow(double first_exposure_s, bool max_camera) {
                        [&](size_t i) { return headings[i]; });
 }
 
+double ReferenceOrientation::held_heading(double seconds) const {
+    check(!times_.empty() && std::isfinite(seconds), "invalid reference orientation time");
+    const auto [a, b, t] =
+        grid_position((seconds - times_.front()) / gravity_step - .5, followed_.size());
+    return followed_[a] * (1 - t) + followed_[b] * t;
+}
+
 MotionQuaternion ReferenceOrientation::camera_rotation(double seconds, Hold hold) const {
     check(!times_.empty() && std::isfinite(seconds), "invalid reference orientation time");
     if (hold == Hold::fpv)
         return at(times_, fpv_, seconds);
     double yaw = heading_;
     if (hold == Hold::camera_heading) {
-        const auto [a, b, t] =
-            grid_position((seconds - times_.front()) / gravity_step - .5, followed_.size());
-        yaw = followed_[a] * (1 - t) + followed_[b] * t;
+        yaw = held_heading(seconds);
     } else {
         check(hold == Hold::world, "invalid reference hold");
     }

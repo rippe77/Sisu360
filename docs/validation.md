@@ -1503,3 +1503,35 @@ The frame exposure API combines 1–64 equally weighted reference views in shutt
 On Windows, compare four 256 × 144 output frames starting at source frame 9 from a bare X4 original at 30000/1001 fps, its matching LRV and a GoPro MAX original at 25 fps. Use world hold, rectilinear 56° horizontal FOV, linear yaw from 74° to 104°, zero pitch and roll, no grade and the fork's default 180° shutter. The diagnostic selected 28 views across four output frames for each source. Supply those sample times to the installed Frame API, verify the SHA-256 digest of each actual draw buffer and verify both sensor clocks on X4. Both Windows backends reproduced all 12 RGB48 pictures and the rounded BGR8 equivalents, totaling 442,368 pixels at each depth per backend. The test exercised accumulation for one source picture per exposure. Source-sequence planning and variable shutter selection require their own checks.
 
 MSVC passed seven CPU and ten CUDA CTests. The installed Python subsets passed 129 and 114 tests with six and one optional skips respectively. Both installed C++ consumers passed with and without OpenCV.
+
+### Reference shot timing and delivered images
+
+The opt-in shot selects exact native source pictures using the fork's
+nearest-frame convention. A constant 1× shot increments the initial
+selected index consecutively. Continuous heading compensation adjusts the
+aim for fractional source times. Exposure groups with one source reuse its
+decoded picture and seam. Seeking replays selected X4 pictures in the same
+order. Unselected decoder preroll does not update the seam.
+
+Use the [local shot comparator](../tests/reference/reframe360-9695556.md#compare-nearest-frame-shots)
+at 256 × 144, with camera heading and the fork's 1.2 s smoothing. Use zero
+grade and audio. The tests below use independent traces from the pinned
+fork and include source digests, every sample aim and pose, and both X4
+sensor clocks and seam values. Output starts at index zero.
+
+| Source | Playback and shutter | Frames | Views | Exposure groups | Selected pictures |
+|---|---|---:|---:|---:|---:|
+| Bare X4 original, 30000/1001 fps | Start at 23.5 frames, 1×, 0° | 5 | 5 | 5 | 5 |
+| Bare X4 original, 24 fps | Start at 32.5 frames, 1×, 180°, smooth aim | 5 | 32 | 5 | 5 |
+| X4 LRV, 30000/1001 fps | Start at 7.5 frames, 3×, 130° to 360°, Panini | 5 | 48 | 12 | 11 |
+| X4 LRV, 24 fps | Start at 62.75 frames, 30 fps output, freeze then advance by 0.5 source frames, 260° to 0° | 5 | 25 | 5 | 2 |
+| GoPro MAX original, 25 fps | Start at 18.5 frames, 2.5×, 360°, stereographic FOV up to 190° | 5 | 94 | 15 | 11 |
+
+All 25 pictures, or 921,600 pixels per depth, matched the fork's ungraded
+RGB48 and rounded BGR8 on both Windows CPU and NVDEC/CUDA. All 25 decoded
+YUV422P10LE ProRes pictures also matched on each backend, including the
+separate reference re-encode. The 15 out-of-order replays per backend
+matched sequential delivery. The largest pose difference was below
+2.2 × 10⁻¹³ degrees. Compare alternate cuts and longer ungraded scenes before
+generalizing these results. Optical-flow interpolation, grading and
+sound have separate contracts.

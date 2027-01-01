@@ -2,6 +2,13 @@
 #include "legacy.hpp"
 #include "motion.hpp"
 #include "max.hpp"
+#include "exposure.hpp"
+#include "output.hpp"
+#include "reference_camera.hpp"
+#include "reference_plan.hpp"
+#ifdef SISU360_CUDA
+#include "sisu360/cuda.hpp"
+#endif
 #include <algorithm>
 #include <array>
 #include <future>
@@ -403,14 +410,79 @@ struct Source::Impl {
     std::shared_ptr<AVBufferRef> reduction_pool;
     uint64_t updates = 0;
     bool ended=false;
-    Impl(const std::filesystem::path& path, const Options& opt, bool headers_only = false) {
+    std::optional<reference::ShotPlan> shot;
+    std::vector<int64_t> selected;
+
+    void prepare_shot(const ShotSpec& spec) {
+        auto& info = m->info;
+        require(spec.stabilization != "camera_heading" || spec.heading_smoothing_s == 1.2,
+                "reference shot heading smoothing must be 1.2 seconds");
+        shot.emplace(spec, info, [this](int64_t index, double offset) {
+            double change;
+            if (m->motion) {
+                change = m->motion->heading_delta(shot_pts(index), offset);
+            } else {
+                const auto& track = std::get<ReferenceOrientation>(m->max_motion->track);
+                const double centre = double(index) / m->info.fps;
+                change = track.held_heading(centre + offset) - track.held_heading(centre);
+            }
+            return change * 180 / pi64;
+        });
+
+        double finest = 0;
+        View finest_view;
+        for (int out = 0; out < spec.duration_frames; ++out) {
+            int64_t previous = -1;
+            for (const auto& sample : shot->samples(out)) {
+                if (sample.source_frame == previous)
+                    continue;
+                previous = sample.source_frame;
+                require(selected.empty() || previous >= selected.back(),
+                        "shot exposures select a source picture out of order");
+                if (selected.empty() || previous != selected.back())
+                    selected.push_back(previous);
+                if (info.layout == "insta") {
+                    const double focal = reference::focal(sample.view);
+                    if (focal > finest) {
+                        finest = focal;
+                        finest_view = sample.view;
+                    }
+                }
+            }
+        }
+        if (info.layout == "insta") {
+            const int divisor = reframe_divisor(info.height, {&finest_view, 1});
+            info.reframe_divisor = divisor;
+            const auto scale = [divisor]<class T, class R>(LensModel<T, R>& lens) {
+                const T shift = (T(1) / divisor - 1) / 2;
+                lens.fx /= divisor;
+                lens.fy /= divisor;
+                lens.cx = lens.cx / divisor + shift;
+                lens.cy = lens.cy / divisor + shift;
+            };
+            for (int k = 0; k < 2; ++k) {
+                scale(m->lens[k]);
+                scale(m->sampling_lens[k]);
+            }
+        }
+    }
+
+    int64_t shot_pts(int64_t index) const {
+        // ShotPlan validated the full motion clock before requesting an index.
+        const auto& info = m->info;
+        require(index >= 0 && index < info.motion_frames, "shot index outside motion coverage");
+        return add_ticks(info.start_pts, index * info.motion_step_pts);
+    }
+
+    Impl(const std::filesystem::path& path, const Options& opt, bool headers_only = false,
+         const ShotSpec* spec = nullptr) {
         Info& i=m->info;
         const bool resident = opt.backend == "cuda";
         require(opt.backend=="cpu" || opt.backend=="auto" || opt.backend=="nvdec" || resident,"unknown backend");
         require(opt.lens=="auto" || opt.lens=="bare" || opt.lens=="guard" || opt.lens=="nd","unknown lens profile");
         require(opt.seam == "fixed" || opt.seam == "reframe", "unknown seam mode");
         i.seam = opt.seam;
-        const int divisor = opt.reframe_divisor;
+        int divisor = opt.reframe_divisor;
         require(divisor > 0 && divisor <= 128 && (divisor & (divisor - 1)) == 0,
                 "invalid X4 reduction divisor");
         require(divisor == 1 || i.seam == "reframe", "reduction requires reframe seam");
@@ -493,7 +565,9 @@ struct Source::Impl {
             }
         }
         require(opt.layout=="auto" || opt.layout==i.layout,"layout mismatch");
-        if (opt.seam == "reframe") {
+        if (spec && i.layout == "max_eac")
+            i.seam = "fixed";
+        if (i.seam == "reframe") {
             require(i.layout == "insta" && i.model == "Insta360 X4" && opt.lens == "bare",
                     "reference seam requires explicit bare X4 profile");
             i.warnings.emplace_back("Experimental reference seam. Seeks may replay earlier pictures.");
@@ -598,12 +672,16 @@ struct Source::Impl {
             }
         }
         if (headers_only) return;
+        if (spec) {
+            prepare_shot(*spec);
+            divisor = i.reframe_divisor;
+        }
         // The fork chooses its FFmpeg conversion graph from probed stream
         // tags. Do not silently substitute BT.709 for another matrix.
         if (divisor > 1)
             require(i.matrix == "bt709" && (i.range == "tv" || i.range == "pc"),
                     "X4 reduction requires BT.709 matrix and range metadata");
-        if (opt.seam == "reframe") {
+        if (i.seam == "reframe") {
             spots = seam_spots(*m);
             overlap.resize(seam::count);
         }
@@ -672,6 +750,17 @@ struct Source::Impl {
             if (m->front) std::swap(d->pic[0], d->pic[1]);
         }
         return d;
+    }
+
+    Frame shot_picture(int64_t index, bool adjacent) {
+        const auto pts = shot_pts(index);
+        auto ticks = seek_ticks(pts);
+        require(ticks.has_value(), "shot exposure outside video timeline");
+        auto picture = read_pair(adjacent ? std::nullopt : ticks);
+        require(picture && picture->pts == pts, "missing exact source picture for shot exposure");
+        if (!spots.empty())
+            correct(*picture);
+        return Frame(std::move(picture));
     }
 
     void correct(FrameData& data) {
@@ -783,6 +872,125 @@ struct Source::Impl {
         return read(add_ticks(i.start_pts, tick));
     }
 };
+
+struct Shot::Impl {
+    using Observer = detail::ShotAccess::Observer;
+    std::unique_ptr<Source::Impl> source;
+    std::optional<Frame> held;
+    std::optional<int64_t> current;
+
+    static Options options(const ShotOptions& spec) {
+        Options opts;
+        opts.backend = spec.backend;
+        opts.lens = spec.lens;
+        opts.proxy = spec.proxy;
+        opts.seam = "reframe";
+        opts.motion = true;
+        opts.orientation = "reframe";
+        return opts;
+    }
+
+    Impl(const std::filesystem::path& path, const ShotSpec& spec, const ShotOptions& setup)
+        : source(std::make_unique<Source::Impl>(path, options(setup), false, &spec)) {}
+
+    void reset() {
+        held.reset();
+        current.reset();
+        source->previous_seam.reset();
+        source->previous_seam_pts.reset();
+    }
+
+    const Frame& picture(int64_t index) {
+        if (current == index)
+            return *held;
+        if (current && index < *current)
+            reset();
+        auto decode = [&](int64_t next) {
+            const bool adjacent = current && next == *current + 1;
+            held.reset();
+            held = source->shot_picture(next, adjacent);
+            current = next;
+        };
+        if (source->spots.empty()) {
+            decode(index);
+        } else {
+            const auto& wanted = source->selected;
+            auto next = current ? std::upper_bound(wanted.begin(), wanted.end(), *current)
+                                : wanted.begin();
+            while (next != wanted.end() && *next <= index)
+                decode(*next++);
+        }
+        require(current == index, "missing source picture in shot plan");
+        return *held;
+    }
+
+    void render(std::span<const ShotSample> samples, void* dst, size_t stride, size_t bytes,
+                const DeviceTarget* device = nullptr, const Observer& observe = {}) {
+        reference::Exposure exposure(samples.front().view, samples.size(), dst, stride, bytes,
+                                      device);
+        std::vector<View> views;
+        views.reserve(samples.size());
+        try {
+            for (size_t begin = 0, end = 0; begin < samples.size(); begin = end) {
+                views.clear();
+                const auto index = samples[begin].source_frame;
+                do {
+                    views.push_back(samples[end++].view);
+                } while (end < samples.size() && samples[end].source_frame == index);
+                const auto& frame = picture(index);
+                if (observe)
+                    observe(frame, views);
+                exposure.add(frame, views);
+            }
+        } catch (...) {
+            reset();
+            throw;
+        }
+    }
+};
+
+Shot::Shot(const std::filesystem::path& path, const ShotSpec& spec, const ShotOptions& options)
+    : impl_(std::make_unique<Impl>(path, spec, options)) {}
+Shot::Shot(Shot&&) noexcept = default;
+Shot::~Shot() = default;
+
+const Shot::Impl& Shot::state() const {
+    require(bool(impl_), "empty shot");
+    return *impl_;
+}
+
+const Info& Shot::info() const { return state().source->m->info; }
+
+std::vector<ShotSample> Shot::samples(int output_index) const {
+    return state().source->shot->samples(output_index);
+}
+
+Image Shot::render(int output_index) {
+    const auto plan = samples(output_index);
+    const auto& v = plan.front().view;
+    Image image{v.width, v.height, v.bits, row_size(v), {}};
+    image.pixels.resize(image.stride * image.height);
+    impl_->render(plan, image.data(), image.stride, image.pixels.size());
+    return image;
+}
+
+void Shot::render_into(int output_index, void* dst, size_t stride, size_t bytes) {
+    const auto plan = samples(output_index);
+    impl_->render(plan, dst, stride, bytes);
+}
+
+void detail::ShotAccess::render(Shot& shot, int output_index, void* dst, size_t stride,
+                              size_t bytes, const Observer& observe) {
+    const auto plan = shot.samples(output_index);
+    shot.impl_->render(plan, dst, stride, bytes, nullptr, observe);
+}
+
+#ifdef SISU360_CUDA
+void render_shot_device(Shot& shot, int output_index, const DeviceTarget& target) {
+    const auto plan = shot.samples(output_index);
+    shot.impl_->render(plan, target.data, target.pitch, target.bytes, &target);
+}
+#endif
 
 Source::Source(const std::filesystem::path& p,const Options& o):impl_(std::make_unique<Impl>(p,o)) {}
 Source::Source(Source&&) noexcept=default;

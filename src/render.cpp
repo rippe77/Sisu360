@@ -1,5 +1,6 @@
 #include "detail.hpp"
 #include "exposure.hpp"
+#include "reference_camera.hpp"
 #include "motion.hpp"
 #include "reference_orientation.hpp"
 #include "max.hpp"
@@ -338,6 +339,18 @@ const AVCUDADeviceContext& cuda_source(const FrameData& data) {
 }
 #endif
 } // namespace
+
+double reference::focal(const View& view) {
+    row_size(view);
+    return reference_focal(view, projection_index(view));
+}
+
+Vec64 reference::direction(const View& view, double x, double y) {
+    const int projection = projection_index(view);
+    return reference_aim(view.yaw, view.pitch, view.roll) *
+           view_ray(projection, reference_focal(view, projection), x - (view.width - 1) * .5,
+                    y - (view.height - 1) * .5);
+}
 
 int reframe_divisor(int lens_height, std::span<const View> views) {
     require(lens_height > 0 && lens_height <= 16384 && lens_height % 2 == 0,

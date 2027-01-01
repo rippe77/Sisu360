@@ -356,6 +356,39 @@ squared display levels after clipping, develops the mean and quantizes once.
 `frame.render_exposure_into(views, out)` accepts the same reusable target as
 `render_into`. CUDA builds also offer `render_exposure_device` in the optional
 device header.
+
+### Reference shots
+
+Use the C++ `Shot` API from `<sisu360/shot.hpp>` or Python's
+`open_shot(path, spec, backend="cpu", lens="bare")` for an X4 shot.
+Pass the original path and the matching `proxy` separately to render
+from an LRV. Use the original with `lens="auto"` for GoPro MAX.
+The shot owns its source, including the seam state. Its output indices
+run from zero through `spec.duration_frames - 1`. Render in sequence
+for playback or request an index directly. Seeking may replay selected
+source pictures to reconstruct the same seam corrections.
+
+```python
+import sisu360 as s
+
+spec = s.ShotSpec()
+spec.duration_frames = 24
+spec.width, spec.height = 640, 360
+spec.source_time_s = [s.ShotKey(0, 0.125, "linear"), s.ShotKey(23, 1.0833333333, "linear")]
+spec.yaw_deg = [s.ShotKey(0, 65), s.ShotKey(23, 110)]
+shot = s.open_shot(original, spec, lens="bare")
+image = shot.render(0)
+```
+
+In this example the source advances 23 frames on a 24 fps recording.
+By default the output inherits the source rate and uses a 180° shutter.
+Time values are in seconds from video start, and key positions are in
+output frames. `shot.samples(i)` lists the ordered source indices and
+aims for one output. Use `shot.render_into(i, out)` to reuse an owning
+NumPy buffer. The CUDA header also exposes `render_shot_device` for a
+caller-owned device target. Use 1.2 s for camera-heading smoothing.
+The shot path implements nearest-frame time mapping and outputs BGR.
+Optical-flow interpolation, sound, grading and encoding remain separate.
 The call returns `None` and completes before the next statement. Supply
 a writable, owning, C-contiguous array of shape `(height, width, 3)` with
 native `numpy.uint8` or `numpy.uint16` matching the view. Slices and

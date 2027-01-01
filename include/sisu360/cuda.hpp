@@ -18,4 +18,6 @@ struct DeviceTarget {
 void render_device(const Frame& frame, const View& view, const DeviceTarget& target);
 void render_exposure_device(const Frame& frame, std::span<const View> views,
                             const DeviceTarget& target);
+class Shot;
+void render_shot_device(Shot&, int output_index, const DeviceTarget&);
 } // namespace sisu360

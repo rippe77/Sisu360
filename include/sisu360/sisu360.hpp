@@ -88,6 +88,7 @@ public:
 // after the source closes. Copy the Source::info() result if needed beyond close.
 class Source {
     struct Impl;
+    friend class Shot;
     friend Info inspect(const std::filesystem::path&, const Options&);
     std::unique_ptr<Impl> impl_;
 public:

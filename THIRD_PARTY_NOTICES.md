@@ -16,6 +16,9 @@ and `view.blood`. The area filter in `src/reduction.cuh` was implemented
 independently against measured FFmpeg output.
 The virtual shutter accumulation in `src/grid.cuh` and `src/render.cpp`
 follows `Light.develop` and `graded_light` in `stitch.blood`.
+The camera and time curves and exposure planning in `src/reference_curve.cpp`
+and `src/reference_plan.cpp` follow `camera_path.blood`, `shot_model.blood`,
+`shot.blood`, `shot_tools.blood` and `clip.blood`.
 The matching algorithm in `src/seam.cpp`
 and `src/seam.hpp` is translated from `seam.blood` with the temporal update
 from `shot.blood`. The experimental motion solver in

@@ -50,6 +50,7 @@ class X4Motion {
     std::int64_t ticks() const { return static_cast<std::int64_t>(ticks_); }
     Timing timing(std::int64_t pts) const;
     double center(std::int64_t pts, int side) const;
+    double heading_delta(std::int64_t pts, double offset_s) const;
     void pose_rows(std::int64_t pts, Mat (&rows)[2][17], Hold hold = Hold::world) const;
     void pose_rows(std::int64_t pts, Mat64 (&rows)[2][17], Hold hold = Hold::world) const;
 

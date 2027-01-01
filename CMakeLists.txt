@@ -11,7 +11,7 @@ include(cmake/Developer.cmake)
 include(cmake/FFmpeg.cmake)
 add_library(sisu360 STATIC src/source.cpp src/metadata.cpp src/render.cpp
   src/orientation.cpp src/reference_orientation.cpp src/motion.cpp src/max.cpp
-  src/legacy.cpp src/seam.cpp)
+  src/legacy.cpp src/seam.cpp src/reference_curve.cpp src/reference_plan.cpp)
 sisu360_development_options(sisu360)
 target_compile_features(sisu360 PUBLIC cxx_std_20)
 target_include_directories(sisu360 PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
@@ -20,7 +20,8 @@ find_package(Threads REQUIRED)
 target_link_libraries(sisu360 PRIVATE Sisu360FFmpeg Threads::Threads)
 # Compensated arithmetic in the reference camera needs separate rounding.
 if(NOT MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
-  set_source_files_properties(src/render.cpp src/reference_orientation.cpp PROPERTIES
+  set_source_files_properties(src/render.cpp src/reference_orientation.cpp src/reference_curve.cpp
+    src/reference_plan.cpp PROPERTIES
     COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 if(SISU360_CUDA)
@@ -63,7 +64,8 @@ if(NOT SKBUILD)
     sisu360_development_options(contract)
     target_link_libraries(contract PRIVATE sisu360)
     add_test(NAME contract COMMAND contract "${CMAKE_CURRENT_BINARY_DIR}/contract-sphere.y4m")
-    foreach(test IN ITEMS orientation reference_orientation motion holds seam exposure)
+    foreach(test IN ITEMS orientation reference_orientation motion holds seam exposure
+                          reference_curve reference_plan)
       add_executable(${test} tests/${test}.cpp)
       sisu360_development_options(${test})
       target_include_directories(${test} PRIVATE ${PROJECT_SOURCE_DIR}/src)
@@ -98,7 +100,7 @@ if(NOT SKBUILD)
   endif()
   set(pkg lib/cmake/Sisu360)
   install(TARGETS sisu360 EXPORT Sisu360Targets ARCHIVE DESTINATION lib)
-  install(FILES include/sisu360/sisu360.hpp DESTINATION include/sisu360)
+  install(FILES include/sisu360/sisu360.hpp include/sisu360/shot.hpp DESTINATION include/sisu360)
   if(SISU360_CUDA)
     install(FILES include/sisu360/cuda.hpp DESTINATION include/sisu360)
   endif()

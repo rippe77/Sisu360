@@ -38,6 +38,7 @@ class ReferenceOrientation {
     }
     Mat camera_to_world(double seconds, Hold hold = Hold::world) const;
     Mat world_to_camera(double seconds, Hold hold = Hold::world) const;
+    double held_heading(double seconds) const;
     Mat pose_at(double center_s, double normalized_row, double readout_s,
                 Hold hold = Hold::world) const;
     Mat64 pose_at64(double center_s, double normalized_row, double readout_s,

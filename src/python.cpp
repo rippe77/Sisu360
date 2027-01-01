@@ -1,4 +1,5 @@
 #include "sisu360/sisu360.hpp"
+#include "sisu360/shot.hpp"
 #include "output.hpp"
 #include "math.hpp"
 #ifdef SISU360_CUDA
@@ -86,6 +87,75 @@ void render_into(const Frame& frame, View view, py::array out) {
     write_output(view, out, [&](auto... target) { frame.render_into(view, target...); });
 }
 
+class PythonShot {
+    Shot shot;
+    std::mutex mutex;
+
+    auto call(auto method, auto... args) {
+        py::gil_scoped_release release;
+        std::lock_guard lock(mutex);
+        return (shot.*method)(args...);
+    }
+
+  public:
+    explicit PythonShot(Shot value) : shot(std::move(value)) {}
+    Info info() { return call(&Shot::info); }
+    std::vector<ShotSample> samples(int index) { return call(&Shot::samples, index); }
+
+    py::array render(int index) {
+        const auto plan = samples(index);
+        return render_image(plan.front().view, [&](auto... target) {
+            std::lock_guard lock(mutex);
+            shot.render_into(index, target...);
+        });
+    }
+
+    void render_into(int index, py::array out) {
+        const auto plan = samples(index);
+        write_output(plan.front().view, out, [&](auto... target) {
+            std::lock_guard lock(mutex);
+            shot.render_into(index, target...);
+        });
+    }
+
+    py::tuple verify(int index, const std::vector<std::string>& digests) {
+        struct Part {
+            int64_t pts;
+            X4Motion::Timing timing{};
+            std::vector<double> seam, poses;
+        };
+        const auto plan = samples(index);
+        std::vector<Part> parts;
+        auto image = render_image(plan.front().view, [&](auto... target) {
+            std::lock_guard lock(mutex);
+            detail::ShotAccess::render(shot, index, target..., [&](const Frame& frame,
+                                                                 std::span<const View> views) {
+                require(parts.size() < digests.size(), "missing source digest for exposure");
+                require(matches_source(frame, digests[parts.size()]), "shot source digest mismatch");
+                auto& part = parts.emplace_back();
+                part.pts = frame.pts();
+                if (const auto& motion = FrameAccess::get(frame).meta->motion) {
+                    part.timing = motion->timing(part.pts);
+                    part.seam.resize(120 * 5);
+                    seam_values(frame, part.seam);
+                }
+                constexpr size_t values = 2 * 17 * 9;
+                part.poses.resize(views.size() * values);
+                for (std::size_t n = 0; n < views.size(); ++n)
+                    pose_values(frame, views[n], {part.poses.data() + n * values, values});
+            });
+        });
+        require(parts.size() == digests.size(), "extra source digest for exposure");
+        py::list trace;
+        for (const auto& part : parts)
+            trace.append(py::dict("pts"_a = part.pts, "sensor_s"_a = part.timing.sensor_s,
+                                  "exposure_s"_a = part.timing.exposure_s,
+                                  "readout_s"_a = part.timing.readout_s,
+                                  "seam"_a = part.seam, "poses"_a = part.poses));
+        return py::make_tuple(image, trace);
+    }
+};
+
 #ifdef SISU360_CUDA
 py::tuple profile_views(const Frame& frame, std::vector<View> views, py::object targets) {
     GpuProfile profile;
@@ -129,7 +199,44 @@ PYBIND11_MODULE(_sisu360,m) {
         .def(py::init<int,int,double,double,double,double,std::string,std::string,int,std::string>(),
              "width"_a=1280,"height"_a=720,"yaw"_a=0,"pitch"_a=0,"roll"_a=0,"fov"_a=90,
              "projection"_a="rectilinear","stabilization"_a="camera","bits"_a=8,
-             "interpolation"_a="bilinear");
+             "interpolation"_a="bilinear")
+#define VIEW_FIELD(name) .def_readonly(#name, &View::name)
+        VIEW_FIELD(width) VIEW_FIELD(height) VIEW_FIELD(yaw) VIEW_FIELD(pitch)
+        VIEW_FIELD(roll) VIEW_FIELD(fov) VIEW_FIELD(projection) VIEW_FIELD(stabilization)
+        VIEW_FIELD(bits) VIEW_FIELD(interpolation);
+#undef VIEW_FIELD
+    py::class_<ShotKey>(m, "ShotKey")
+        .def(py::init<double, double, std::string>(), "frame"_a, "value"_a, "ease"_a = "smooth")
+        .def_readwrite("frame", &ShotKey::frame)
+        .def_readwrite("value", &ShotKey::value)
+        .def_readwrite("ease", &ShotKey::ease);
+    py::class_<ShotSpec>(m, "ShotSpec")
+        .def(py::init<>())
+#define SHOT_FIELD(name) .def_readwrite(#name, &ShotSpec::name)
+        SHOT_FIELD(duration_frames) SHOT_FIELD(width) SHOT_FIELD(height) SHOT_FIELD(bits)
+        SHOT_FIELD(fps_num) SHOT_FIELD(fps_den) SHOT_FIELD(projection) SHOT_FIELD(stabilization)
+        SHOT_FIELD(heading_smoothing_s) SHOT_FIELD(source_time_s) SHOT_FIELD(yaw_deg)
+        SHOT_FIELD(pitch_deg) SHOT_FIELD(roll_deg) SHOT_FIELD(horizontal_fov_deg)
+        SHOT_FIELD(virtual_shutter_angle_deg);
+#undef SHOT_FIELD
+    py::class_<ShotSample>(m, "ShotSample")
+        .def_readonly("source_frame", &ShotSample::source_frame)
+        .def_readonly("view", &ShotSample::view);
+    py::class_<PythonShot>(m, "Shot")
+        .def_property_readonly("info", &PythonShot::info)
+        .def("samples", &PythonShot::samples, "output_index"_a)
+        .def("render", &PythonShot::render, "output_index"_a)
+        .def("render_into", &PythonShot::render_into, "output_index"_a, "out"_a.noconvert())
+        .def("_verify", &PythonShot::verify, "output_index"_a, "source_digests"_a);
+    m.def("open_shot",
+          [](std::filesystem::path path, ShotSpec spec, std::string backend, std::string lens,
+             std::filesystem::path proxy) {
+              py::gil_scoped_release release;
+              return std::make_unique<PythonShot>(
+                  Shot(path, spec, {std::move(backend), std::move(lens), std::move(proxy)}));
+          },
+          "path"_a, "spec"_a, "backend"_a = "cpu", "lens"_a = "auto",
+          "proxy"_a = "");
     py::class_<Info>(m,"Info")
 #define FIELD(name) .def_readonly(#name,&Info::name)
         FIELD(layout) FIELD(model) FIELD(color) FIELD(calibration) FIELD(backend) FIELD(fallback)

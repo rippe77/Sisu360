@@ -1,10 +1,18 @@
 #pragma once
 #include "sisu360/sisu360.hpp"
 #include <span>
+#include <functional>
 #include <stdexcept>
 #include <string_view>
 
 namespace sisu360 {
+class Shot;
+namespace detail {
+struct ShotAccess {
+    using Observer = std::function<void(const Frame&, std::span<const View>)>;
+    static void render(Shot&, int, void*, size_t stride, size_t bytes, const Observer&);
+};
+} // namespace detail
 // Internal diagnostic for comparing the two optical projections before blending.
 void sample_lenses(const Frame&, const View&, std::span<float> samples);
 void seam_values(const Frame&, std::span<double> values);

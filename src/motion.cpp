@@ -239,6 +239,12 @@ void X4Motion::pose_rows(std::int64_t pts, Mat (&rows)[2][17], Hold hold) const 
     }, track_);
 }
 
+double X4Motion::heading_delta(std::int64_t pts, double offset_s) const {
+    const auto& track = std::get<ReferenceOrientation>(track_);
+    const double recorded = center(pts, 0);
+    return track.held_heading(recorded + offset_s) - track.held_heading(recorded);
+}
+
 void X4Motion::pose_rows(std::int64_t pts, Mat64 (&rows)[2][17], Hold hold) const {
     if (const auto* port = std::get_if<ReferenceOrientation>(&track_)) {
         for (int side = 0; side < 2; ++side) {

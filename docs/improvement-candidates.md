@@ -41,3 +41,9 @@ After the [shot comparisons](superpowers/plans/2026-12-31-sisu360.md#c3-port-the
 **Recorded 2027-01-01. Deferred.** The [input byte counters](validation.md#ffmpeg-input-bytes-for-four-simultaneous-views) and [bounded packet dispatch experiment](validation.md#bounded-packet-dispatch-experiment) separate repeated demux work from projection cost. Skipped and repeated source pictures in a retimed shot can create different costs again.
 
 Once the shot sequence is qualified, compare sequential decoding, selective seeking and packet sharing on the same requested picture indices. Count demux bytes, decoded surfaces, transfers and seam updates as well as time and peak memory. Require identical input selections, seam history and output pixels. Repeat under comparable host load before selecting an optimization.
+
+### Planning very long retimed shots
+
+**Recorded 2027-01-01. Deferred.** The reference shot visits all output indices once to determine lens resolution and the sequence of selected source pictures. It computes the views again when rendering each requested index. This retains only unique source indices rather than all shutter samples. Runtime and heap cost on long shots have not been measured.
+
+Measure open time, first-picture latency, working set and sequential or random rendering on long one-to-one, frozen and retimed sequences. If the planning pass dominates, evaluate reusing calculations within a bounded window. Keep source indices, first-view lens resolution and exact shutter behavior as acceptance checks.
