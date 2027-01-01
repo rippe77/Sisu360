@@ -563,3 +563,14 @@ Each run rendered 30 warmup and 300 timed 1080p stereographic world views at one
 | Independent | 39.78 | 33.32 | 53.40 | 37.05 |
 
 The two independent readers consumed 606,489,753 bytes in total per run. Shared dispatch consumed 304,560,109 bytes. Latency ranges overlap, and excluding CRC time still leaves intervening work between requests. Keep independent readers. Revisit dispatch on a native filesystem and on Windows with sustained and random requests, unequal keyframe intervals, corruption and bounded recovery before changing the decoder.
+
+## Synthetic lens seams
+
+`tests/test_seam.py` traces rays from two synthetic 512-square sensors with distinct focal lengths, principal points, roll and radial coefficients. It reconstructs a plane at each of ±90° from an inverse stereographic lens model. A full-range Y4M input and BGR16 output isolate geometry from lossy compression. At 1920 × 1080 with a 90° rectilinear field of view, the slanted line has a known center in each column. The central 192 columns measure peak-to-peak deviation after subtracting the slope. The entire background must stay lit.
+
+| Windows CPU | Line p95 at −90° / +90° (px) | Central range (px) | Maximum moving center error (px) | Near disparity range (px) |
+|---|---:|---:|---:|---:|
+| Bilinear | 0.073 / 0.072 | 0.146 / 0.115 | 0.053 | 19.85–20.11 |
+| Cubic luma | 0.075 / 0.072 | 0.156 / 0.120 | 0.044 | 19.86–20.07 |
+
+Nine positions cross each seam in opposite directions in 192 × 112 crops with the same 960 px focal length. The target's nominal 8 px standard deviation measured 8.16–8.27 px with bilinear and 7.94–8.01 px with cubic luma. This checks for splitting even when the center is correct. The near control alternates the illuminated lens to measure a deliberate 20 px disparity. A separate +1 sensor pixel offset in rear calibration raised the bilinear moving error to 4.91 px. Keep these tests separate from physical optics, occlusion handling, compensation for depth and held-out moving footage.
