@@ -55,13 +55,19 @@ def sisu_delivery(args, env, original, proxy, spec, path):
                "-map", "0:v:0", "-vf", FILTER,
                *delivery_options(ENCODER, args.width, args.height, args.rate), str(path)]
     draw = pack = write = 0.
+    stages = {}
     with TemporaryFile(dir=path.parent) as errors, subprocess.Popen(
         command, env=env, stdin=subprocess.PIPE, stderr=errors,
     ) as process:
         try:
             for i in range(args.frames):
                 before_draw = perf_counter()
-                bgr = shot.render(i)
+                if args.stage_timing:
+                    bgr, sample = shot._render_timed(i)
+                    for name, seconds in sample.items():
+                        stages[name] = stages.get(name, 0.) + seconds
+                else:
+                    bgr = shot.render(i)
                 after_draw = perf_counter()
                 pixels = np.ascontiguousarray(bgr if args.bgr_pipe else bgr[..., ::-1], dtype="<u2")
                 after_pack = perf_counter()
@@ -75,9 +81,12 @@ def sisu_delivery(args, env, original, proxy, spec, path):
             if process.poll() is None:
                 process.kill()
     tick = probe_output(args, path, args.rate, tags=TAGS, encoder=ENCODER)
-    return dict(total_s=perf_counter() - start, open_s=opened - start, tick=tick,
-                pipe_format=pixel_format,
-                draw_s=draw, pack_s=pack, write_s=write, **shot._decoder_counts())
+    report = dict(total_s=perf_counter() - start, open_s=opened - start, tick=tick,
+                  pipe_format=pixel_format, draw_s=draw, pack_s=pack, write_s=write,
+                  **shot._decoder_counts())
+    if stages:
+        report["shot_stages"] = stages
+    return report
 
 
 def benchmark(args):
@@ -143,6 +152,7 @@ def main():
     parser.add_argument("--backend", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--original", action="store_true", help="time a 2160p original-only export")
     parser.add_argument("--bgr-pipe", action="store_true", help="feed Sisu360 BGR16 to FFmpeg directly")
+    parser.add_argument("--stage-timing", action="store_true", help="measure stages inside each draw")
     parser.add_argument("--start", type=float, default=62.75, help="source frame position")
     parser.add_argument("--advance", type=float, default=2, help="source frames per output frame")
     parser.add_argument("--frames", type=int, default=24)

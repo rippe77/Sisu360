@@ -91,8 +91,11 @@ workload. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] Feed packed BGR16 directly to FFmpeg and compare exact
      [device and host output](../../validation.md#host-and-device-output-for-the-same-2160p-shot)
      through the installed C++ library.
-   - [ ] Attribute the remaining draw time to decode, X4 reduction,
-     seam estimation and projection on the same retimed shot.
+   - [x] [Split draw time](../../validation.md#timed-stages-within-a-reference-draw)
+     into decode, X4 reduction, seam estimation and exposure. Exposure
+     accounted for about 90% of the 2160p CUDA draw.
+   - [ ] Measure CUDA exposure kernel time, workspace allocation and copy
+     time on the same shots before changing scheduling or arithmetic.
 4. [ ] **Fix isolated correctness issues with regressions.** Preserve a
    second lens failure even when the first reaches EOF. Keep exact PTS
    and the documented recovery contract. Make automatic decoder selection

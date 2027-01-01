@@ -11,6 +11,7 @@
 #endif
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <future>
 #include <iterator>
 #include <limits>
@@ -26,6 +27,22 @@ extern "C" {
 
 namespace sisu360 {
 namespace {
+using StageTimes = detail::ShotAccess::StageTimes;
+
+class StageTimer {
+    using Clock = std::chrono::steady_clock;
+    double* seconds_;
+    Clock::time_point start_;
+
+  public:
+    explicit StageTimer(double* seconds)
+        : seconds_(seconds), start_(seconds ? Clock::now() : Clock::time_point{}) {}
+    ~StageTimer() {
+        if (seconds_)
+            *seconds_ += std::chrono::duration<double>(Clock::now() - start_).count();
+    }
+};
+
 #ifdef SISU360_CUDA
 AVBufferRef* primary_cuda_device() {
     // FFmpeg's AV_CUDA_USE_PRIMARY_CONTEXT requests blocking sync and rejects
@@ -796,7 +813,7 @@ struct Source::Impl {
         return current;
     }
 
-    Frame shot_picture(int64_t index, std::optional<int64_t> previous) {
+    Frame shot_picture(int64_t index, std::optional<int64_t> previous, StageTimes* timing) {
         const auto pts = shot_pts(index);
         const auto ticks = seek_ticks(pts);
         require(ticks.has_value(), "shot exposure outside video timeline");
@@ -804,30 +821,39 @@ struct Source::Impl {
         // Keep short forward retimes in the current decoder. Bound the work
         // independently of the size of the file and of its keyframe interval.
         // Discard the skipped pictures without updating the shot's seam.
-        if (previous && index - *previous <= max_forward_steps)
-            picture = read_forward_exact(shot_pts(*previous), m->info.motion_step_pts,
-                                         int(index - *previous));
-        else
-            picture = read_pair(ticks);
+        {
+            const StageTimer decoding(timing ? &timing->decode_s : nullptr);
+            if (previous && index - *previous <= max_forward_steps)
+                picture = read_forward_exact(shot_pts(*previous), m->info.motion_step_pts,
+                                             int(index - *previous));
+            else
+                picture = read_pair(ticks);
+        }
         require(picture && picture->pts == pts, "missing exact source picture for shot exposure");
         if (!spots.empty())
-            correct(*picture);
+            correct(*picture, timing);
         return Frame(std::move(picture));
     }
 
-    void correct(FrameData& data) {
+    void correct(FrameData& data, StageTimes* timing = nullptr) {
         // Leave unobserved decoder lookahead untouched. A checkpoint holds
         // only the seam state, so its picture also needs reducing on a seek.
-        if (m->info.reframe_divisor > 1)
+        if (m->info.reframe_divisor > 1) {
+            const StageTimer reduction(timing ? &timing->reduction_s : nullptr);
             reduce_x4(data, reduction_pool.get());
+        }
         const auto reset = m->info.seam_reset_pts;
         auto known = checkpoints.find(data.pts);
         if (known == checkpoints.end()) {
             if (reset && data.pts > *reset)
                 require(previous_seam_pts && *previous_seam_pts >= *reset,
                         "seam reset requires exact frame PTS");
-            sample_overlap(data, spots, overlap);
+            {
+                const StageTimer gathering(timing ? &timing->seam_gather_s : nullptr);
+                sample_overlap(data, spots, overlap);
+            }
             const auto* previous = reset == data.pts ? nullptr : previous_seam.get();
+            const StageTimer solving(timing ? &timing->seam_solve_s : nullptr);
             auto result = std::make_shared<const seam::Result>(
                 seam::compare(overlap, previous, m->info.fps));
             known = checkpoints.emplace(data.pts, std::move(result)).first;
@@ -986,14 +1012,14 @@ struct Shot::Impl {
         source->previous_seam_pts.reset();
     }
 
-    const Frame& picture(int64_t index) {
+    const Frame& picture(int64_t index, StageTimes* timing) {
         if (current == index)
             return *held;
         if (current && index < *current)
             reset();
         auto decode = [&](int64_t next) {
             held.reset();
-            held = source->shot_picture(next, current);
+            held = source->shot_picture(next, current, timing);
             current = next;
         };
         if (source->spots.empty()) {
@@ -1010,7 +1036,8 @@ struct Shot::Impl {
     }
 
     void render(std::span<const ShotSample> samples, void* dst, size_t stride, size_t bytes,
-                const DeviceTarget* device = nullptr, const Observer& observe = {}) {
+                const DeviceTarget* device = nullptr, const Observer& observe = {},
+                StageTimes* timing = nullptr) {
         reference::Exposure exposure(samples.front().view, samples.size(), dst, stride, bytes,
                                       device);
         std::vector<View> views;
@@ -1022,9 +1049,10 @@ struct Shot::Impl {
                 do {
                     views.push_back(samples[end++].view);
                 } while (end < samples.size() && samples[end].source_frame == index);
-                const auto& frame = picture(index);
+                const auto& frame = picture(index, timing);
                 if (observe)
                     observe(frame, views);
+                const StageTimer drawing(timing ? &timing->exposure_s : nullptr);
                 exposure.add(frame, views);
             }
         } catch (...) {
@@ -1067,9 +1095,9 @@ void Shot::render_into(int output_index, void* dst, size_t stride, size_t bytes)
 }
 
 void detail::ShotAccess::render(Shot& shot, int output_index, void* dst, size_t stride,
-                              size_t bytes, const Observer& observe) {
+                              size_t bytes, const Observer& observe, StageTimes* timing) {
     const auto plan = shot.samples(output_index);
-    shot.impl_->render(plan, dst, stride, bytes, nullptr, observe);
+    shot.impl_->render(plan, dst, stride, bytes, nullptr, observe, timing);
 }
 
 detail::ShotAccess::DecoderCounts detail::ShotAccess::decoder_counts(const Shot& shot) {

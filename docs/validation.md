@@ -1954,6 +1954,27 @@ host image allocation, output staging and transfer. Timing ends at
 image delivery, before encoding. Aggregate CPU use across each pair
 was 19–28%, and the sampled GPU reached 100%.
 
+### Timed stages within a reference draw
+
+Repeat the two 2× X4 configurations with
+`--reference-decoder nvdec --bgr-pipe --stage-timing --host-load`.
+On Windows, all three pairs per CUDA configuration and both 2160p
+CPU pairs matched the decoded output and PTS. Stage times are medians
+in seconds summed across each output sequence.
+
+| Output | Backend | Decode | X4 reduction | Seam gather and solve | Exposure | Whole draw |
+|---|---|---:|---:|---:|---:|---:|
+| 2160p, 8 frames | CUDA | 0.180 | 0 | 0.031 | 1.977 | 2.195 |
+| 2160p, 8 frames | CPU | 0.401 | 0 | 0.034 | 1.864 | 2.300 |
+| 960 × 540, 24 frames | CUDA | 0.050 | 0 | 0.072 | 0.408 | 0.532 |
+
+Exposure includes view setup, projection, workspace handling and host
+delivery. About 90% of CUDA draw time at 2160p was in that stage. The
+median end-to-end CUDA times were 3.09 s against 2.70 s for the NVDEC
+fork at 2160p and 0.99 s against 1.08 s for the LRV preview. System
+CPU use ranged from 26% to 40%. Use timings from the same paired runs
+when comparing performance under changing host load.
+
 ### MAX reference sensor validation
 
 The reference path now requires the raw gyro and accelerometer channels

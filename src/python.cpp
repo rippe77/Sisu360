@@ -127,6 +127,20 @@ class PythonShot {
         });
     }
 
+    py::tuple render_timed(int index) {
+        const auto plan = samples(index);
+        detail::ShotAccess::StageTimes timing;
+        auto image = render_image(plan.front().view, [&](auto... target) {
+            std::lock_guard lock(mutex);
+            detail::ShotAccess::render(shot, index, target..., {}, &timing);
+        });
+        return py::make_tuple(image, py::dict("decode_s"_a = timing.decode_s,
+                             "reduction_s"_a = timing.reduction_s,
+                             "seam_gather_s"_a = timing.seam_gather_s,
+                             "seam_solve_s"_a = timing.seam_solve_s,
+                             "exposure_s"_a = timing.exposure_s));
+    }
+
     py::tuple verify(int index, const std::vector<std::string>& digests) {
         struct Part {
             int64_t pts;
@@ -238,7 +252,8 @@ PYBIND11_MODULE(_sisu360,m) {
         .def("render", &PythonShot::render, "output_index"_a)
         .def("render_into", &PythonShot::render_into, "output_index"_a, "out"_a.noconvert())
         .def("_verify", &PythonShot::verify, "output_index"_a, "source_digests"_a)
-        .def("_decoder_counts", &PythonShot::decoder_counts);
+        .def("_decoder_counts", &PythonShot::decoder_counts)
+        .def("_render_timed", &PythonShot::render_timed, "output_index"_a);
     m.def("open_shot",
           [](std::filesystem::path path, ShotSpec spec, std::string backend, std::string lens,
              std::filesystem::path proxy, bool preview, int start_frame,

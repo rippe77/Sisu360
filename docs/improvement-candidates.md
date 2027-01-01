@@ -99,6 +99,21 @@ found a 0.12–0.22 s draw difference across eight pictures. Split input
 selection, overlap correction and projection before attributing the
 remaining gap to host transfers.
 
+## CUDA projection work at 2160p
+
+**Recorded 2027-01-02. Candidate.** The
+[draw stage split](validation.md#timed-stages-within-a-reference-draw)
+puts most of the 2160p CUDA draw time in exposure. The CUDA cell kernel
+projects four corners per block. Adjacent blocks project shared grid
+corners separately. The per-pixel interpolation also repeats the fork's
+ordered additions to preserve its rounding.
+
+Measure kernel execution, workspace and copies separately first. If
+corner calculation dominates the kernel, compare a shared corner grid
+or a block that covers adjacent cells. Validate RGB48 and BGR8 before
+encoding and keep the reference's float accumulation order. Measure
+working set and latency at both preview and native export sizes.
+
 ## MP4 movie clock precision
 
 **Recorded 2027-01-01. Deferred.** A ten-frame 30 fps reference MP4

@@ -12,8 +12,12 @@ struct ShotAccess {
     struct DecoderCounts {
         uint64_t seeks, decoded, seam_updates;
     };
+    struct StageTimes {
+        double decode_s = 0, reduction_s = 0, seam_gather_s = 0, seam_solve_s = 0, exposure_s = 0;
+    };
     using Observer = std::function<void(const Frame&, std::span<const View>)>;
-    static void render(Shot&, int, void*, size_t stride, size_t bytes, const Observer&);
+    static void render(Shot&, int, void*, size_t stride, size_t bytes, const Observer&,
+                       StageTimes* = nullptr);
     static DecoderCounts decoder_counts(const Shot&);
 };
 } // namespace detail

@@ -107,11 +107,17 @@ def test_short_forward_retime_decodes_one_gop_once(tmp_path, strips, backend):
     with s.open(path, motion=True, orientation="reframe", backend=backend) as source:
         for i, index in enumerate(selections):
             sample, = shot.samples(i)
-            actual = shot.render(i)
+            actual, timing = shot._render_timed(i)
+            assert timing["decode_s"] > 0
             assert shot._decoder_counts() == {
                 "seeks": 2, "decoded": 2 * (index + 1), "seam_updates": 0,
             }
-            np.testing.assert_array_equal(shot.render(i), actual)
+            repeated, timing = shot._render_timed(i)
+            np.testing.assert_array_equal(repeated, actual)
+            assert all(timing[stage] == 0 for stage in (
+                "decode_s", "reduction_s", "seam_gather_s", "seam_solve_s",
+            ))
+            assert timing["exposure_s"] >= 0
             assert shot._decoder_counts()["decoded"] == 2 * (index + 1)
             pts = source.info.start_pts + index * source.info.motion_step_pts
             np.testing.assert_array_equal(actual, source.seek_pts(pts).render(sample.view))
