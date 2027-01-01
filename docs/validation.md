@@ -2077,6 +2077,25 @@ and both installed CMake consumers with GCC 14.2 and NVCC 13.1. A minimal
 launch compiled for both 6.1 and 8.6 with NVCC 12.8 to check the annotation
 guard. Runtime measurements were on compute capability 8.6.
 
+#### Native CUDA projection
+
+The native projector uses the same launch parameter annotation. On the
+synthetic 512 × 256 stitched input, one device-output projection at
+320 × 180 spent 2.869 ms before the change and 0.018 ms after it in
+Nsight Compute. Local store sectors fell from 6,933,216 to 43,192 at
+64 registers per thread.
+
+On the Windows X4 original, the median of three alternating pairs for
+twelve 1920 × 1080 cubic-luma BGR16 views fell from 725.4 to 7.9 ms in
+CUDA kernel time and from 1.14 to 0.42 s for open, decode, render and
+image comparison. Outside-process CPU load was approximately 14–18%.
+On the corresponding LRV, the four 640 × 360 `bilinear_2x2` views per
+source frame took 8.90 and 8.91 ms of combined kernel time over twelve
+frames. Each LRV run was too short to estimate outside-process CPU load.
+All images matched the previous build byte for byte in both workloads.
+These are native-projector controls. The camera-specific reference
+comparisons are above.
+
 ### MAX reference sensor validation
 
 The reference path now requires the raw gyro and accelerometer channels

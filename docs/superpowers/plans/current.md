@@ -157,7 +157,10 @@ workload. See the [execution plan](2026-12-31-sisu360.md), the
 - Focus on Sisu360's standalone renderer, installation and the quality
   and performance gates for the reference path. Plan the SisuCutAI adapter,
   configuration and rollout once Sisu360 is ready. Keep the established
-  native renderer available as a control.
+  native projector for existing generic inputs and as a diagnostic control.
+  Focus camera-specific production qualification on the reference port.
+  Schedule separate experiments with the native camera algorithms when
+  measured results justify the work.
 
 ## Follow after the current work
 

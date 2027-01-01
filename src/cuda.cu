@@ -1,3 +1,4 @@
+#include "cuda_launch.cuh"
 #include "grid.cuh"
 #include "exposure.hpp"
 #include "reduction.cuh"
@@ -51,7 +52,8 @@ __global__ void gather_overlap(Surface front, Surface back, const seam::Spot* sp
 }
 
 template <bool Supersample>
-__global__ void project_view(const Job job, uint8_t* data, size_t pitch, unsigned* uncovered) {
+__global__ void project_view(const S360_GRID_CONSTANT Job job, uint8_t* data, size_t pitch,
+                             unsigned* uncovered) {
     int x = blockIdx.x * blockDim.x + threadIdx.x;
     int y = blockIdx.y * blockDim.y + threadIdx.y;
     const bool missing = x < job.width && y < job.height &&
