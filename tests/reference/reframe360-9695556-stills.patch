@@ -1,0 +1,55 @@
+diff --git a/src/shot.blood b/src/shot.blood
+index 2cf5255..3c1f91d 100644
+--- a/src/shot.blood
++++ b/src/shot.blood
+@@ -469,9 +469,17 @@ priv fn develop(light: std.sync.Mutex<Light>, mut picture: std.bytes.Bytes) need
+ /// would let in.
+ pub fn Shot.stills(shot: Shot, pictures: [Exposure], width: u64, height: u64) -> Vec<Vec<u8>> needs { std.tasks.Tasks, std.sys.Process, std.sys.Env, std.sys.Fs } fails { Problem } {
+     let finest: f64 = 0.0
++    let trace = std.sys.Env.var("REFRAME360_RAW_STILL_DIR") ?? ""
++    if trace != "" && pictures.len() > 18 { fail problem("Too many diagnostic stills") }
++    let input = shot.clip
++    if trace != "" { input.decoder = .Software }
+     for picture in pictures { finest = finest.max(picture.views[0].pixels_per_degree()) }
+     let lens_px = shot.clip.decode_size(finest)
+     let stitcher = shot.clip.stitcher(lens_px, shot.lens_profile)
++    if trace != "" && stitcher.pair.take() is .Some(pair) {
++        pair.seam.trace = true
++        stitcher.pair = .Some(pair)
++    }
+     let light = Light.dark(width * 2, height * 2)
+     let stills: Vec<Vec<u8>> = []
+     // A MAX frame is always 31.5 MiB. Release it before seeking the next still.
+@@ -479,14 +487,29 @@ pub fn Shot.stills(shot: Shot, pictures: [Exposure], width: u64, height: u64) ->
+     while stills.len() < pictures.len() {
+         let stop = std.num.min(stills.len() + batch, pictures.len())
+         let frames = [picture.frame for picture in pictures[stills.len()..stop]]
+-        for frame in read_single_frames(shot.clip, frames, lens_px)? {
++        for frame in read_single_frames(input, frames, lens_px)? {
+             let recorded = LensPictures { bytes: frame, lens_px }
+             let picture = pictures[stills.len()]
+             let twice_as_fine = blank_picture(width * 2, height * 2)
+             stitcher.match_lenses(recorded, 1.0)
+-            stitcher.expose(recorded, picture.views, shot.clip.pose(shot.track, picture.frame), shot.grade, 2, mut light)
++            let pose = shot.clip.pose(shot.track, picture.frame)
++            stitcher.expose(recorded, picture.views, pose, shot.grade, 2, mut light)
+             light.develop(mut twice_as_fine.slice_mut(0, twice_as_fine.len()))
+-            stills.push(averaged_by_twos(twice_as_fine.view_of(), width))
++            let reduced = averaged_by_twos(twice_as_fine.view_of(), width)
++            if trace != "" {
++                let i = stills.len()
++                let path = "$trace/frame-$i.rgb48le"
++                if std.sys.Fs.exists(path) ?? true { fail problem("Use a new empty directory for diagnostic stills") }
++                trace_exposure(trace, shot.clip, picture, pose, stitcher, i, 0, true, true, lens_px)?
++                let digest = std.enc.hex_str(std.crypto.sha256(recorded.bytes))
++                std.sys.Fs.write_atomic("$trace/source-$i-0.sha256", "$digest\n") catch {
++                    std.sys.IoError { kind, .. } => fail problem("Cannot write diagnostic hash: $kind"),
++                }
++                std.sys.Fs.write_atomic(path, reduced.view_of()) catch {
++                    std.sys.IoError { kind, .. } => fail problem("Cannot write diagnostic still: $kind"),
++                }
++            }
++            stills.push(reduced)
+         }
+     }
+     stills

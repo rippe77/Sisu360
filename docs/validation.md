@@ -1535,3 +1535,46 @@ matched sequential delivery. The largest pose difference was below
 2.2 × 10⁻¹³ degrees. Compare alternate cuts and longer ungraded scenes before
 generalizing these results. Optical-flow interpolation, grading and
 sound have separate contracts.
+
+The installed Debian 13 wheel at `28369f9` repeated these comparisons
+under WSL2 with GCC 14.2 and NVCC 13.1. Both CPU projection and
+NVDEC/CUDA matched all 25 source digests and RGB48 and BGR8 images at each
+of 204 sample aims and 42 exposure groups. All 15 out-of-order requests
+per backend passed. The test read the saved Windows fork traces and
+recordings through read-only mounts in a network-disabled container.
+ProRes comparison here refers to the Windows runs.
+
+The [manual compiler matrix](https://github.com/rippe77/Sisu360/actions/runs/53173849492)
+passed at `28369f9` with Windows MSVC and clang-cl, Linux GCC and Clang,
+the sanitizer job and both CUDA compilations. The hosted jobs used
+synthetic inputs. GPU runtime checks were local.
+
+### Fine stills and four analysis views
+
+Match the fork's `Shot.stills` code path separately from a video frame.
+Use the [still comparison](../tests/reference/reframe360-9695556.md#compare-the-four-analysis-stills)
+through its contact sheet preview. The diagnostic build captures the
+unlabelled tile after developing the double-size view and dividing the
+sum of four RGB48 codes by four. Keep decoder resolution based on the
+final tile. The same decoded picture supplies each of four Sisu360 views.
+
+Windows MSVC CPU and NVDEC/CUDA matched all nine 768 × 432 stills at
+both bit depths, or 2,985,984 pixels per backend and depth. The four
+stereographic analysis angles were 0°, 90°, 180° and −90°, with −5°
+pitch, 110° FOV and world hold. Check source picture 25 on a bare
+30000/1001 fps X4 original and its matching LRV. A Panini view at 115°
+yaw on source picture 21 of an original MAX supplied the ninth still.
+Both input digests and X4 seam records matched alongside the output.
+The four X4 views reused one source picture per input. The counts
+include initial seek preroll of twelve original and six proxy track
+pictures, with no decoding during any still render. The MAX seek
+decoded 44 track pictures. Caption and JPEG rendering were outside
+the comparison.
+
+The synthetic still tests distinguish reduced codes from a one-ray
+render. They cover all four projections at both depths, box division
+with a nonzero remainder, multiple shutter views and reuse of a
+caller-owned target. The test binary built with the still diagnostic
+patch passed all 120 Blood tests. The first implementation reduces a
+developed double-size image on the host. A device reduction is a
+[separate experiment](improvement-candidates.md#reducing-fine-stills-on-the-device).

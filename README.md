@@ -357,6 +357,17 @@ squared display levels after clipping, develops the mean and quantizes once.
 `render_into`. CUDA builds also offer `render_exposure_device` in the optional
 device header.
 
+Use `frame.render_still(views)` for the fork's fine still sampling, or
+`frame.render_still_into(views, out)` with a reusable host target.
+Open the X4 source with the divisor calculated from the final still
+views. The renderer evaluates each exposure on a grid twice as wide
+and twice as high. It averages four integer RGB48 codes before optional
+BGR8 conversion. The usual dimension limits apply to the intermediate
+image. On CUDA, the first implementation downloads the double-size
+image for the integer reduction on the host. The still retains the
+frame's decoded input and existing seam state. Open at the intended
+shot boundary for a fresh single-picture seam.
+
 ### Reference shots
 
 Use the C++ `Shot` API from `<sisu360/shot.hpp>` or Python's

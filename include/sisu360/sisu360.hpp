@@ -83,6 +83,11 @@ public:
     Image render_exposure(std::span<const View> views) const;
     void render_exposure_into(std::span<const View> views, void* dst, size_t stride,
                               size_t bytes) const;
+    // Sample at double the output dimensions and box-average developed codes.
+    // The usual size limit also applies to the double-size render.
+    Image render_still(std::span<const View> views) const;
+    void render_still_into(std::span<const View> views, void* dst, size_t stride,
+                           size_t bytes) const;
 };
 // Serialize access to a source, including close. A frame retains its metadata
 // after the source closes. Copy the Source::info() result if needed beyond close.

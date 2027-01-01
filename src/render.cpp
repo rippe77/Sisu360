@@ -8,6 +8,7 @@
 #include "grid.cuh"
 #include "reduction.cuh"
 #include <algorithm>
+#include <cstring>
 #include <limits>
 #include <numbers>
 #include <optional>
@@ -597,6 +598,59 @@ void render_exposure_device(const Frame& frame, std::span<const View> views,
     exposure.add(frame, views);
 }
 #endif
+
+Image Frame::render_still(std::span<const View> views) const {
+    const auto& v = first_view(views);
+    Image result{v.width, v.height, v.bits, row_size(v), {}};
+    result.pixels.resize(result.stride * result.height);
+    render_still_into(views, result.data(), result.stride, result.pixels.size());
+    return result;
+}
+
+void Frame::render_still_into(std::span<const View> views, void* dst, size_t stride,
+                              size_t bytes) const {
+    const auto& v = first_view(views);
+    validate_target(v, dst, stride, bytes);
+
+    // Scaling the focal length and the pixel centre together gives the
+    // fork's (pixel + 0.5) / 2 - 0.5 sampling grid. The retained picture
+    // keeps the lens reduction chosen from the final output size.
+    std::vector<View> fine(views.begin(), views.end());
+    for (auto& sample : fine) {
+        require(sample.width == v.width && sample.height == v.height && sample.bits == v.bits,
+                "inconsistent still views");
+        sample.width *= 2;
+        sample.height *= 2;
+        sample.bits = 16;
+    }
+    const auto high = render_exposure(fine);
+    const int depth = v.bits / 8;
+    const auto* pixels = high.pixels.data();
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) if (v.width * v.height >= 64000)
+#endif
+    for (int y = 0; y < v.height; ++y) {
+        const auto* above = pixels + 2 * y * high.stride;
+        const auto* below = above + high.stride;
+        auto* out = static_cast<uint8_t*>(dst) + y * stride;
+        for (int x = 0; x < v.width; ++x) {
+            for (int c = 0; c < 3; ++c) {
+                uint16_t a, b, d, e;
+                const auto offset = 12 * x + 2 * c;
+                std::memcpy(&a, above + offset, 2);
+                std::memcpy(&b, above + offset + 6, 2);
+                std::memcpy(&d, below + offset, 2);
+                std::memcpy(&e, below + offset + 6, 2);
+                const auto code = uint16_t((uint32_t(a) + b + d + e) / 4);
+                if (depth == 1)
+                    *out = uint8_t((uint32_t(code) + 128) / 257);
+                else
+                    std::memcpy(out, &code, 2);
+                out += depth;
+            }
+        }
+    }
+}
 
 void pose_values(const Frame& frame, const View& view, std::span<double> values) {
     row_size(view);

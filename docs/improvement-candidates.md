@@ -47,3 +47,17 @@ Once the shot sequence is qualified, compare sequential decoding, selective seek
 **Recorded 2027-01-01. Deferred.** The reference shot visits all output indices once to determine lens resolution and the sequence of selected source pictures. It computes the views again when rendering each requested index. This retains only unique source indices rather than all shutter samples. Runtime and heap cost on long shots have not been measured.
 
 Measure open time, first-picture latency, working set and sequential or random rendering on long one-to-one, frozen and retimed sequences. If the planning pass dominates, evaluate reusing calculations within a bounded window. Keep source indices, first-view lens resolution and exact shutter behavior as acceptance checks.
+
+### Reducing fine stills on the device
+
+**Recorded 2027-01-01. Deferred.** Reference stills quantize each point on
+a grid twice as wide and twice as high, then sum four RGB48 codes and
+divide by four. The first implementation reuses the ordinary CUDA render
+and reduces on the host. A 1920 × 1080 still therefore returns about
+47.5 MiB of high-resolution BGR16 samples before reduction.
+
+Measure actual transfer, working set and latency on representative still
+batches. Try a device reduction or a tile that combines its four developed
+codes in registers. Preserve integer division, the same sensor samples,
+padding rules and exact output. Keep the current implementation as the
+comparison control.

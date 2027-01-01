@@ -19,6 +19,8 @@ follows `Light.develop` and `graded_light` in `stitch.blood`.
 The camera and time curves and exposure planning in `src/reference_curve.cpp`
 and `src/reference_plan.cpp` follow `camera_path.blood`, `shot_model.blood`,
 `shot.blood`, `shot_tools.blood` and `clip.blood`.
+The 2× still reduction in `src/render.cpp` follows `averaged_by_twos`
+in `shot.blood`.
 The matching algorithm in `src/seam.cpp`
 and `src/seam.hpp` is translated from `seam.blood` with the temporal update
 from `shot.blood`. The experimental motion solver in
