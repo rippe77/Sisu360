@@ -119,6 +119,14 @@ def test_short_forward_retime_decodes_one_gop_once(tmp_path, strips, backend):
     assert shot._decoder_counts()["seeks"] == 4
 
 
+def test_max_shot_rejects_manual_lens_profile(tmp_path, strips):
+    path = moving_chart(tmp_path, strips, "")
+    assert s.open_shot(path, spec()).frame_count == 3
+    for lens in ("bare", "guard", "nd"):
+        with pytest.raises(ValueError, match="GoPro MAX requires the auto lens profile"):
+            s.open_shot(path, spec(), lens=lens)
+
+
 @pytest.mark.parametrize("backend", [
     "cpu", pytest.param("cuda", marks=pytest.mark.skipif(
         os.getenv("SISU360_TEST_CUDA") != "1", reason="optional NVDEC and CUDA")),

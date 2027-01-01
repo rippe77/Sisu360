@@ -76,6 +76,9 @@ struct Track {
     uint64_t decoded = 0, downloads = 0, seeks = 0;
     Picture pending;
     int64_t previous = AV_NOPTS_VALUE;
+    Track() = default;
+    Track(const Track&) = delete;
+    Track& operator=(const Track&) = delete;
     ~Track() {
         av_packet_free(&packet);
         avcodec_free_context(&decoder);
@@ -83,6 +86,17 @@ struct Track {
     }
     uint64_t demux_bytes() const {
         return format && format->pb ? static_cast<uint64_t>(format->pb->bytes_read) : 0;
+    }
+    bool supports_nvdec() const {
+        const auto* codec = avcodec_find_decoder(stream->codecpar->codec_id);
+        require(codec, "no decoder");
+        for (int i = 0; const auto* config = avcodec_get_hw_config(codec, i); ++i) {
+            if (config->device_type == AV_HWDEVICE_TYPE_CUDA &&
+                config->pix_fmt == AV_PIX_FMT_CUDA &&
+                (config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX))
+                return true;
+        }
+        return false;
     }
     int inspect(const std::filesystem::path& path, int ordinal, bool headers_only = false) {
         auto filename=path.u8string();
@@ -594,6 +608,7 @@ struct Source::Impl {
             i.mode = "stitched";
             i.capabilities.emplace_back("camera");
         } else if (i.layout == "max_eac") {
+            require(!request || opt.lens == "auto", "GoPro MAX requires the auto lens profile");
             m->max_motion = validate_max(*tracks[0].format, *s, *tracks[1].stream, opt.motion,
                                          reference);
             if (!headers_only)
@@ -693,7 +708,13 @@ struct Source::Impl {
             overlap.resize(seam::count);
         }
         AVBufferRef* device=nullptr;
-        if (resident) {
+        if (opt.backend != "cpu" &&
+            !std::all_of(tracks, tracks + i.tracks, [](const Track& track) {
+                return track.supports_nvdec();
+            })) {
+            require(opt.backend == "auto", "NVDEC unavailable for video codec");
+            i.fallback = "NVDEC unavailable for video codec";
+        } else if (resident) {
 #ifdef SISU360_CUDA
             device = primary_cuda_device();
 #else
@@ -747,11 +768,13 @@ struct Source::Impl {
         if (m->info.tracks == 2 && m->info.backend == "cuda")
             second = std::async(read_track, 1);
         d->pic[0] = read_track(0);
-        if (!d->pic[0]) return {};
+        // Check both tracks even at EOF. The shorter lens may have ended
+        // cleanly while the other decoder encountered an invalid picture.
+        if (m->info.tracks == 2)
+            d->pic[1] = second.valid() ? second.get() : read_track(1);
+        if (!d->pic[0] || (m->info.tracks == 2 && !d->pic[1])) return {};
         d->pts = d->pic[0]->pts;
         if (m->info.tracks == 2) {
-            d->pic[1] = second.valid() ? second.get() : read_track(1);
-            if (!d->pic[1]) return {};
             require(av_compare_ts(d->pts, base, d->pic[1]->pts, tracks[1].stream->time_base) == 0,
                     "lens timestamp mismatch");
             if (m->front) std::swap(d->pic[0], d->pic[1]);

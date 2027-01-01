@@ -85,6 +85,13 @@ workload. See the [execution plan](2026-12-31-sisu360.md), the
    invalid X4 cell corner before switching its fallback to the reference
    sampler. Document the existing timestamp and motion-coverage rejections
    with negative tests.
+   - [x] Check both lens results at EOF, preserving the other lens's
+     decode error. Select CPU automatically when FFmpeg has no NVDEC
+     configuration for the codec. Require the auto lens profile for a
+     MAX Shot. Each case has a synthetic regression.
+   - [ ] Validate unsupported NVDEC profiles on real hardware separately
+     from FFmpeg's codec-wide capabilities. A decode-time failure currently
+     follows the same recovery contract as other decoder errors.
 5. [ ] **Port I-Log to Rec.709.** Preserve I-Log values through decoding,
    projection and lens blending. Port the fork's
    [65 × 65 × 65 RGB lookup table](https://github.com/rippe77/reframe360/blob/969555648c4b95d203faa097dd96c83dc4bc9333/src/grade.blood)

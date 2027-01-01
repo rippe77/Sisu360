@@ -1845,3 +1845,29 @@ All pictures remained exact. Isolate input reads and seam processing
 from projection before selecting a renderer optimization. This 1×
 shot already uses consecutive source frames, so it leaves retimed
 seek costs to a separate workload.
+
+### Decoder work in two 2× shots
+
+The Windows CPU and CUDA wheels each drew twelve 256 × 144 pictures
+from an approved bare X4 LRV and twelve from an approved GoPro MAX
+original. Both shots advanced two source frames per output with zero
+virtual shutter. The X4 case used World hold and stereographic
+projection. The MAX case used Camera Heading and rectilinear
+projection. The selected source, pose, RGB48 and BGR8 matched the
+pinned fork in all 48 output comparisons. Three replay requests
+per case also matched.
+
+Counts are per backend for the forward pass before replay. A seek or a
+decoded picture on either MAX track counts separately.
+
+| Input | Demux seeks | Decoded preroll | Decoded across selected span | Selected pictures | Seam updates |
+|---|---:|---:|---:|---:|---:|
+| X4 LRV | 1 | 13 | 23 | 12 | 12 |
+| MAX original | 2 | 46 | 46 | 12 | 0 |
+
+Use [the shot comparison](../tests/reference/reframe360-9695556.md#compare-nearest-frame-shots)
+with `--start 52.75 --frames 12 --advance 2 --shutter 0 --end-shutter 0
+--color-grade rec709 --replay`. Select the corresponding input and hold.
+The diagnostic reports decoder counts before replay. The synthetic GOP
+test independently checks the exact counts. Timing the retimed encoder
+path under comparable system load is a separate measurement.

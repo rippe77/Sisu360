@@ -142,6 +142,19 @@ def test_unknown_duration_stops_at_last_frame_end(sphere_path):
         assert c.seek(0).pts == 0
 
 
+def test_auto_decoder_uses_software_for_a_codec_without_nvdec(sphere_path):
+    path = encode(sphere_path, "software.mkv", "-i", sphere_path, "-c:v", "ffv1")
+    view = s.View(13, 7)
+    with s.open(path, layout="equirect") as source:
+        expected = source.next().render(view)
+    with s.open(path, layout="equirect", backend="auto") as source:
+        assert source.info.backend == "cpu"
+        assert source.info.fallback == "NVDEC unavailable for video codec"
+        np.testing.assert_array_equal(source.next().render(view), expected)
+    with pytest.raises(ValueError, match="NVDEC unavailable for video codec"):
+        s.open(path, layout="equirect", backend="nvdec")
+
+
 def test_gap_and_duplicate_timestamps(sphere_path):
     gap = encode(
         sphere_path, "gap.mkv", "-i", sphere_path, "-c:v", "ffv1",
@@ -188,6 +201,36 @@ def test_shorter_lens_with_different_time_base(sphere_path):
         assert c.next() is None
         assert c.seek_pts(3) is None and c.next() is None
         assert c.seek(2 / 25).pts == 2
+
+
+def test_first_lens_eof_preserves_second_lens_error(sphere_path):
+    if not shutil.which("ffprobe"):
+        pytest.skip("Synthetic bitstream test needs ffprobe")
+    path = encode(
+        sphere_path, "broken-pair.mp4", "-i", sphere_path, "-map", "0:v", "-map", "0:v",
+        "-filter:v:0", "crop=180:180:0:0,trim=end_frame=3", "-filter:v:1", "crop=180:180:180:0",
+        "-c:v", "mpeg4", "-g", 1, "-bf", 0, "-video_track_timescale", 25,
+    )
+    packets = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-select_streams", "v:1", "-show_entries",
+        "packet=pos,size,pts", "-of", "json", path,
+    ]))["packets"]
+    assert [int(packet["pts"]) for packet in packets] == list(range(5))
+    append_camera(path)
+    with s.open(path, lens="bare") as source:
+        assert [frame.pts for frame in iter(source.next, None)] == [0, 1, 2]
+
+    packet = packets[3]
+    pos, length = int(packet["pos"]), int(packet["size"])
+    data = bytearray(path.read_bytes())
+    data[pos + length // 2:pos + length] = bytes(length - length // 2)
+    path.write_bytes(data)
+    with s.open(path, lens="bare") as source:
+        assert [source.next().pts for _ in range(3)] == [0, 1, 2]
+        with pytest.raises((ValueError, RuntimeError), match="corrupt|decode|submit"):
+            source.next()
+        assert source.next() is None
+        assert source.seek_pts(0).pts == 0
 
 
 def test_reject_concealed_frame(sphere_path):
