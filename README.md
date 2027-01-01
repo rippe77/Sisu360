@@ -199,6 +199,16 @@ a separate instrumented diagnostic run.
 
 See the [real X4 measurements](docs/validation.md#overlapping-decoder-work-and-reusing-output).
 
+### Random access
+
+Add `--json --seek-seed 43 --seeks 30 --compare-seeks` to a benchmark run.
+The benchmark reopens the input for every request and then repeats the same
+requests on one source. It checks every selected PTS and every view's bytes
+outside the timers. The JSON `seeks.total` includes each open.
+`seeks.retained.total` measures selection and delivery.
+`seeks.retained.including_open_mean_ms` also spreads the single open across
+all requests. See [measurements and limitations](docs/validation.md#reopened-and-retained-random-seeks).
+
 ### Measuring CUDA work
 
 Pass `--backend cuda --gpu-profile --json` to `examples/bench.py` for [kernel and output event measurements](docs/validation.md#cuda-event-diagnostics), transferred bytes and projector workspace. Pool peaks include warmup and other users of that pool. NVDEC allocations are outside this measurement. Omit profiling for throughput comparisons.

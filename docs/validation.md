@@ -574,3 +574,18 @@ The two independent readers consumed 606,489,753 bytes in total per run. Shared 
 | Cubic luma | 0.075 / 0.072 | 0.156 / 0.120 | 0.044 | 19.86–20.07 |
 
 Nine positions cross each seam in opposite directions in 192 × 112 crops with the same 960 px focal length. The target's nominal 8 px standard deviation measured 8.16–8.27 px with bilinear and 7.94–8.01 px with cubic luma. This checks for splitting even when the center is correct. The near control alternates the illuminated lens to measure a deliberate 20 px disparity. A separate +1 sensor pixel offset in rear calibration raised the bilinear moving error to 4.91 px. Keep these tests separate from physical optics, occlusion handling, compensation for depth and held-out moving footage.
+
+## Reopened and retained random seeks
+
+Windows, one confirmed bare X4 standard 30000/1001 original and its LRV. Use one process per configuration, six OpenMP threads, `examples/bench.py` with `--lens bare --stabilization world --projection stereographic --analysis --width 640 --warmup 1 --frames 3 --reuse-output --seek-seed 43 --seeks 30 --compare-seeks --json`. Each sample delivers four 640 × 360 BGR8 images. The first pass opens a source per seek. The second keeps it open. Compare the selected PTS and SHA-256 of every delivered image before reusing its buffer. Neither pass times hashing or closing. The OS caches were warm. These are single diagnostic runs, with concurrent development work including builds during the CPU measurements.
+
+| Backend | Input | Reopen p50 / p95 (ms) | Retain p50 / p95 (ms) | Mean including opens, reopen / retain (ms) | Process peak MiB |
+|---|---|---:|---:|---:|---:|
+| CPU | Original | 4700.05 / 8136.22 | 4243.03 / 7349.90 | 4766.03 / 4242.03 | 633 |
+| CPU | LRV | 227.53 / 511.18 | 234.39 / 283.34 | 278.18 / 242.44 | 80 |
+| NVDEC to host | Original | 779.65 / 1276.60 | 847.60 / 1531.55 | 791.00 / 934.83 | 629 |
+| NVDEC to host | LRV | 324.08 / 342.99 | 188.43 / 214.13 | 300.18 / 193.15 | 194 |
+| CUDA | Original | 319.68 / 542.96 | 104.42 / 216.03 | 346.51 / 115.18 | 574 |
+| CUDA | LRV | 101.57 / 308.41 | 19.19 / 28.68 | 150.41 / 28.64 | 219 |
+
+Retained percentiles exclude the single open. All 180 request pairs and 720 image pairs matched within their configuration. Each pass decoded 694 original strip pictures or 347 proxy pictures. Rendering triggered zero additional decodes. Only NVDEC to host downloaded decoded pictures, one per decode. Its original run was slower with reuse. Start by reusing the CUDA source for nearby analysis requests. Check seek order, spreading and repeated runs before attributing the differences to any individual cost or introducing a frame cache. No comparison to an external renderer is implied.

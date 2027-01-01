@@ -2,6 +2,8 @@
 
 The default reproduces the original one-frame seek/warmup and 30 sequential
 requests. Cold seeks reopen the source each time without clearing OS caches.
+Use --compare-seeks to replay those requests on one source and check every
+selected PTS and image. Hashing and closing the source are outside the timers.
 Run one configuration per process for an independent peak working set.
 Use --backend cuda --gpu-profile for CUDA events per view set. This adds
 overhead, including synchronization. Re-run without profiling for throughput.
@@ -10,6 +12,7 @@ exclude non-pool allocations such as NVDEC surfaces and can be unavailable.
 Workspace peak is the largest individual projector allocation request.
 """
 import argparse
+import hashlib
 import json
 import math
 import random
@@ -67,7 +70,7 @@ def gpu_summary(samples):
     return dict(gpu_profile=profile)
 
 
-def sample(src, views, target=None, gpu_samples=None, outputs=None):
+def sample(src, views, target=None, gpu_samples=None, outputs=None, signatures=None):
     start = clock()
     frame = src.next() if target is None else src.seek(target)
     selected = clock()
@@ -95,6 +98,9 @@ def sample(src, views, target=None, gpu_samples=None, outputs=None):
         raise RuntimeError("rendering triggered another decode")
     if len(images) != len(views):
         raise RuntimeError("incomplete set of output views")
+    if signatures is not None:
+        # Check before reuse. Only compact signatures survive the call, never the pictures.
+        signatures.append((frame.pts, tuple(hashlib.sha256(image).digest() for image in images)))
     return (selected - start) * 1000, (delivered - selected) * 1000, render_decodes
 
 
@@ -104,29 +110,62 @@ def open_source(args):
                   backend=args.backend, layout=args.layout, **options)
 
 
+def retained_seeks(args, requests, outputs):
+    times = []
+    gpu_samples = [] if args.gpu_profile else None
+    start = clock()
+    with open_source(args) as src:
+        opened = (clock() - start) * 1000
+        for i, (target, expected) in enumerate(requests):
+            actual = []
+            timing = sample(src, views_at(args, i), target, gpu_samples, outputs, actual)
+            if timing is None or actual[0] != expected:
+                raise ValueError(f"retained seek {i} returned a different timestamp or image")
+            times.append(timing)
+        decoded = src.decoded
+        downloads = getattr(src, "downloads", None)
+    sought, rendered, render_decodes = np.array(times).T
+    total = summarize(sought + rendered)
+    return dict(matched=len(times), open_ms=opened, decoded=decoded,
+                decoded_frame_downloads=downloads, render_decodes=int(render_decodes.sum()),
+                seek=summarize(sought), render=summarize(rendered), total=total,
+                including_open_mean_ms=total["mean_ms"] + opened / len(times),
+                **gpu_summary(gpu_samples))
+
+
 def cold_seeks(args, duration, outputs=None):
     if not math.isfinite(duration) or duration <= 0:
         raise ValueError("random seeks require known source duration")
     rng = random.Random(args.seek_seed)
     times = []
+    signatures = [] if args.compare_seeks else None
+    targets = [rng.random() * duration for _ in range(args.seeks)]
     gpu_samples = [] if args.gpu_profile else None
     decoded = 0
-    for i in range(args.seeks):
-        target = rng.random() * duration
+    downloads = 0
+    for i, target in enumerate(targets):
         views = views_at(args, i)
         start = clock()
         with open_source(args) as src:
             opened = (clock() - start) * 1000
-            timing = sample(src, views, target, gpu_samples, outputs)
+            timing = sample(src, views, target, gpu_samples, outputs, signatures)
             if timing is None:
                 raise ValueError("random seek returned no frame within source duration")
             times.append((opened, *timing))
             decoded += src.decoded
+            transferred = getattr(src, "downloads", None)
+            if downloads is None or transferred is None:
+                downloads = None
+            else:
+                downloads += transferred
     opened, sought, rendered, render_decodes = np.array(times).T
-    return dict(count=len(times), seed=args.seek_seed, decoded=decoded,
-                render_decodes=int(render_decodes.sum()),
-                open=summarize(opened), seek=summarize(sought), render=summarize(rendered),
-                total=summarize(opened + sought + rendered), **gpu_summary(gpu_samples))
+    result = dict(count=len(times), seed=args.seek_seed, decoded=decoded,
+                  decoded_frame_downloads=downloads, render_decodes=int(render_decodes.sum()),
+                  open=summarize(opened), seek=summarize(sought), render=summarize(rendered),
+                  total=summarize(opened + sought + rendered), **gpu_summary(gpu_samples))
+    if signatures is not None:
+        result["retained"] = retained_seeks(args, zip(targets, signatures, strict=True), outputs)
+    return result
 
 
 def benchmark(args):
@@ -208,6 +247,8 @@ def main():
     p.add_argument("--pattern", choices=("fixed", "moving"), default="fixed",
                    help="moving adds one degree of yaw per request")
     p.add_argument("--seek-seed", type=int, help="also measure seeded cold random seeks")
+    p.add_argument("--compare-seeks", action="store_true",
+                   help="repeat the same seeks on one open source and verify timestamps and images")
     p.add_argument("--seeks", type=int, help="cold seeks per run (default 30 with --seek-seed)")
     p.add_argument("--json", action="store_true")
     args = p.parse_args()
@@ -219,6 +260,8 @@ def main():
         p.error("--gpu-profile requires a CUDA-enabled package with profiling support")
     if args.frames < 1 or args.views < 1 or args.width < 2 or args.warmup < 0:
         p.error("frames and views must be positive, width >= 2 and warmup >= 0")
+    if args.compare_seeks and args.seek_seed is None:
+        p.error("--compare-seeks requires --seek-seed")
     if args.seeks is not None and (args.seek_seed is None or args.seeks < 1):
         p.error("--seeks requires --seek-seed and a positive count")
     args.seeks = args.seeks or 30

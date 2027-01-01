@@ -66,6 +66,53 @@ def test_moving_and_cold_seeks(command):
         assert seeks[stage]["p95_ms"] >= seeks[stage]["p50_ms"] > 0
 
 
+@pytest.mark.parametrize("extra", [[], ["--reuse-output", "--bits", "16"]])
+def test_compare_seeks(command, extra):
+    results = stats(command, "--analysis", "--frames", "2", "--seek-seed", "43",
+                    "--seeks", "8", "--compare-seeks", *extra)
+    cold = results["seeks"]
+    kept = cold["retained"]
+    assert kept["matched"] == cold["count"] == 8
+    assert kept["open_ms"] > 0 and kept["decoded"] == cold["decoded"]
+    assert kept["render_decodes"] == kept["decoded_frame_downloads"] == 0
+    assert kept["total"]["mean_ms"] == pytest.approx(
+        kept["seek"]["mean_ms"] + kept["render"]["mean_ms"])
+    assert kept["including_open_mean_ms"] == pytest.approx(
+        kept["total"]["mean_ms"] + kept["open_ms"] / 8)
+
+
+@pytest.mark.parametrize("mismatch", ["pts", "pixels"])
+def test_seek_comparison_rejects_mismatches(monkeypatch, mismatch):
+    import numpy as np
+    from contextlib import nullcontext
+
+    calls = []
+
+    def open_source(*args, **kwargs):
+        requests = []
+        calls.append(requests)
+
+        def seek(t):
+            requests.append(t)
+            changed = len(requests) > 1
+            image = np.zeros((1, 1, 3), dtype=np.uint8)
+            return SimpleNamespace(
+                pts=int(changed and mismatch == "pts"),
+                render_views=lambda views: [image, image + int(changed and mismatch == "pixels")],
+            )
+
+        return nullcontext(SimpleNamespace(seek=seek, decoded=0, downloads=0))
+
+    monkeypatch.setattr("sisu360.open", open_source)
+    args = SimpleNamespace(backend="cpu", original="", proxy="", layout="auto", lens="auto",
+                           seek_seed=3, seeks=2, pattern="fixed", width=1, height=1,
+                           yaw=[0, 90], fov=90, pitch=0, projection="rectilinear",
+                           stabilization="camera", bits=8, gpu_profile=False, compare_seeks=True)
+    with pytest.raises(ValueError, match="retained seek"):
+        runpy.run_path(str(BENCH))["cold_seeks"](args, 1)
+    assert len(calls) == 3 and calls[-1] == calls[0] + calls[1]
+
+
 def test_analysis_and_partial_sample(command):
     result = stats(command, "--analysis", "--frames", "10")
     assert result["views"] == 4 and result["frames"] == 4
@@ -152,9 +199,11 @@ def test_gpu_profile(tmp_path, dual):
         cmd.append("--reuse-output")
     result = stats(cmd, "--gpu-profile", "--backend", "cuda", "--frames", "3", "--warmup", "1",
                    "--analysis", "--pattern", "moving", "--width", "99", "--bits", "16",
-                   "--seek-seed", "77", "--seeks", "2")
+                   "--seek-seed", "77", "--seeks", "2", "--compare-seeks")
     assert result["decoded_frame_downloads"] == 0
-    for series, count in ((result, 3), (result["seeks"], 2)):
+    kept = result["seeks"]["retained"]
+    assert kept["matched"] == 2 and kept["decoded_frame_downloads"] == 0
+    for series, count in ((result, 3), (result["seeks"], 2), (kept, 2)):
         p = series["gpu_profile"]
         assert p["kernel"]["p50_ms"] > 0 and p["output"]["p50_ms"] > 0
         assert (p["lens_flag"]["p50_ms"] > 0) == dual
@@ -192,7 +241,8 @@ def test_rejects_repeated_decoding():
         sample(source, [0, 90])
 
 
-@pytest.mark.parametrize("option", [("--warmup", "5"), ("--frames", "0"), ("--views", "0")])
+@pytest.mark.parametrize("option", [("--warmup", "5"), ("--frames", "0"), ("--views", "0"),
+                                     ("--compare-seeks",)])
 def test_empty_measurement_rejected(command, option):
     run = subprocess.run([*command, *option, "--json"], capture_output=True, text=True)
     assert run.returncode != 0 and not run.stdout
