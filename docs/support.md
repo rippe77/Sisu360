@@ -43,6 +43,16 @@ the X4 pairs and two MAX originals compared with Windows reference traces.
 This covers the same physical host under WSL. Native Linux hardware and
 other combinations need separate evidence.
 
+The [nearest-frame shot checks](validation.md#reference-shot-timing-and-delivered-images)
+also cover fractional starts, variable shutter, repeated source pictures
+and speed-up on X4 originals, matching LRVs and original MAX inputs.
+Windows and WSL2 Linux matched the pre-encoder output at both bit depths.
+Windows also matched the decoded ProRes frames. The
+[fine still and analysis checks](validation.md#fine-stills-and-four-analysis-views)
+use the fork's contact sheet path on a separate set of output views.
+The shot fallback uses nearest source pictures for rate conversion.
+Optical-flow interpolation, grading and sound are outside this evidence.
+
 ## Motion coverage
 
 Windows recheck with the FFmpeg 9.1 SDK on the same approved set. Full sensor inspection accepted all 88 bare X4 originals, 71 matching 30000/1001 proxies and 12 matching 24/1 proxies. All five mismatched proxies still failed. For the accepted inputs the reported count times the frame period agreed with the stream duration within 10 microseconds. The two known damaged tails remain excluded from complete picture claims.

@@ -43,12 +43,16 @@ def shot_settings(args, path, source_rate, bits):
     time = [(0, args.source_bounds[0]), (end, args.source_bounds[1])]
     if args.freeze:
         time.insert(1, (args.freeze, args.source_bounds[0]))
-    keys = dict(source_time_s=time, yaw_deg=[(0, args.yaw), (end, args.end_yaw)],
-                pitch_deg=[(0, args.pitch), (end, args.end_pitch)],
-                horizontal_fov_deg=[(0, args.fov), (end, args.end_fov)],
-                virtual_shutter_angle_deg=[(0, args.shutter), (end, args.end_shutter)])
+    knots = [(0, args.yaw, args.pitch, getattr(args, "roll", 0), args.fov),
+             *getattr(args, "interior_key", []),
+             (end, args.end_yaw, args.end_pitch, getattr(args, "end_roll", 0), args.end_fov)]
+    require(all(a[0] < b[0] for a, b in zip(knots, knots[1:])),
+            "interior keys must increase between the first and last frame")
+    keys = {name: [(v[0], v[i]) for v in knots]
+            for i, name in enumerate(("yaw_deg", "pitch_deg", "roll_deg", "horizontal_fov_deg"), 1)}
+    keys.update(source_time_s=time, virtual_shutter_angle_deg=[(0, args.shutter), (end, args.end_shutter)])
     for name, points in keys.items():
-        ease = args.ease if name in ("yaw_deg", "pitch_deg", "horizontal_fov_deg") else "linear"
+        ease = "linear" if name in ("source_time_s", "virtual_shutter_angle_deg") else args.ease
         setattr(spec, name, [s.ShotKey(i, v, ease) for i, v in points])
         payload[name] = [dict(frame=i, value=v, ease=ease) for i, v in points]
     return spec, payload
@@ -238,8 +242,11 @@ def main():
                         default="camera_heading")
     parser.add_argument("--projection", choices=PROJECTIONS, default="rectilinear")
     parser.add_argument("--ease", choices=("linear", "smooth"), default="linear")
+    parser.add_argument("--interior-key", type=float, nargs=5, action="append", default=[],
+                        metavar=("FRAME", "YAW", "PITCH", "ROLL", "FOV"))
     for option, default in (("fov", 75), ("end-fov", 90), ("yaw", 68), ("end-yaw", 116),
-                            ("pitch", -3), ("end-pitch", 7), ("shutter", 180), ("end-shutter", 180)):
+                            ("pitch", -3), ("end-pitch", 7), ("roll", 0), ("end-roll", 0),
+                            ("shutter", 180), ("end-shutter", 180)):
         parser.add_argument(f"--{option}", type=float, default=default)
     parser.add_argument("--replay", action="store_true")
     parser.add_argument("--check-export", action="store_true")

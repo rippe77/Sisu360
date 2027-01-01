@@ -1578,3 +1578,75 @@ caller-owned target. The test binary built with the still diagnostic
 patch passed all 120 Blood tests. The first implementation reduces a
 developed double-size image on the host. A device reduction is a
 [separate experiment](improvement-candidates.md#reducing-fine-stills-on-the-device).
+
+The installed Debian 13 wheel at `84ca8f8` also matched all nine
+stills on CPU and CUDA under WSL2. It read the original recordings,
+matching LRV and saved still traces through read-only mounts. Both
+depths, actual input hashes, poses, seam records and the one-picture
+reuse check matched. The reference JPEG outputs were not compared.
+
+### Fresh shot windows at 640 × 360
+
+Repeat the live comparison on three windows outside the first shot set.
+Render five frames for each, verify all selected input digests before
+comparing RGB48 and BGR8, and repeat three positions out of order.
+Use ungraded video and verify the decoded ProRes sequence independently.
+
+| Input | Start in source frames | View and playback | Views | Exposure groups |
+|---|---:|---|---:|---:|
+| Bare X4 original, 30000/1001 fps | 612.5 | 1× FPV with the default 180° shutter, smooth rectilinear FOV 70°–130°, pitch 65°–112° and yaw 165° to −90° | 131 | 5 |
+| X4 LRV, 24 fps | 190.5 | 2× in camera coordinates, fisheye FOV 71°–200°, yaw −120° to 270° and shutter 360° to 180° | 292 | 8 |
+| GoPro MAX original | 37.5 | 2× world Panini, FOV 86°–159°, yaw 165° to −138° and shutter 360° to 180° | 148 | 8 |
+
+Each Windows backend matched 15 output pictures, 3,456,000 pixels at
+each depth, every ordered shutter view and all decoded ProRes frames.
+All nine out-of-order results were exact. The X4 timing and seam
+checks passed for 13 exposure groups. This adds coverage for rapid aim
+changes, pitch through vertical, explicit long turns and unwrapped yaw.
+
+In the fisheye speed-up, the ordered shutter plan used 64, 64, 64, 64
+and 36 views. The proof therefore includes the reference's adaptive
+sample cap on real footage.
+
+A separate CMake application linked the installed Windows library via
+`find_package(Sisu360)`. It used the public C++ shot header, rendered a
+variable aim in World hold, replayed an earlier output index, then used
+the frame still API on the same authorized X4 original. Its pixel
+buffer checks passed alongside the independent installation tests
+with and without OpenCV.
+
+### Fractional camera keys at 1080p
+
+Use a fresh window in the 30000/1001 fps bare X4 original from the
+vertical FPV check. Start at source position 127.5 and advance at 1×.
+Request five 1920 × 1080 views in camera heading and rectilinear
+projection. The smooth aim spans yaw 175° to −179°, pitch −5° to −2°,
+roll 0° to 3° and horizontal FOV 105° to 109°. The interior frames and
+their yaw, pitch, roll and FOV values are
+`(1.125, 177, -4.5, 0.8, 106)` and `(2.75, 179.1, -3, 2, 108)`.
+These positions reproduce the fractional key units used by the
+consumer's camera curves.
+
+Repeat with 0° and 180° shutter. The first shot used five views and
+the second used twenty. Both Windows backends reproduced all ten
+frames and decoded ProRes pictures, or 20,736,000 exact pixels per
+bit depth. All input digests, poses, X4 timing and seam values matched.
+Six out-of-order results per backend matched sequential rendering.
+
+Across the initial and fresh Windows shot checks, each backend matched
+50 output pictures at both bit depths and after ProRes export. This
+covers 800 shutter views, 73 exposure groups and 30 out-of-order
+requests per backend. The WSL2 results above cover the first 25 shot
+pictures and nine stills before encoding.
+
+The full Windows Python suites for the still checkpoint passed 529
+CPU tests and 549 CUDA tests, with 31 and 11 optional skips respectively.
+Both standalone install checks passed. CTest passed nine CPU and twelve
+CUDA tests, including the synthetic device target and reuse of a caller's
+CUDA context.
+
+The [manual still checkpoint matrix](https://github.com/rippe77/Sisu360/actions/runs/53175294186)
+passed at `84ca8f8` with MSVC, clang-cl, GCC, Clang, sanitizer tests
+and Windows and Linux CUDA compilation. The hosted jobs used
+synthetic inputs. Local Windows and WSL2 runs supplied GPU runtime
+evidence.
