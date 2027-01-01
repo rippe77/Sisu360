@@ -8,6 +8,7 @@ import sys
 
 import pytest
 
+from fixtures_h264 import software_encoder
 from sphere import sphere
 
 
@@ -44,9 +45,22 @@ def encoder():
         pytest.skip("Video diagnostic needs FFmpeg tools")
     if os.environ.get("SISU360_TEST_NVENC") == "1":
         return "h264_nvenc"
-    if b"libx264" not in subprocess.check_output(["ffmpeg", "-v", "error", "-encoders"]):
-        pytest.skip("Software H.264 diagnostic needs libx264")
-    return "libx264"
+    return software_encoder()
+
+
+def test_openh264_command(tmp_path, monkeypatch):
+    from fractions import Fraction
+    from types import SimpleNamespace
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "examples"))
+    import video_bench as video
+
+    args = SimpleNamespace(encoder="libopenh264", width=1920, height=1080,
+                           rate=Fraction(30000, 1001))
+    command = video.command(tmp_path / "clip.mp4", args)
+    assert "-crf" not in command and "-preset" not in command
+    assert command[command.index("-allow_skip_frames") + 1] == "0"
+    assert command[command.index("-rc_mode") + 1] == "bitrate"
+    assert int(command[command.index("-b:v") + 1]) > 0
 
 
 def test_reject_concealed_output(tmp_path, monkeypatch):

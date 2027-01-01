@@ -93,11 +93,15 @@ def encoded_difference(path, reference, args):
 
 def command(path, args):
     hardware = args.encoder == "h264_nvenc"
-    tuning = (["-preset", "p6", "-tune", "hq", "-rc", "vbr", "-cq", "18", "-b:v", "0"]
-              if hardware else ["-preset", "fast", "-crf", "18"])
     limit = int(args.width * args.height * args.rate * (48 if hardware else 35) / 100)
-    if not hardware:
-        tuning.extend(["-bufsize", str(2 * limit)])
+    if hardware:
+        tuning = ["-preset", "p6", "-tune", "hq", "-rc", "vbr", "-cq", "18", "-b:v", "0"]
+    elif args.encoder == "libopenh264":
+        # OpenH264 has no CRF mode. Keep every input instant even under rate pressure.
+        tuning = ["-profile:v", "high", "-rc_mode", "bitrate", "-b:v", str(limit),
+                  "-allow_skip_frames", "0"]
+    else:
+        tuning = ["-preset", "fast", "-crf", "18", "-bufsize", str(2 * limit)]
     return [
         "ffmpeg", "-v", "error", "-nostdin", "-f", "rawvideo", "-pix_fmt", "bgr48le",
         "-s", f"{args.width}x{args.height}", "-r", str(args.rate), "-i", "pipe:0",
@@ -186,7 +190,8 @@ def main():
     parser.add_argument("--layout", choices=("insta", "equirect", "max_eac"), default="insta")
     parser.add_argument("--lens", choices=("bare", "guard", "nd"))
     parser.add_argument("--backend", choices=("cpu", "nvdec", "cuda"), default="cpu")
-    parser.add_argument("--encoder", choices=("libx264", "h264_nvenc"), default="libx264")
+    parser.add_argument("--encoder", choices=("libx264", "libopenh264", "h264_nvenc"),
+                        default="libx264")
     parser.add_argument("--rate", type=Fraction, required=True)
     parser.add_argument("--frames", type=int, required=True)
     parser.add_argument("--start-pts", type=int, required=True)

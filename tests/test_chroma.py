@@ -9,6 +9,7 @@ import pytest
 import sisu360 as s
 
 from fixtures_camera import append_camera
+from fixtures_h264 import fixture_encoder
 
 
 def sensor(path):
@@ -52,10 +53,7 @@ def test_y4m_location(tmp_path, fmt, dx):
 def encoded(tmp_path_factory):
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         pytest.skip("Synthetic H.264 requires FFmpeg and FFprobe")
-    encoders = subprocess.check_output(["ffmpeg", "-v", "error", "-encoders"])
-    codec = os.getenv("SISU360_TEST_ENCODER") or ("libx264" if b"libx264 " in encoders else "libopenh264")
-    if codec.encode() not in encoders:
-        pytest.skip("Synthetic chroma test needs a software H.264 encoder")
+    codec = fixture_encoder()
     path = tmp_path_factory.mktemp("chroma") / "source.mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p",
                     "-video_size", "256x128", "-i", "-", "-frames:v", "1",

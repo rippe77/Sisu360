@@ -1013,3 +1013,20 @@ Use the Windows CUDA wheel from the [four-ray check](#cross-platform-checks-for-
 The original averaged 30.58% outside the process over the entire run and the LRV averaged 20.05%. The two passes on the original with random access differed by nearly 13 percentage points. The LRV sequential interval lasted only 0.31 seconds. Treat it as a short sample. Background work included concurrent development on the host. Aggregate counters cannot attribute a spike to a specific VM. Keep this single run as a monitoring check. Use repeated comparisons under matched load for performance decisions.
 
 Sequential runs decoded 660 and 330 pictures including warmup. Each random pass decoded 694 and 347 respectively. No rendering step triggered a decode or full-picture download. All boundary samples contributed to the overall extrema. The earlier diagnostic missed a 30% GPU reading on the LRV when polling alone saw at most 13%. Tests now check that the full report includes the samples at pass boundaries.
+
+## CPU encoding at similar file sizes
+
+Isolate CPU encoding on Windows with both encoders in one FFmpeg 9.1 executable (`n9.1-70-g8012bd6348`, GPL build). Use the same 120-frame original and stereographic pan as [the three-way video trial](#three-way-video-only-delivery-with-load-sampling). Render once per series with the CUDA package at `f765716`, single bilinear sampling and BGR16. Convert through the video benchmark's BT.709 limited-range filter to a temporary 1920 × 1080 YUV420P file. Encode those same bytes at 30000/1001. Delete local intermediates after each series. Exclude source decode, projection and color conversion from these times.
+
+Request `-threads 2 -profile:v high -g 60 -movflags +faststart`. Use `-rc_mode bitrate -allow_skip_frames 0` for libopenh264 and select the listed preset for libx264. Use single-pass bitrate targets and allow the encoder to choose picture types. Keep scene changes and encoder defaults otherwise. The initial 8 Mbit/s targets delivered 7.979 Mbit/s for OpenH264 and 8.762 Mbit/s for x264 fast. Adjust target rates to compare similar final file sizes on this short sample. This experiment uses different rate control from the default CRF and capped export diagnostics.
+
+| Encoder | Target bit/s | MP4 Mbit/s | Median wall s | Range s | Runs | PSNR dB | SSIM |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| libopenh264 | 8784919 | 8.761 | 1.557 | 1.499–1.817 | 7 | 38.685 | 0.950821 |
+| libx264 fast | 8000000 | 8.762 | 10.088 | 9.847–10.481 | 3 | 38.394 | 0.952131 |
+| libx264 veryfast | 8000000 | 8.757 | 2.564 | 2.166–2.871 | 3 | 38.202 | 0.950885 |
+| libx264 ultrafast | 8349411 | 8.763 | 0.462 | 0.454–0.479 | 3 | 36.358 | 0.929625 |
+
+Time the encoder command through exit, including raw input, MP4 writing and startup. Verify decoded timestamps, frame count and format separately after every encode. Score one output per setting against its raw input with the FFmpeg PSNR average and SSIM All filters. The OpenH264 row includes the two additional control pairs from the faster preset checks. OpenH264 scores repeated across the three scored outputs. Whole-system CPU consumption during the timed commands ranged from 19.9% to 48.9%, including the encoder and unrelated work. Available memory stayed above 6.7 GiB. Keep wall times provisional.
+
+OpenH264 was quicker than x264 fast and veryfast on this sample. The best PSNR and best SSIM occurred with different encoders. Ultrafast finished quickest with a lower score on both metrics. Repeat on longer scenes with motion, low light and fine texture and check perceptual quality before choosing any production encoder. The Windows SDK now exercises CPU video verification with OpenH264. Keep the existing default and the matched NVENC comparison unchanged.

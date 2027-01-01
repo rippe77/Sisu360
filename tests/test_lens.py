@@ -8,6 +8,7 @@ import pytest
 import sisu360 as s
 
 from fixtures_camera import append_camera
+from fixtures_h264 import fixture_encoder
 
 
 def lens(focal=48, mirror=1, cx=64, cy=64):
@@ -94,7 +95,7 @@ def test_pole_and_missing_rows(tmp_path, pitch):
 @pytest.mark.skipif(os.getenv("SISU360_TEST_CUDA") != "1", reason="optional NVDEC and CUDA")
 def test_concurrent_cuda_coverage(tmp_path):
     path = tmp_path / "synthetic.mp4"
-    encoder = os.getenv("SISU360_TEST_ENCODER", "libx264")
+    encoder = fixture_encoder()
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=256x128:r=25",
                     "-frames:v", "3", "-c:v", encoder, "-pix_fmt", "yuv420p", str(path)],
                    check=True)

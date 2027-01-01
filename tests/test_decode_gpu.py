@@ -9,13 +9,14 @@ import pytest
 import sisu360 as s
 
 from fixtures_camera import append_camera
+from fixtures_h264 import fixture_encoder
 
 
 pytestmark = pytest.mark.skipif(os.getenv("SISU360_TEST_CUDA") != "1", reason="optional NVDEC and CUDA")
 
 
 def make_pair(path, shifted=False):
-    encoder = os.getenv("SISU360_TEST_ENCODER", "libx264")
+    encoder = fixture_encoder()
     rear = "crop=256:256:256:0"
     if shifted:
         rear += ",setpts='PTS+gte(N,2)'"
