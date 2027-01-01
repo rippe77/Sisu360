@@ -199,6 +199,37 @@ def test_reframe_cells(tmp_path, strips, backend):
             _, expected = probe(1, .999, .5, False) if side < 0 else probe(2, .001, .5, False)
             np.testing.assert_allclose(frame.render(view)[0, 0], expected, atol=.51, rtol=0)
 
+        # These cameras place samples on an EAC edge. The pinned fork
+        # preserves written turns and evaluates the quaternion at that
+        # angle. Reducing the angle modulo 360 swaps the face at the tie.
+        for yaw, face, across in ((45, 2, .001), (405, 1, .999)):
+            view = s.View(32, 32, yaw=yaw, roll=45, fov=90, interpolation="reframe")
+            _, expected = probe(face, across, .5, False)
+            image = frame.render(view)
+            np.testing.assert_allclose(image[15, 15], expected, atol=.51, rtol=0)
+        edge = s.View(32, 32, yaw=180, fov=91.81876089839828, interpolation="reframe")
+        _, expected = probe(2, .999, .5, False)
+        np.testing.assert_allclose(frame.render(edge)[15, 0], expected, atol=.51, rtol=0)
+
+        # The diagnostic fork reaches exactly five pixels per degree
+        # here. The threshold itself uses cells, the wider view does not.
+        def panini(fov):
+            return frame.render(s.View(720, 360, yaw=70, pitch=14, roll=-31, fov=fov,
+                                       projection="panini", interpolation="reframe", bits=16))
+
+        threshold = 128.56763054136823
+        at_limit = panini(threshold)
+        np.testing.assert_array_equal(at_limit, panini(threshold - 1.e-10))
+        assert not np.array_equal(at_limit, panini(threshold + 1.e-10))
+
+        # At this pole a diagonal coincides with the right/back edge.
+        # Even a one-bit difference in the angular functions can swap faces.
+        pole = frame.render(s.View(710, 438, yaw=-135, pitch=-90, roll=45, fov=168,
+                                   projection="panini", interpolation="reframe"))
+        for y, x in [(385, 188), (397, 176), (382, 191)]:
+            _, expected = probe(4, .001, .001, False)
+            np.testing.assert_allclose(pole[y, x], expected, atol=.51, rtol=0)
+
         # Across the duplicated 64 columns, interpolate the unsplit local
         # coordinate first, then mix the two copies using that coordinate.
         for width in (251, 511):

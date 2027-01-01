@@ -2,6 +2,7 @@
 #pragma once
 #include "math.hpp"
 #include "reference_sampling.cuh"
+#include "reference_view.cuh"
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -281,9 +282,7 @@ S360_HD inline FacePoint eac_point(Vector3<T> p) {
 S360_HD inline FacePoint reference_eac(const Job& j, int x, int y) {
     // Keep both the face decision and the inverse EAC projection in double
     // precision. Even an interior/boundary filter decision can change here.
-    const auto p =
-        ray(j, (2 * x + 1 - j.width) * j.precise_scale, (2 * y + 1 - j.height) * j.precise_scale);
-    return eac_point(j.precise_view * p);
+    return eac_point(j.image_from_world * reference::direction(j, x, y));
 }
 S360_HD inline Vec sample_eac(const Job& j, FacePoint p) {
     const auto& s = j.surface[p.track];

@@ -1,6 +1,7 @@
 // Port of reframe360 orientation.blood, max_orientation.blood, geometry.blood and clip.blood
 // (joshp123, MIT, rippe77 fork 9695556). See THIRD_PARTY_NOTICES.md.
 #include "reference_orientation.hpp"
+#include "reference_trig.cuh"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -322,6 +323,21 @@ double nearest_turn(double angle, double reference) {
     return angle - turn * std::round((angle - reference) / turn);
 }
 } // namespace
+
+Mat64 reference_aim(double yaw, double pitch, double roll) {
+    const auto half = [](double degrees) {
+        const double angle = degrees * std::numbers::pi / 180 * .5;
+        check(std::isfinite(angle), "invalid reference angle");
+        return angle;
+    };
+    const auto y = reference::camera_sincos(half(yaw));
+    const auto p = reference::camera_sincos(half(pitch));
+    const auto r = reference::camera_sincos(half(roll));
+    const Q horizontal{y.cos, 0, y.sin, 0};
+    const Q vertical{p.cos, p.sin, 0, 0};
+    const Q bank{r.cos, 0, 0, r.sin};
+    return after(after(horizontal, vertical), bank).matrix64();
+}
 
 ReferenceOrientation::ReferenceOrientation(std::span<const MotionSample> samples,
                                            double first_exposure_s) {

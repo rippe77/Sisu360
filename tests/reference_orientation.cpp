@@ -1,6 +1,7 @@
 // Includes cases adapted from reframe360 orientation_tests.blood and max_tests.blood
 // (joshp123, MIT, rippe77 fork 9695556). See THIRD_PARTY_NOTICES.md.
 #include "reference_orientation.hpp"
+#include "reference_trig.cuh"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -270,6 +271,27 @@ void fpv() {
     }
 }
 
+void camera_angles() {
+    using namespace sisu360::reference;
+    // Pinned double precision values trigger different face and grid choices
+    // in the MAX chart. Also exercise the full domain used for camera rays.
+    const double focal = 197.13372138218176;
+    if (camera_sincos(1.1219642322172476).cos != .43391360064979556 ||
+        2 * camera_atan2(-178.5, 2 * focal) != -.8502576461365694)
+        throw std::runtime_error("reference projection rounding");
+    for (int i = -1024; i <= 1024; ++i) {
+        const double a = i * (pi64 / 128);
+        const auto wave = camera_sincos(a);
+        if (!(std::abs(wave.sin - std::sin(a)) < 5.e-16 &&
+              std::abs(wave.cos - std::cos(a)) < 5.e-16 &&
+              std::abs(camera_atan2(a, 2) - std::atan2(a, 2)) < 5.e-16))
+            throw std::runtime_error("camera angle outside numerical tolerance");
+    }
+    if (!std::signbit(camera_atan2(-0., 1)) || !std::signbit(camera_sincos(-0.).sin))
+        throw std::runtime_error("lost signed zero");
+    reject([] { reference_aim(std::numeric_limits<double>::max(), 0, 0); });
+}
+
 void invalid() {
     MotionSample samples[] = {{0, {}, up}, {.01, {}, up}};
     const ReferenceOrientation track(samples, 0);
@@ -298,6 +320,7 @@ int main() try {
     max_gravity();
     max_follow();
     fpv();
+    camera_angles();
     invalid();
     std::cout << "synthetic reference motion passed\n";
 } catch (const std::exception& e) {

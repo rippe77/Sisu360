@@ -1,5 +1,6 @@
 #include "detail.hpp"
 #include "motion.hpp"
+#include "reference_orientation.hpp"
 #include "max.hpp"
 #include "output.hpp"
 #include "grid.cuh"
@@ -105,8 +106,10 @@ double reference_focal(const View& v, int projection) {
         return w / std::tan(half);
     case 1:
         return w / (2 * std::tan(half * .5));
-    case 2:
-        return w / (2 * std::sin(half) / (1 + std::cos(half)));
+    case 2: {
+        const auto angle = reference::camera_sincos(half);
+        return w / (2 * angle.sin / (1 + angle.cos));
+    }
     default:
         return w / half;
     }
@@ -123,16 +126,6 @@ double wrapped_degrees(double degrees) {
 
 float radians(double degrees) {
     return static_cast<float>(wrapped_degrees(degrees)) * rad;
-}
-
-Mat64 precise_aim(const View& v) {
-    const double y = wrapped_degrees(v.yaw) * pi64 / 360;
-    const double p = wrapped_degrees(v.pitch) * pi64 / 360;
-    const double r = wrapped_degrees(v.roll) * pi64 / 360;
-    const MotionQuaternion yaw{std::cos(y), 0, std::sin(y), 0};
-    const MotionQuaternion pitch{std::cos(p), std::sin(p), 0, 0};
-    const MotionQuaternion roll{std::cos(r), 0, 0, std::sin(r)};
-    return (yaw * pitch * roll).matrix64();
 }
 
 // A job may refer to this view's immutable X4 row table. Keep its storage
@@ -165,14 +158,9 @@ PreparedView::PreparedView(const FrameData& data, const View& v, bool uncorrecte
     if (j.cells) {
         require(j.layout == 2 || (data.corrections && info.height / info.reframe_divisor >= 10),
                 "reframe interpolation requires MAX EAC or a reframe seam");
-        const double half_angle = v.fov * pi64 / 360;
-        const bool wide = j.projection == 1 || j.projection == 2;
-        j.precise_scale =
-            (j.projection == 3 ? half_angle : std::tan(wide ? half_angle / 2 : half_angle)) /
-            v.width;
-        j.precise_view = precise_aim(v);
-        const double focal = (wide ? .25 : .5) / j.precise_scale;
-        j.small = j.layout == 2 && focal * pi64 / 180 < 5;
+        j.focal = reference_focal(v, j.projection);
+        j.precise_view = reference_aim(v.yaw, v.pitch, v.roll);
+        j.small = j.layout == 2 && j.focal * pi64 / 180 < 5;
         if (j.layout == 1)
             j.optics = &optics.emplace();
     }
@@ -191,8 +179,7 @@ PreparedView::PreparedView(const FrameData& data, const View& v, bool uncorrecte
         if (data.meta->max_motion) {
             // Stitched in-camera. A single projection applies to all faces.
             if (j.cells)
-                j.precise_view =
-                    data.meta->max_motion->world_to_image64(data.pts, hold) * j.precise_view;
+                j.image_from_world = data.meta->max_motion->world_to_image64(data.pts, hold);
             else
                 j.view = data.meta->max_motion->world_to_image(data.pts, hold) * j.view;
         } else {
@@ -475,7 +462,7 @@ void pose_values(const Frame& frame, const View& view, std::span<double> values)
             if (j.optics && j.rolling)
                 p = j.optics->pose[side][row] * j.precise_view;
             else if (j.cells)
-                p = j.precise_view;
+                p = j.image_from_world * j.precise_view;
             else
                 p = (j.rolling ? j.pose[side][row] * j.view : j.view).as<double>();
             // Row-major camera-from-view matrices, including the virtual aim.

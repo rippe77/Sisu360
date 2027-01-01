@@ -18,6 +18,11 @@ target_include_directories(sisu360 PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR
 set_target_properties(sisu360 PROPERTIES POSITION_INDEPENDENT_CODE ON)
 find_package(Threads REQUIRED)
 target_link_libraries(sisu360 PRIVATE Sisu360FFmpeg Threads::Threads)
+# Compensated arithmetic in the reference camera needs separate rounding.
+if(NOT MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
+  set_source_files_properties(src/render.cpp src/reference_orientation.cpp PROPERTIES
+    COMPILE_OPTIONS "-ffp-contract=off")
+endif()
 if(SISU360_CUDA)
   enable_language(CUDA)
   find_package(CUDAToolkit REQUIRED)

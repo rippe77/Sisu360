@@ -6,11 +6,6 @@
 namespace sisu360::grid {
 inline constexpr int size = 8;
 
-S360_HD inline Vec64 direction(const Job& j, int x, int y) {
-    return j.precise_view * ray(j, (2 * x + 1 - j.width) * j.precise_scale,
-                                (2 * y + 1 - j.height) * j.precise_scale);
-}
-
 struct Corner {
     LensPoint lens[2];
     float weight[2];
@@ -49,7 +44,7 @@ S360_HD inline LensPoint lens_corner(const Job& j, Vec64 ray, int k, double apar
 }
 
 S360_HD inline void locate(const Job& j, int x, int y, Corner& result) {
-    const Vec64 p = direction(j, x, y);
+    const Vec64 p = reference::direction(j, x, y);
     const auto b = correction(j, j.optics->pose[0][8] * p);
     result.extended[0] = result.extended[1] = false;
     result.lens[0] =
@@ -89,7 +84,7 @@ template <class T> S360_HD inline T step(T a, T b, T c, T d, int x, float down) 
 // A cell can blend the edge of one sensor past its last pixel. Only
 // allow that filter extension if the requested ray actually has coverage.
 S360_HD inline bool covered(const Job& j, int x, int y) {
-    const Vec64 p = direction(j, x, y);
+    const Vec64 p = reference::direction(j, x, y);
     const auto apart = correction(j, j.optics->pose[0][8] * p).apart;
     for (int k = 0; k < 2; ++k) {
         const auto point = lens_corner(j, p, k, k ? -apart : apart, true);

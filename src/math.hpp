@@ -75,8 +75,8 @@ struct Job {
     float scale=1;
     Mat view;
     // Both cell paths need double precision up to the sample coordinates.
-    double precise_scale = 1;
-    Mat64 precise_view;
+    double focal = 1;
+    Mat64 precise_view, image_from_world;
     const CellOptics* optics = nullptr;
     Mat pose[2][17];
     bool rolling=false, supersample=false, adaptive=false, cells=false, small=false;

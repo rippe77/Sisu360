@@ -5,6 +5,10 @@
 
 namespace sisu360 {
 
+// Written angles are in degrees. Keep complete turns and the source's
+// quaternion operation order for rays landing exactly on a cube edge.
+Mat64 reference_aim(double yaw, double pitch, double roll);
+
 // Preserve the fork's double precision from unpacking through the pose rows.
 struct ReferenceMotionSample {
     double seconds;
