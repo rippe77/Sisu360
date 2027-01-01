@@ -6,7 +6,7 @@ workload. See the [execution plan](2026-12-31-sisu360.md), the
 [January 1 review](../../review-2027-01-01.md) and the separate
 [validation log](../../validation.md).
 
-## What closes C6 for the first consumer preset
+## What closes C6 for the first reference rendering preset
 
 - Keep a fixed local corpus of approved Rec.709 bare X4 originals and their
   LRVs at 24/1 and 30000/1001 fps, plus original MAX. Use fixture variables
@@ -27,8 +27,8 @@ workload. See the [execution plan](2026-12-31-sisu360.md), the
 - The [Windows matrix](../../validation.md#repeatable-shot-parity-matrix)
   matched all 40 rows across CPU and CUDA. WSL2 passed independent preview
   and delivery subsets. Record the remaining cross-platform rows before
-  qualifying the whole matrix. Codec and audio verification for the
-  integrated workflow belong to SisuCutAI.
+  qualifying the whole matrix. Validate I-Log as a separate reference
+  rendering configuration. Plan consumer adoption once Sisu360 is ready.
 
 ## Ready to work
 
@@ -48,16 +48,17 @@ workload. See the [execution plan](2026-12-31-sisu360.md), the
    dependent pictures once and update the seam only for the pictures the
    request observes. Keep backwards seeks, VFR floor selection, gaps and
    two-track error handling correct. Assert seek, decode and seam-update
-   counts for the same PTS, the following PTS, a 2× shot inside a GOP and
-   a backwards seek. Report preroll separately from selected frames.
+   counts for the same PTS, the following PTS and a 2× shot inside a GOP.
+   Report preroll separately from selected frames. Retain the existing
+   correctness regressions for backwards seeks.
 3. [ ] **Separate measured costs on the exact presets.** Extend the
    [first preview timing](../../validation.md#first-matched-timing-of-the-reference-preview-path)
    to analysis views, fine stills, moving preview and original-only export.
    Count probes, seeks, decoded pictures, seam work, CUDA allocations,
    transfers and waits. The current 1× preview already reads consecutive
-   frames. Measure the effect of decoder reuse on retiming and scrubbing
-   separately. Compare the same encoder and sound work for both renderers
-   at the consumer boundary, monitor load and repeat under comparable load.
+   frames. Measure the effect of decoder reuse on retimed forward reading
+   separately. Use the same input, render settings and delivery settings
+   for matched timing. Monitor load and repeat under comparable load.
    Use the measured costs to prioritize persistent CUDA scratch storage
    and seam data, recording metadata reuse, or per-view scheduling.
 4. [ ] **Fix isolated correctness issues with regressions.** Preserve a
@@ -70,32 +71,32 @@ workload. See the [execution plan](2026-12-31-sisu360.md), the
    invalid X4 cell corner before switching its fallback to the reference
    sampler. Document the existing timestamp and motion-coverage rejections
    with negative tests.
-5. [ ] **Exercise the opt-in consumer workflow.** Use the separate
-   `sisu360-integration` branch and the same installed wheel. Start with
-   the four analysis views and fine stills. Then compare a moving preview
-   with clip sound, an original-only export and rollback using a disposable
-   mixed-input cut with audible markers. Check projects with and without
-   the wheel. Require a clear, repeatable speedup at the same quality for
-   each configuration before requesting promotion.
+5. [ ] **Port I-Log to Rec.709.** Preserve I-Log values through decoding,
+   projection and lens blending. Port the fork's
+   [65 × 65 × 65 RGB lookup table](https://github.com/rippe77/reframe360/blob/969555648c4b95d203faa097dd96c83dc4bc9333/src/grade.blood)
+   and trilinear interpolation. Convert each blended YUV sample to RGB,
+   then apply the table before clipping, shutter accumulation and the
+   still reduction. Share the reference computation across CPU and CUDA.
+   Keep OpenCV optional and use it for independent comparison or
+   post-processing of an adequately precise ungraded single sample.
+   Check neutral and saturated ramps,
+   cube boundaries, mixed shutter samples and output color metadata
+   against the fork. Retain the ungraded path and the existing Rec.709
+   regressions. Use approved native I-Log samples to qualify each claimed
+   camera mode.
 
-## Decisions for the owner
+## Reference behavior for this phase
 
-- **Seam history.** Use a fresh seam at the selected picture for independent
-  stills and analysis. Keep ordered history for Shot, including its selected
-  preview range. Preserve continuous Source history where callers use it.
-  Use sparse anchors and recent entries for continuous replay after the API
-  choice is approved. Verify a 300-picture run and backward requests at
-  positions 150 and 149 without evicting newly captured replay state.
-- **Default and native path.** Offer an explicit reference preset for
-  integration and validate its options at open. Determine the lens divisor
-  from the actual output geometry. Use the native path as a maintained
-  control. A library or SisuCutAI default change needs approval after
-  the measured quality, timing and rollback gates.
-- **I-Log.** Start the consumer pilot with confirmed Rec.709. Retain the
-  reference workflow for log recordings while collecting approved native
-  log pairs. If exact log rendering is required, the application should
-  select the transform and the renderer should apply it to each shutter
-  sample. The fork applies its LUT before squaring and accumulating light.
+- Match the fork's seam lifetime. Compute a fresh seam for each independent
+  still or analysis instant. For moving shots, start fresh at the first
+  selected picture, including a clipped preview, and carry the corrections
+  forward in presentation order. Keep the existing seek correctness.
+  Revisit sparse checkpoints and backwards scrubbing if a workload calls
+  for them after reference parity.
+- Focus on Sisu360's standalone renderer, installation and the quality
+  and performance gates for the reference path. Plan the SisuCutAI adapter,
+  configuration and rollout once Sisu360 is ready. Keep the established
+  native renderer available as a control.
 
 ## Follow after the current work
 
