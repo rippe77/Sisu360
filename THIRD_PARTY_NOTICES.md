@@ -8,7 +8,8 @@ Port source: [rippe77/reframe360, local-render-speed, 969555648c4b95d203faa097dd
 This fork includes [joshp123/reframe360, 2c32239a7b32960861e955cbecaba8f92b3b77f4](https://github.com/joshp123/reframe360/tree/2c32239a7b32960861e955cbecaba8f92b3b77f4).
 
 The camera projection conventions in `src/project.cuh` draw on `lens.blood`,
-`stitch.blood` and `view.blood`. The test-only patch in `tests/reference`
+`stitch.blood` and `view.blood`. The matching algorithm in `src/seam.cpp`
+and `src/seam.hpp` is translated from `seam.blood`. The test-only patch in `tests/reference`
 includes context from `seam.blood` and `shot.blood`. The following notice
 applies to reframe360 and to portions translated or adapted from it.
 
