@@ -1900,6 +1900,60 @@ Aggregate system CPU use ranged from 21% to 40% during the runs.
 The measurements still favor the fork in this workload and put
 the next profiling focus on the cost within each draw and delivery.
 
+With `--reference-decoder nvdec`, three fresh CUDA pairs had medians
+of 1.57 s for the fork and 1.58 s for Sisu360. The individual fork-time
+to Sisu360-time ratios ranged from 0.80 to 1.27 under 19–37% aggregate
+system CPU load. All 24 pictures per pair still matched.
+
+### Matched 2× 2160p export timing
+
+Use the 24 fps bare X4 original from the same pair as the preview. Run
+the [timing runner](../tests/reference/reframe360-9695556.md#time-a-matched-reference-preview)
+with `--original --start 20.25 --frames 8 --advance 2 --host-load`.
+Use 3840 × 2160, software decode in the fork and the same FFmpeg 9.1
+H.264 NVENC output settings on both sides. Retain the same stereographic
+World camera path, zero virtual shutter and six OpenMP threads.
+
+| Sisu360 backend | Fork median | Sisu360 median | Fork time / Sisu360 time, range |
+|---|---:|---:|---:|
+| CPU | 7.71 s | 10.30 s | 0.74–0.84 |
+| CUDA | 7.24 s | 4.91 s | 1.38–1.53 |
+
+All six matched pairs had eight exact decoded output pictures each.
+Sisu360 used two seeks and decoded 30 pictures across the two tracks.
+Each run performed eight seam updates. CUDA spent 2.43–2.49 s drawing
+and 1.00–1.12 s packing RGB for FFmpeg. Aggregate system CPU use ranged
+from 26% to 48%. The GPU reached 100% in the sampled intervals during
+each Sisu360 CUDA run.
+
+With `--reference-decoder nvdec`, three fresh CUDA pairs still matched
+on all eight pictures per pair. The fork median fell to 3.14 s, and
+the Sisu360 median was 4.96 s. The individual fork-time to Sisu360-time
+ratios ranged from 0.63 to 0.85 under 33–45% aggregate system CPU load.
+For Sisu360, drawing took 2.46–2.49 s and packing took 1.01–1.10 s.
+The NVDEC fork result sets the stronger comparison for this export.
+
+Feeding Sisu360's BGR16 output directly to FFmpeg with `--bgr-pipe`
+kept all decoded pictures exact in another three pairs at each size.
+For 2160p, the NVDEC fork median was 2.99 s and Sisu360's was 3.98 s.
+Sisu360's preparation of the packed input took 0.05–0.07 s and drawing
+took 2.39–2.47 s. At 960 × 540 the medians were 1.58 s and 1.48 s,
+respectively, with per-pair results favoring different renderers.
+The direct BGR pipe removes the explicit channel reorder from the
+measured pipeline and provides a baseline for GPU-resident delivery.
+
+### Host and device output for the same 2160p shot
+
+An independent MSVC program linked the installed CUDA package and
+drew the eight-picture retime into host images and into a reused
+pitched CUDA allocation with `render_shot_device`. The output matched
+byte for byte in all three repetitions. Host draws took 2.20–2.30 s
+and device draws took 2.06–2.08 s. The separate verification download
+of 398 MB took 0.034–0.037 s. The observed draw difference includes
+host image allocation, output staging and transfer. Timing ends at
+image delivery, before encoding. Aggregate CPU use across each pair
+was 19–28%, and the sampled GPU reached 100%.
+
 ### MAX reference sensor validation
 
 The reference path now requires the raw gyro and accelerometer channels
@@ -1911,3 +1965,45 @@ matched the fork on Windows CPU and CUDA. Each comparison covered eight
 at 2× with a virtual shutter varying from 210° to 180°. Across the
 three originals, 100 ordered shutter samples and nine replayed outputs
 matched per backend.
+
+On WSL2, an installed wheel built with GCC 14.2 and CUDA 13.1 matched
+seven pictures from a clipped X4 LRV and five from a MAX original in the
+pinned comparison traces. CPU and CUDA each matched both output
+depths, 126 ordered shutter samples and six replayed outputs. The X4
+clip was 960 × 500 in stereographic Camera Heading hold and the MAX
+clip was 640 × 960 in Panini World hold. The MAX preview advanced
+2.5 source frames per output and decoded both tracks with one initial
+seek per track. These are Linux results on the same physical host
+under WSL2.
+
+### Synthetic input matrix check for I-Log
+
+The [fork's decoder graph](https://github.com/rippe77/reframe360/blob/969555648c4b95d203faa097dd96c83dc4bc9333/src/ffmpeg.blood#L108)
+normalizes input that needs it before the lens sampler. FFmpeg 9.1 was
+tested with 16 × 16 constant YUV420P10 frames tagged limited range,
+BT.2020 nonconstant luminance matrix and BT.2020 primaries. Compare
+`format=p010le` with
+`scale=out_range=tv:out_color_matrix=bt709,format=p010le`. Read the
+first Y and interleaved Cb and Cr codes after shifting each word
+right by six bits.
+
+| Input Y, Cb, Cr | P010 format only | Fork normalization to P010 |
+|---|---|---|
+| 512, 512, 512 | 512, 512, 512 | 512, 512, 512 |
+| 512, 360, 688 | 512, 360, 688 | 493, 368, 689 |
+| 700, 750, 250 | 700, 750, 250 | 715, 638, 257 |
+
+Use the chromatic cases to catch missing matrix normalization before
+testing the I-Log RGB table. Native I-Log qualification also needs
+camera optics, timelines and real footage checks.
+
+### Installed package and driverless checks
+
+The [manual matrix](https://github.com/rippe77/Sisu360/actions/runs/53198854320)
+at `622cd9f` passed on Windows with MSVC and clang-cl and on Linux with
+GCC and Clang. It includes the installed C++ consumers, the independent
+wheels, Linux ASan and UBSan, and CUDA compilation with both primary
+toolchains. The driverless fixture uses H.264 to check behavior without
+a CUDA device. The separate FFV1 test covers unsupported codecs.
+CUDA runtime checks ran
+locally on Windows and under WSL2 for the real-media cases above.

@@ -89,6 +89,16 @@ Measure conversion time, transfers and render-to-encoder latency at
 the same quality and settings. Leave encoder selection and ownership
 with the caller.
 
+The [2160p comparison](validation.md#matched-2-2160p-export-timing)
+isolated one avoidable host cost. Feeding packed BGR16 to FFmpeg directly
+preserved the decoded output and removed about one second of channel
+packing across eight pictures. Use the direct BGR path as the host
+control in GPU delivery tests. Include the fork with NVDEC enabled.
+The [installed C++ comparison](validation.md#host-and-device-output-for-the-same-2160p-shot)
+found a 0.12–0.22 s draw difference across eight pictures. Split input
+selection, overlap correction and projection before attributing the
+remaining gap to host transfers.
+
 ## MP4 movie clock precision
 
 **Recorded 2027-01-01. Deferred.** A ten-frame 30 fps reference MP4

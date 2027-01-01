@@ -68,7 +68,6 @@ workload. See the [execution plan](2026-12-31-sisu360.md), the
      beyond a damaged picture.
    - [ ] Measure forward Source access on X4 and VFR inputs before
      extending the shortcut to seam reconstruction and floor selection.
-     Check the Shot bound on original-only retimed export before tuning it.
 3. [ ] **Separate measured costs on the exact presets.** Extend the
    [first preview timing](../../validation.md#first-matched-timing-of-the-reference-preview-path)
    to analysis views, fine stills, moving preview and original-only export.
@@ -84,6 +83,16 @@ workload. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] Repeat the [preview timing at 2×](../../validation.md#matched-2-h264-preview-timing).
      Confirm output parity and count preroll and seam updates. Measure
      draw and RGB packing separately before optimizing delivery.
+   - [x] Compare an [original-only 2160p retime](../../validation.md#matched-2-2160p-export-timing)
+     with exact H.264 output against both software and NVDEC reference
+     decoding. Use the NVDEC reference for the 2160p performance gate.
+     Profile projection and RGB packing separately before selecting
+     an optimization at this size.
+   - [x] Feed packed BGR16 directly to FFmpeg and compare exact
+     [device and host output](../../validation.md#host-and-device-output-for-the-same-2160p-shot)
+     through the installed C++ library.
+   - [ ] Attribute the remaining draw time to decode, X4 reduction,
+     seam estimation and projection on the same retimed shot.
 4. [ ] **Fix isolated correctness issues with regressions.** Preserve a
    second lens failure even when the first reaches EOF. Keep exact PTS
    and the documented recovery contract. Make automatic decoder selection
@@ -104,8 +113,10 @@ workload. See the [execution plan](2026-12-31-sisu360.md), the
    - [ ] Validate unsupported NVDEC profiles on real hardware separately
      from FFmpeg's codec-wide capabilities. A decode-time failure currently
      follows the same recovery contract as other decoder errors.
-5. [ ] **Port I-Log to Rec.709.** Preserve I-Log values through decoding,
-   projection and lens blending. Port the fork's
+5. [ ] **Port I-Log to Rec.709.** Preserve the I-Log curve and gamut
+   through decoding, projection and lens blending. Match the fork's
+   [range and matrix normalization](../../validation.md#synthetic-input-matrix-check-for-i-log)
+   before measuring the look-up table. Port the fork's
    [65 × 65 × 65 RGB lookup table](https://github.com/rippe77/reframe360/blob/969555648c4b95d203faa097dd96c83dc4bc9333/src/grade.blood)
    and trilinear interpolation. Convert each blended YUV sample to RGB,
    then apply the table before clipping, shutter accumulation and the
