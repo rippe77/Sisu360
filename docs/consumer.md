@@ -45,7 +45,7 @@ The fixture uses external FFmpeg, FFV1, PCM and NUT. Production encoder integrat
 
 ## Inspection checkpoint
 
-[SisuCutAI revision fb62de6](https://github.com/rippe77/sisucutai/commit/fb62de6) adds the optional top-level setting `native_inspector = "sisu360"`. It probes an X4 original and companion and preserves the existing alignment check, asset ID and lens question. On failure it reports the issue. It retains a previously accepted inventory if an existing native entry would be rejected. MAX still needs the legacy inspector to determine the oriented tail. Remove the setting or use `"legacy"` for rollback. Neither setting changes the renderer.
+[SisuCutAI revision fb62de6](https://github.com/rippe77/sisucutai/commit/fb62de6) adds the optional top-level setting `native_inspector = "sisu360"`. It probes an X4 original and companion and preserves the existing alignment check, asset ID and lens question. On failure it reports the issue. It retains a previously accepted inventory if an existing native entry would be rejected. On the consumer main branch MAX still needs the legacy inspector to determine the oriented tail. Remove the setting or use `"legacy"` for rollback. Neither setting changes the renderer.
 
 On Windows the upstream baseline passed 675 tests. The adapter passed 702 tests and both offline acceptance checks with and without Sisu360 0.1.0. Keep the consumer's FFmpeg with libx264 first on PATH for its CLI rehearsal. Point `FFMPEG_ROOT` to the matching Sisu360 runtime for extension loading. The LGPL development FFmpeg lacked libx264 and failed fixture generation when first on PATH.
 
@@ -58,3 +58,23 @@ export PYTHONPATH="$SISUCUTAI_SOURCE/src:$PWD/tests:$PWD/examples"
 python -m pytest -q -rs tests/check_consumer_inspection.py tests/check_preview_consumer.py \
     "$SISUCUTAI_SOURCE/tests/test_sisu360_adapter.py"
 ```
+
+## Integration branch
+
+Use the separate SisuCutAI `sisu360-integration` worktree. The everyday checkout stays on `main`. [The frame helpers](https://github.com/rippe77/sisucutai/commit/01df86a) share a single selected picture across analysis views and advance a bounded reader for exact PTS on cuts. They are isolated from the default renderer. [The MAX inventory change](https://github.com/rippe77/sisucutai/commit/d2b4f0d) accepts the original layout only after cross-checking motion coverage against both FFprobe clocks. No legacy probe or timing cache is substituted. Leave `native_inspector` unset for the existing behavior.
+
+Use an installed wheel from Sisu360 `402e791` or later with the new motion fields. Alongside the manual checks above, run these from the Sisu360 root using the branch's development dependencies and the same environment variables. Use FFmpeg 9.1 command-line tools with libx264 and libx265 for all consumer tests. On Windows point `FFMPEG_ROOT` at the matching shared developer package for the wheel.
+
+```powershell
+python -m pytest -q tests/check_max_consumer.py tests/check_consumer_inspection.py tests/check_preview_consumer.py
+python -m pytest -q "$env:SISUCUTAI_SOURCE/tests/test_sisu360_adapter.py" "$env:SISUCUTAI_SOURCE/tests/test_sisu360_render.py"
+```
+
+```sh
+python -m pytest -q tests/check_max_consumer.py tests/check_consumer_inspection.py tests/check_preview_consumer.py
+python -m pytest -q "$SISUCUTAI_SOURCE/tests/test_sisu360_adapter.py" "$SISUCUTAI_SOURCE/tests/test_sisu360_render.py"
+```
+
+The MAX fixture uses two synthetic HEVC strips and GPMF metadata. It tests full coverage, two different valid tail counters and a repeat scan that must retain the previous manifest after invalid sensor evidence. The 76 adapter tests and seven cross-project checks passed on Windows and Debian 13. Windows also passed the full consumer suite and both offline acceptance commands with the wheel (751 passed) and without it (746 passed and five optional skips). These tests use disposable data.
+
+On Windows the three approved MAX originals matched legacy inspection on paired picture count, duration in milliseconds, first PTS, time base, frame rate, second video index, gravity track, projection mapping and omitted tail count. The comparison used dedicated temporary configuration and checked original sizes and modification times. It does not qualify stabilization, replacement rendering, real project migration or proxy playback.

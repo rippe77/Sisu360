@@ -614,3 +614,9 @@ All 18 world-relative cases improved in forward error. The largest remaining for
 An exploratory 200 Hz simulation varied the frequencies, duration, tilt, axes, bias, noise and direction of the acceleration. Across 220 development and 440 second-seed cases, 16 reduced worst forward error and 644 were unchanged, with no larger forward or horizon maximum. Treat the checked-in analytic tests as the reproducible gate. Physical validation still needs independent direction landmarks over long turns.
 
 On Windows CUDA, compare the wheels before and after the change using 83 approved X4 LRVs. Seek to the first, middle and final motion timestamps. Deliver 320 × 180 BGR8 at the four analysis yaws with stereographic projection, pitch −5° and FOV 110° for world, camera heading and FPV. All 2,988 image pairs matched byte for byte with zero decoded-frame downloads. This is a regression check. It does not show improvement on recorded motion.
+
+## Cross-platform check after the gyro change
+
+[Manual Actions run 53106615091](https://github.com/rippe77/Sisu360/actions/runs/53106615091) at `402e791` passed MSVC, clang-cl, GCC and Clang, including the optional CUDA compilation on the two primary toolchains. The hosted jobs used only synthetic inputs. The separate GPU runner was skipped.
+
+Local GPU tests used the same RTX A1000 Laptop GPU and 621.47 driver on Windows and in Debian 13 under WSL2. Windows used NVCC 12.8 with MSVC. Linux used the pinned NVCC 13.1 toolkit with GCC. Both used the FFmpeg 9.1 and OpenCV 5.1 development SDKs. On each system seven CUDA CTests, the installed OpenCV consumer, the synthetic sphere and 271 Python tests passed with 11 skips. In a separate run nine checks passed for the local X4 pairs at both rates and one MAX original. The Linux media test used an offline container with read-only mounts. This is one GPU on two host environments. It does not establish support across GPU models or distributions.

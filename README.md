@@ -19,6 +19,8 @@ Use CMake 3.24+, Ninja, an ISO C++20 compiler and shared FFmpeg 9.1 development 
 - Local setup and manual CI pin [FFmpeg 9.1 shared builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-12-31-12-43) at `n9.1-70-g8012bd6348` and [OpenCV 5.1.0](https://github.com/opencv/opencv/releases/tag/5.1.0). The Windows SDK is the LGPL build with libopenh264. The Linux development SDK is the GPL build with libx264 for synthetic tests. Keep these third-party downloads under the ignored build directory. Review distribution terms separately before packaging any binaries.
 - The scripts verify archive digests and leave system installations unchanged. For a manually supplied SDK, set `FFMPEG_ROOT` to a prefix containing matching `include`, `lib` and `bin` directories and put its programs and shared libraries on the executable and library search paths. For the strict example set `OpenCV_DIR` to the directory containing `OpenCVConfig.cmake` and make the matching runtime available. Use the same environment when running the application.
 
+The [current verification record](docs/validation.md#cross-platform-check-after-the-gyro-change) covers the four compiler jobs and the two local CUDA runs. See the [integration branch results](docs/consumer.md#integration-branch) for the separate consumer tests.
+
 ### Windows x64
 
 Use an x64 Developer PowerShell for MSVC Build Tools with the Windows SDK and 7-Zip. The Visual Studio IDE is optional. Run the SDK script again in each new shell to activate the cached files.
