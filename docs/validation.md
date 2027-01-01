@@ -1871,3 +1871,40 @@ with `--start 52.75 --frames 12 --advance 2 --shutter 0 --end-shutter 0
 The diagnostic reports decoder counts before replay. The synthetic GOP
 test independently checks the exact counts. Timing the retimed encoder
 path under comparable system load is a separate measurement.
+
+### Matched 2× H.264 preview timing
+
+Use the same 24 fps bare X4 LRV, 960 × 540, 24 output pictures,
+source position 62.75 and the same camera keys as the
+[1× timing](#first-matched-timing-of-the-reference-preview-path).
+Advance two source pictures per output and use zero virtual shutter.
+Time the plain pinned fork with software decode and Sisu360 with CPU
+or CUDA from shot open through FFprobe. Use the same FFmpeg 9.1
+H.264 NVENC settings and alternate the order of three pairs. Decode
+the files for the exact pixel and PTS comparison outside the timer.
+
+| Sisu360 backend | Fork median | Sisu360 median | Fork time / Sisu360 time, range |
+|---|---:|---:|---:|
+| CPU | 1.37 s | 2.38 s | 0.50–0.79 |
+| CUDA | 1.18 s | 1.72 s | 0.63–0.73 |
+
+All six matched pairs had 24 exact decoded output pictures each.
+Sisu360 used one seek, 50 decoded pictures (three preroll and
+47 across the selected span) and 24 seam updates for each run.
+The CPU draws took 1.53–1.61 s, and the CUDA draws took 0.66–0.81 s.
+CUDA RGB packing took 0.10–0.21 s and pipe writes took 0.14–0.21 s.
+Aggregate system CPU use ranged from 21% to 40% during the runs.
+The measurements still favor the fork in this workload and put
+the next profiling focus on the cost within each draw and delivery.
+
+### MAX reference sensor validation
+
+The reference path now requires the raw gyro and accelerometer channels
+in addition to the video-aligned attitude. Synthetic fixtures reject
+missing channels and invalid accelerometer axes, counters, sample rate
+and clock coverage. After the change, all three approved MAX originals
+matched the fork on Windows CPU. Each comparison covered eight
+256 × 144 images at both bit depths in rectilinear Camera Heading hold,
+at 2× with a virtual shutter varying from 210° to 180°. Across the
+three originals, 100 ordered shutter samples and nine replayed outputs
+matched.

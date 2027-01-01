@@ -45,6 +45,8 @@ workload. See the [execution plan](2026-12-31-sisu360.md), the
      in CTest. Compare 180 orientation rows and 240 seam bins, keeping
      every discrete seam choice exact. The seam strips isolate matching
      and history from camera geometry.
+   - [x] Compare exact MAX faces and float coordinates against 96
+     fork-generated rays at face ties, corners and interiors.
 2. [ ] **Reuse decoder progress.** Preserve the repeated-picture hold and
    adjacent-frame read already used by Shot. Reuse an exact held pair for
    repeated `seek_pts` requests and advance across bounded forward skips
@@ -60,9 +62,13 @@ workload. See the [execution plan](2026-12-31-sisu360.md), the
      test checks seek and decode counts, identical pictures and backward
      recovery. The X4 seam test checks an exact repeat and next picture
      with no redundant decode or seam work.
-   - [ ] Reuse forward Source progress while preserving its historical seam
-     reconstruction and VFR floor selection. Check the Shot bound on
-     matched retimed preview and export before tuning it.
+   - [x] Reuse bounded Source advances at exact instants on the validated
+     MAX clock. Retain regular seeks for fractional instants and other
+     Source timelines. Check that seeking can recover at a clean keyframe
+     beyond a damaged picture.
+   - [ ] Measure forward Source access on X4 and VFR inputs before
+     extending the shortcut to seam reconstruction and floor selection.
+     Check the Shot bound on original-only retimed export before tuning it.
 3. [ ] **Separate measured costs on the exact presets.** Extend the
    [first preview timing](../../validation.md#first-matched-timing-of-the-reference-preview-path)
    to analysis views, fine stills, moving preview and original-only export.
@@ -75,6 +81,9 @@ workload. See the [execution plan](2026-12-31-sisu360.md), the
    and seam data, recording metadata reuse, or per-view scheduling.
    Include [GPU-resident YUV delivery](../../improvement-candidates.md#gpu-resident-yuv-output-for-video)
    when measuring the render-to-encoder path.
+   - [x] Repeat the [preview timing at 2×](../../validation.md#matched-2-h264-preview-timing).
+     Confirm output parity and count preroll and seam updates. Measure
+     draw and RGB packing separately before optimizing delivery.
 4. [ ] **Fix isolated correctness issues with regressions.** Preserve a
    second lens failure even when the first reaches EOF. Keep exact PTS
    and the documented recovery contract. Make automatic decoder selection

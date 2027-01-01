@@ -2,6 +2,7 @@
 
 from itertools import product
 import hashlib
+import json
 import os
 import shutil
 import struct
@@ -583,6 +584,31 @@ def test_reference_max_validates_raw_imu(tmp_path, strips, change, message):
     for read in (s.inspect, s.open):
         with pytest.raises(ValueError, match=message):
             read(path, motion=True, orientation="reframe")
+
+
+def test_max_forward_seek_recovers_after_a_damaged_intermediate_picture(tmp_path, strips):
+    if not shutil.which("ffprobe"):
+        pytest.skip("Synthetic bitstream test needs ffprobe")
+    path = moving_chart(tmp_path, strips, "tail")
+    packets = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+        "packet=pos,size,pts,flags", "-of", "json", path,
+    ]))["packets"]
+    first, damaged, recovery = packets[:3]
+    assert [int(packet["pts"]) for packet in (first, damaged, recovery)] == [0, 3600, 7200]
+    assert "K" in first["flags"] and "K" in recovery["flags"]
+    pos, length = int(damaged["pos"]), int(damaged["size"])
+    data = bytearray(path.read_bytes())
+    data[pos:pos + length] = bytes(length)
+    path.write_bytes(data)
+    with s.open(path, motion=True, orientation="reframe") as source:
+        assert source.seek_pts(0).pts == 0
+        assert source.seek_pts(7200).pts == 7200
+        assert source.seeks == 4  # one pair of seeks for each clean keyframe
+        with pytest.raises((ValueError, RuntimeError), match="corrupt|decode|submit"):
+            source.seek_pts(3600)
+        assert source.next() is None
+        assert source.seek_pts(7200).pts == 7200
 
 
 @pytest.mark.parametrize("change", ["tail", "tail-closed"])

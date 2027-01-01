@@ -115,6 +115,11 @@ def test_short_forward_retime_decodes_one_gop_once(tmp_path, strips, backend):
             assert shot._decoder_counts()["decoded"] == 2 * (index + 1)
             pts = source.info.start_pts + index * source.info.motion_step_pts
             np.testing.assert_array_equal(actual, source.seek_pts(pts).render(sample.view))
+            assert source.seeks == 2 and source.decoded == 2 * (index + 1)
+        stride = source.info.motion_step_pts
+        back = source.seek_pts(source.info.start_pts + 2 * stride - 1)
+        assert back.pts == source.info.start_pts + stride
+        assert source.seeks == 4 and source.next().pts == back.pts + stride
     np.testing.assert_array_equal(shot.render(0), s.open_shot(path, request, backend=backend).render(0))
     assert shot._decoder_counts()["seeks"] == 4
 

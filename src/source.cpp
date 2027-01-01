@@ -417,6 +417,7 @@ struct Source::Impl {
     // their surfaces independently and can still be rendered after close.
     std::array<std::weak_ptr<const FrameData>, 8> resident_frames;
     std::weak_ptr<const FrameData> last_frame;
+    std::optional<int64_t> last_pts;
     using Snapshot = std::shared_ptr<const seam::Result>;
     std::map<int64_t, Snapshot> checkpoints;
     Snapshot previous_seam;
@@ -780,6 +781,21 @@ struct Source::Impl {
         return d;
     }
 
+    static constexpr int max_forward_steps = 4;
+
+    std::shared_ptr<FrameData> read_forward_exact(int64_t before, int64_t step, int count) {
+        std::shared_ptr<FrameData> current;
+        auto expected = before;
+        for (int i = 0; i < count; ++i) {
+            expected = add_ticks(expected, step);
+            current.reset();
+            current = read_pair();
+            if (!current || current->pts != expected)
+                return {};
+        }
+        return current;
+    }
+
     Frame shot_picture(int64_t index, std::optional<int64_t> previous) {
         const auto pts = shot_pts(index);
         const auto ticks = seek_ticks(pts);
@@ -788,17 +804,11 @@ struct Source::Impl {
         // Keep short forward retimes in the current decoder. Bound the work
         // independently of the size of the file and of its keyframe interval.
         // Discard the skipped pictures without updating the shot's seam.
-        constexpr int max_forward_steps = 4;
-        if (previous && index - *previous <= max_forward_steps) {
-            for (auto next = *previous + 1; next <= index; ++next) {
-                picture.reset();
-                picture = read_pair();
-                require(picture && picture->pts == shot_pts(next),
-                        "missing exact source picture for shot exposure");
-            }
-        } else {
+        if (previous && index - *previous <= max_forward_steps)
+            picture = read_forward_exact(shot_pts(*previous), m->info.motion_step_pts,
+                                         int(index - *previous));
+        else
             picture = read_pair(ticks);
-        }
         require(picture && picture->pts == pts, "missing exact source picture for shot exposure");
         if (!spots.empty())
             correct(*picture);
@@ -873,6 +883,26 @@ struct Source::Impl {
         return current;
     }
 
+    std::shared_ptr<FrameData> seek_pair(const Ticks& ticks, std::optional<int64_t> before) {
+        // The validated MAX motion clock supplies an exact CFR stride. Other
+        // sources use the regular seek path, including VFR floor selection.
+        if (m->max_motion && before && ticks[0] > *before) {
+            const auto delta = ticks[0] - *before;
+            const auto step = m->max_motion->ticks;
+            if (delta % step == 0 && delta / step <= max_forward_steps) {
+                try {
+                    if (auto picture = read_forward_exact(*before, step, int(delta / step)))
+                        return picture;
+                } catch (const std::invalid_argument&) {
+                    // Retry at the seek target if the intervening span is invalid.
+                } catch (const std::runtime_error&) {
+                    // Seeking also restarts a decoder that failed on the span.
+                }
+            }
+        }
+        return read_pair(ticks);
+    }
+
     std::optional<Frame> read(std::optional<int64_t> target = {}) {
         if (!target && ended) return {};
         if (target) {
@@ -888,14 +918,20 @@ struct Source::Impl {
         }
         ended = true; // An error must never leave a partially advanced pair usable.
         last_frame.reset();
+        const auto before = std::exchange(last_pts, std::nullopt);
         std::optional<Ticks> ticks;
         if (target) {
-            for (auto& track : tracks) track.pending.reset();
             ticks = seek_ticks(*target);
             if (!ticks) return {};
         }
         const bool rebuilding = target && !spots.empty();
-        auto d = rebuilding ? replay(*target, *ticks) : read_pair(ticks);
+        std::shared_ptr<FrameData> d;
+        if (rebuilding)
+            d = replay(*target, *ticks);
+        else if (ticks)
+            d = seek_pair(*ticks, before);
+        else
+            d = read_pair();
         if (!d) return {};
         if (!rebuilding && !spots.empty()) correct(*d);
         if (slot != resident_frames.end()) *slot = d;
@@ -905,6 +941,7 @@ struct Source::Impl {
         } else {
             ended = false;
         }
+        last_pts = d->pts;
         last_frame = d;
         return Frame(d);
     }
