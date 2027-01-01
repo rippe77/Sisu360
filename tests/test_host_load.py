@@ -1,0 +1,98 @@
+"""Host telemetry is optional and contains only aggregate counters."""
+import json
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from test_bench import command, stats
+from test_video_bench import diagnostic, encoder
+
+
+@pytest.fixture
+def host(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "examples"))
+    import host_load
+    return host_load
+
+
+def test_separate_parent_from_machine(host):
+    # Four logical CPUs for two seconds. One CPU used by this process,
+    # one by other work.
+    before = host.Sample(10, 4, 20, 40, 1000, 100, 200, 30)
+    after = host.Sample(12, 6, 24, 48, 800, 140, 400, 60)
+    middle = host.Sample(11, 5, 23, 44, 500, 140, 320, 95)
+    load = host.summarize([before, middle, after])
+    assert load["elapsed_s"] == 2 and load["process_cpu_s"] == 2
+    assert load["system_cpu_pct"] == 50 and load["outside_process_cpu_pct"] == 25
+    assert load["outside_process_peak_pct"] == 50
+    assert load["min_available_bytes"] == 500
+    assert load["disk_read_bytes"] == 40 and load["disk_write_bytes"] == 200
+    assert load["gpu0_peak_pct"] == 95
+    assert host.cpu_load(before, host.Sample(10.03, 4, 21, 41, 500, 120, 300, 30)) == (None, None)
+
+
+def test_missing_counters_and_resets(host):
+    before = host.Sample(10, 4, 20, 40, 1000, 100, None, None)
+    after = host.Sample(11, 5, 1, 2, 700, 10, None, None)
+    result = host.summarize([before, after])
+    for key in ("system_cpu_pct", "outside_process_cpu_pct", "disk_read_bytes",
+                "disk_write_bytes", "gpu0_peak_pct"):
+        assert result[key] is None
+    json.dumps(result, allow_nan=False)
+
+
+def test_cpu_fields(host):
+    times = SimpleNamespace(user=2, system=3, idle=5, interrupt=1, dpc=1)
+    assert host.cpu_seconds(times) == (5, 10)
+    times = SimpleNamespace(user=2, system=3, idle=5, nice=1, irq=1, softirq=1,
+                            guest=1, iowait=2, steal=1)
+    assert host.cpu_seconds(times) == (8, 16)
+
+
+def test_unavailable_optional_library(host, monkeypatch):
+    monkeypatch.setitem(sys.modules, "psutil", None)
+    with pytest.raises(RuntimeError, match="psutil"):
+        host.measure(lambda: {})
+
+
+def test_missing_gpu_and_cleanup_on_failure(host, monkeypatch):
+    class Unavailable(Exception):
+        pass
+
+    def missing(index):
+        raise Unavailable()
+
+    events = []
+    api = SimpleNamespace(nvmlInit=lambda: events.append("init"),
+                          nvmlShutdown=lambda: events.append("done"),
+                          nvmlDeviceGetHandleByIndex=missing, NVMLError=Unavailable)
+    monkeypatch.setitem(sys.modules, "pynvml", api)
+    with pytest.raises(ValueError, match="action"):
+        with host.gpu_reader() as read:
+            assert read() is None
+            raise ValueError("action")
+    assert events == ["init", "done"]
+
+
+def test_load_is_optional(command):
+    assert "host_load" not in stats(command, "--frames", "2")
+    pytest.importorskip("psutil")
+    result = stats(command, "--frames", "2", "--host-load")
+    assert result["frames"] == 2 and result["render_decodes"] == 0
+    check_report(result["host_load"])
+
+
+def check_report(load):
+    assert load["elapsed_s"] > 0 and load["samples"] >= 2
+    assert load["process_cpu_s"] >= 0 and load["min_available_bytes"] >= 0
+    for key in ("system_cpu_pct", "outside_process_cpu_pct", "gpu0_peak_pct"):
+        assert load[key] is None or 0 <= load[key] <= 100
+
+
+def test_video_host_load(tmp_path):
+    pytest.importorskip("psutil")
+    result = diagnostic(tmp_path, "--encoder", encoder(), "--host-load")
+    assert result.returncode == 0, result.stderr
+    check_report(json.loads(result.stdout)["host_load"])

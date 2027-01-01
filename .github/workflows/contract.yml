@@ -61,7 +61,7 @@ jobs:
         run: |
           python3 -m venv /tmp/wheel-test
           . /tmp/wheel-test/bin/activate
-          python -m pip install ".[opencv]" opencv-python-headless==5.1.0.95 pytest
+          python -m pip install ".[opencv]" opencv-python-headless==5.1.0.95 pytest psutil==7.2.2
           python -I -c "import sisu360, importlib.util as u; assert u.find_spec('sisucutai') is None"
           python tests/sphere.py
           python -m pytest -q tests
@@ -130,7 +130,7 @@ jobs:
           python tests/check_install.py build/release
           python -m venv build/wheel-test
           $python = 'build\wheel-test\Scripts\python.exe'
-          & $python -m pip install ".[opencv]" opencv-python-headless==5.1.0.95 pytest
+          & $python -m pip install ".[opencv]" opencv-python-headless==5.1.0.95 pytest psutil==7.2.2
           & $python -I -c "import sisu360, importlib.util as u; assert u.find_spec('sisucutai') is None"
           & $python tests/sphere.py
           & $python -m pytest -q tests

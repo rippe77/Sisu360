@@ -284,6 +284,13 @@ def benchmark(args):
     )
 
 
+def run_diagnostic(action, args, *extra):
+    if args.host_load:
+        from host_load import measure
+        return measure(action, args, *extra)
+    return action(args, *extra)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("original")
@@ -318,6 +325,8 @@ def main():
                    help="render every Nth decoded instant and compare with ordered exact PTS seeks")
     p.add_argument("--seeks", type=int, help="cold seeks per run (default 30 with --seek-seed)")
     p.add_argument("--json", action="store_true")
+    p.add_argument("--host-load", action="store_true",
+                   help="sample aggregate machine load during this run (requires psutil)")
     args = p.parse_args()
     if args.reuse_output and not hasattr(s.Frame, "render_into"):
         p.error("--reuse-output requires a package with Frame.render_into")
@@ -340,7 +349,7 @@ def main():
     args.yaw = [0, 90, 180, -90] if args.analysis else [90 * i for i in range(args.views)]
     args.pitch, args.fov = (-5, 110) if args.analysis else (0, 90)
     try:
-        result = benchmark(args)
+        result = run_diagnostic(benchmark, args)
     except (ValueError, RuntimeError) as error:
         p.error(str(error))
     if args.json:
@@ -358,6 +367,8 @@ def main():
     stages = (result["decode"], result["render"], result)
     print(np.round([[stage[key] for stage in stages] for key in ("p50_ms", "p95_ms")], 2))
     print("peak_rss_bytes", result["peak_rss_bytes"])
+    if args.host_load:
+        print("Host load", result["host_load"])
     if args.reuse_output:
         print("Host arrays set for reuse after the first frame")
     if args.gpu_profile:

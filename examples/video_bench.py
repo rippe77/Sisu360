@@ -17,7 +17,7 @@ from time import perf_counter as clock
 
 import numpy as np
 import sisu360 as s
-from bench import peak_rss_bytes, summarize
+from bench import peak_rss_bytes, run_diagnostic, summarize
 
 
 class Mismatch(Exception):
@@ -204,6 +204,8 @@ def main():
                         help="reuse the BGR16 array after each complete encoder write")
     parser.add_argument("--compare", action="store_true",
                         help="After timing, compare with a matched MP4 in SISU360_REFERENCE")
+    parser.add_argument("--host-load", action="store_true",
+                        help="sample aggregate machine load through verification (requires psutil)")
     args = parser.parse_args()
     require(not args.reuse_output or hasattr(s.Frame, "render_into"),
             "output reuse requires Frame.render_into")
@@ -213,7 +215,7 @@ def main():
             "expected even video dimensions")
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "clip.mp4"
-        report = run(args, path)
+        report = run_diagnostic(run, args, path)
         if args.compare:
             report["difference"] = encoded_difference(path, os.environ["SISU360_REFERENCE"], args)
         print(json.dumps(report, allow_nan=False))

@@ -8,6 +8,10 @@ Use English in the repository. Use Finnish with the owner. Never commit private 
 
 Follow the [Windows and Linux commands](README.md#build-and-install) with separate Ninja builds per compiler. Use C++20 throughout. Verify MSVC and GCC as primary toolchains and Clang and clang-cl for CPU portability. Check the installed C++ consumer with and without OpenCV and test the wheel in a separate environment. Record any untested platform, driver or hardware combination. Target current stable SDKs only. Use FFmpeg 9.1 and OpenCV 5.1 on both platforms. Keep OpenCV optional in the core and use `opencv-python-headless>=5.1,<6` for the Python integration. Use the pinned setup scripts in `scripts/` for local checks and CI. Upgrade pins and verify both platforms together when the baseline changes. Keep historical evidence and skip legacy dependency matrices. Keep CI manual via `workflow_dispatch` and synthetic only.
 
+Run the fast synthetic checks on Windows during local iterations. Batch Linux builds and installed-package checks at meaningful milestones. Check both platforms promptly for changes to build rules, toolchains, dependencies or platform-specific code. Prefer the manual CI matrix for synthetic coverage when the development machine is busy.
+
+Monitor concurrent activity during performance tests. Use `--host-load` on both sides of comparisons where available. Record aggregate utilization only, include any known concurrent work, and repeat noisy comparisons under comparable load before making optimization decisions. Leave other processes and system scheduling policies alone.
+
 ## Sisu360 integration in SisuCutAI
 
 Keep SisuCutAI `main` usable with reframe360 and without Sisu360 installed. Before making an integration change that requires Sisu360 or could break existing workflows, create `sisu360-integration` from SisuCutAI `main` or resume that branch. Prefer a separate Git worktree so the everyday checkout stays on `main`. Commit and push that work only to the integration branch in the SisuCutAI repository.

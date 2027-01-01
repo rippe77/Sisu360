@@ -226,6 +226,30 @@ In `examples/bench.py --json`, each pass reports `demux_bytes.open`,
 `warmup`, `timed` and their sum `total`. Reopened seeks sum all opens in
 the first field. Older wheels report `null` for the group.
 
+### Background load during benchmarks
+
+Install `python -m pip install psutil` in the benchmark environment and add
+`--host-load` to `examples/bench.py` or `examples/video_bench.py`. For NVIDIA
+utilization also install `python -m pip install nvidia-ml-py`. Both packages
+are optional. The tools sample at the beginning, about once per second and
+at the end. Use the same monitoring settings on both sides of a comparison.
+
+The `host_load` block covers the full diagnostic including setup, warmup
+and any seek passes. For video it ends after verification, before reference
+comparison. It contains aggregate counters only.
+
+- `process_cpu_s` counts CPU seconds across the Python process and its native
+  threads. `system_cpu_pct` is the busy fraction across all logical CPUs.
+  `outside_process_cpu_pct` subtracts the process CPU time from system busy
+  time. Its peak is the highest sampled interval. Other processes include
+  encoder and verification children. Intervals under 250 ms have no CPU
+  percentage. Different counter resolutions make the subtraction approximate.
+- `min_available_bytes`, disk read and write byte deltas and the sampled
+  `gpu0_peak_pct` (NVML device 0) describe the entire system visible to the
+  process. Missing counters are `null`. Guest counters can omit host activity.
+  Compare these values across runs and repeat noisy pairs on a quiet machine.
+  Keep the original measured latency even when other work is present.
+
 ### Random access
 
 Add `--json --seek-seed 43 --seeks 30 --compare-seeks` to a benchmark run.
