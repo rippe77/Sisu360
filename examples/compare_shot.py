@@ -191,6 +191,9 @@ def compare(args):
     info = s.inspect(original, lens=lens, proxy=proxy, motion=True, orientation="reframe")
     require(info.motion_step_pts > 0, "missing source clock")
     source_rate = Fraction(info.den, info.num * info.motion_step_pts)
+    expected_source_rate = getattr(args, "source_rate", None)
+    require(expected_source_rate is None or source_rate == expected_source_rate,
+            "fixture source rate mismatch")
     rate = args.rate or source_rate
     spec, payload = shot_settings(args, original, source_rate, 16)
     options = dict(backend=args.backend, lens=lens, proxy=proxy, preview=preview,
@@ -266,6 +269,7 @@ def main():
     parser.add_argument("--advance", type=float, default=1, help="source frames per output frame")
     parser.add_argument("--freeze", type=int, default=0, help="frames to hold before advancing")
     parser.add_argument("--rate", type=Fraction, help="override output frame rate")
+    parser.add_argument("--source-rate", type=Fraction, help="require this exact source frame rate")
     parser.add_argument("--stabilization", choices=("camera", "world", "camera_heading", "fpv"),
                         default="camera_heading")
     parser.add_argument("--projection", choices=PROJECTIONS, default="rectilinear")

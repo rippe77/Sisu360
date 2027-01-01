@@ -1677,7 +1677,7 @@ RGB48, BGR8 and all decoded ProRes frames.
 |---|---|---|---|---:|
 | Bare X4 original, 30000/1001 fps | [5, 12) of 18 | 1920 × 1080 → 960 × 540 | Rectilinear, camera heading, 1× at source position 127.5 with smooth interior keys | 17 / 7 |
 | Matching X4 LRV, 30000/1001 fps | [5, 12) of 18 | 1920 × 1002 → 960 × 500 | Stereographic, camera heading, 1.5× at source position 189.5 with shutter 210° to 180° | 92 / 7 |
-| GoPro MAX original, 25 fps | [4, 9) of 14 | 840 × 1260 → 640 × 960 | Panini, world hold, 2.5× at source position 18.5 with shutter 210° to 180° | 34 / 12 |
+| GoPro MAX original, 30000/1001 fps | [4, 9) of 14 | 840 × 1260 → 640 × 960 | Panini, world hold, 2.5× at source position 18.5 with shutter 210° to 180° | 34 / 12 |
 
 On Windows both the CPU and CUDA wheels matched all 19 preview pictures,
 totaling 10,060,800 pixels at each depth per backend. All decoded ProRes
@@ -1766,3 +1766,22 @@ checks and Windows and Linux CUDA compilation. The Linux environment
 also encoded and decoded all eight frames of a synthetic 640 × 360
 H.264 NVENC clip. Real footage comparisons for that encoder on Linux
 are still open.
+
+### Repeatable shot parity matrix
+
+The [local matrix runner](../tests/reference/reframe360-9695556.md#repeat-the-shot-parity-matrix)
+checks four Rec.709 bare X4 groups (original and LRV at each of
+30000/1001 and 24 fps) and an original 30000/1001 fps GoPro MAX group.
+Each group uses stereographic and rectilinear projection in both
+World and Camera Heading hold. Output is 256 × 144. The full original
+shots have eight frames, and the proxy previews select [2, 6) of the
+shot. Rec.709, exact source rate, both output depths and backward
+replay are checked in every case.
+
+All 20 cases per Windows backend matched at both depths, covering
+128 pictures, 296 ordered shutter samples and 60 replay requests per
+backend. On the first run the exact rate check rejected the MAX
+fixture when it was labeled 25 fps. The reference trace recorded
+30000/1001 fps. All eight MAX rows passed when repeated with the
+correct rate. The Windows CUDA wheel passed 552 Python tests with
+12 skips and all 12 CTest checks.
