@@ -1,7 +1,8 @@
-"""Compare a fixed rectilinear view with a local pre-encoder fork trace.
+"""Compare a fixed or linearly moving view with a local pre-encoder fork trace.
 
-Set SISU360_TRACE and SISU360_ORIGINAL (also SISU360_PROXY for --proxy)
-or SISU360_MAX for --layout max_eac. Supply --frames from the intended
+Set SISU360_ORIGINAL (also SISU360_PROXY for --proxy) or SISU360_MAX for
+--layout max_eac. Provide SISU360_TRACE or use --diagnostic to capture a
+new trace in a temporary directory. Supply --frames from the intended
 shot. Require native CFR, zero virtual shutter and ungraded RGB48LE.
 Verify the recording, lens, grade and hold independently. The trace has
 no source identity or decoded PTS. Use this for diagnostics only.
@@ -13,6 +14,9 @@ import json
 import math
 import os
 from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 
 import numpy as np
 import sisu360 as s
@@ -59,18 +63,57 @@ def view_key(args):
             @ np.array([[cr, -sr, 0], [sr, cr, 0], [0, 0, 1]]))
 
 
+PROJECTIONS = {"rectilinear": 145, "panini": 175, "fisheye": 220, "stereographic": 340}
+
+
+def trajectory(args):
+    """Sample unwrapped Euler angles and horizontal FOV at output frame centres."""
+    start = numeric([args.yaw, args.pitch, args.roll, args.fov], (4,))
+    end = start if args.end_view is None else numeric(args.end_view, (4,))
+    require(args.end_view is None or args.frames > 1, "moving view needs multiple frames")
+    require(all(5 <= fov <= PROJECTIONS[args.projection] for fov in (start[3], end[3])),
+            "FOV outside projection limits")
+    aims = []
+    for yaw, pitch, roll, fov in np.linspace(start, end, num=args.frames):
+        half = math.radians(fov) / 2
+        if args.projection == "rectilinear":
+            span = math.tan(half)
+        elif args.projection == "fisheye":
+            span = half
+        else:
+            span = 2 * math.tan(half / 2)
+        aims.append(SimpleNamespace(yaw=float(yaw), pitch=float(pitch), roll=float(roll),
+                                    fov=float(fov), focal=args.width / (2 * span)))
+    return aims
+
+
 def seam_band(args, middle, focal):
-    # Reference front-lens middle row, using pixel centres and its 0.0349 rad blend.
-    x = np.arange(args.width) - (args.width - 1) / 2
-    y = np.arange(args.height)[:, None] - (args.height - 1) / 2
-    z = middle[2, 0] * x + middle[2, 1] * y + middle[2, 2] * focal
-    return np.abs(z) <= math.sin(.0349) * np.sqrt(x*x + y*y + focal*focal)
+    # Reference front-lens middle row, pixel centres and 0.0349 rad blend.
+    # Work in strips to avoid several full-resolution floating-point maps.
+    mask = np.empty((args.height, args.width), dtype=bool)
+    x = (np.arange(args.width) - (args.width - 1) / 2) / focal
+    for start in range(0, args.height, 64):
+        rows = slice(start, min(start + 64, args.height))
+        y = (np.arange(rows.start, rows.stop)[:, None] - (args.height - 1) / 2) / focal
+        if args.projection == "rectilinear":
+            u, v, w = x, y, 1
+        elif args.projection == "fisheye":
+            radius = np.hypot(x, y)
+            angle = np.minimum(radius, np.pi)
+            scale = np.divide(np.sin(angle), radius, out=np.ones_like(angle), where=radius > 0)
+            u, v, w = x * scale, y * scale, np.cos(angle)
+        else:
+            u, v = x, y
+            w = 1 - (x*x if args.projection == "panini" else x*x + y*y) / 4
+        z = middle[2, 0] * u + middle[2, 1] * v + middle[2, 2] * w
+        mask[rows] = np.abs(z) <= math.sin(.0349) * np.sqrt(u*u + v*v + w*w)
+    return mask
 
 
 CHANNELS = ("choice", "apart", "y", "cb", "cr")
 
 
-def check_trace(args, info, folder, focal, *, chart_interval=None):
+def check_trace(args, info, folder, aims, *, chart_interval=None):
     dual = args.layout == "insta"
     require(info.layout == args.layout and info.proxy == args.proxy and info.backend == args.backend,
             "source selection mismatch")
@@ -85,13 +128,12 @@ def check_trace(args, info, folder, focal, *, chart_interval=None):
     require(step > 0, "missing CFR clock")
     interval = tick * step
     require(math.isclose(float(1 / interval), info.fps), "source rate mismatch")
-    key = view_key(args)
     expected = {f"pose-{i}-0.json" for i in range(args.frames)}
     expected.update(f"frame-{i}.rgb48le" for i in range(args.frames))
     require({p.name for p in folder.iterdir() if p.suffix in (".json", ".rgb48le")} == expected,
             "missing, extra or multipart trace files")
     rows = []
-    for i in range(args.frames):
+    for i, aim in enumerate(aims):
         path = folder / f"pose-{i}-0.json"
         rgb = folder / f"frame-{i}.rgb48le"
         require(path.stat().st_size <= 131072 and rgb.stat().st_size == args.width * args.height * 6,
@@ -114,11 +156,11 @@ def check_trace(args, info, folder, focal, *, chart_interval=None):
                 "invalid exposure timing")
         require(len(row["views"]) == 1, "motion blur or missing view")
         view = row["views"][0]
-        require(view["projection"] == "rectilinear"
+        require(view["projection"] == args.projection
                 and view["centre_x"] == (args.width - 1) / 2 and view["centre_y"] == (args.height - 1) / 2
-                and math.isclose(view["focal"], focal), "view dimensions, projection or FOV mismatch")
+                and math.isclose(view["focal"], aim.focal), "view dimensions, projection or FOV mismatch")
         rotation = rotations(view["world_from_view"], (9,))[0]
-        require(np.allclose(rotation, key, atol=1e-8, rtol=0), "view angle mismatch")
+        require(np.allclose(rotation, view_key(aim), atol=1e-8, rtol=0), "view angle mismatch")
         poses = rotations(row["camera_from_world"], (306,)) @ rotation
         require(len(row["seam"]) == (120 if dual else 0), "unexpected seam bin count")
         bins = None
@@ -142,39 +184,82 @@ def summary(histogram):
                 max_abs=int(np.flatnonzero(histogram)[-1]))
 
 
+def shot_spec(args, original, rate, aims):
+    """Match one source sample per output. Key every view to avoid easing or unwrap ambiguity."""
+    def key(i, value):
+        return dict(frame=i, value=value, ease="linear")
+
+    spec = dict(version=1, recording=str(original), duration_frames=args.frames, sound="none",
+                width=args.width, height=args.height,
+                frame_rate=dict(frames=rate.numerator, seconds=rate.denominator),
+                reference_frame=args.stabilization, projection=args.projection,
+                source_time_s=[key(i, float((args.start_frame+i)/rate)) for i in (0, args.frames)],
+                virtual_shutter_angle_deg=[key(0, 0)])
+    if args.layout == "insta":
+        spec["lens_profile"] = "bare"
+    for field in ("yaw", "pitch", "roll", "fov"):
+        name = "horizontal_fov_deg" if field == "fov" else field + "_deg"
+        spec[name] = [key(i, getattr(aim, field)) for i, aim in enumerate(aims)]
+    return spec
+
+
+def export_trace(args, original, info, folder, aims):
+    require(info.motion_step_pts > 0 and info.num > 0 and info.den > 0, "missing CFR clock")
+    rate = Fraction(info.den, info.num * info.motion_step_pts)
+    spec = shot_spec(args, Path(original).resolve(strict=True), rate, aims)
+    destination = folder.parent / "export.mov"
+    folder.mkdir()
+    env = dict(os.environ, REFRAME360_RAW_DIR=str(folder), REFRAME360_RAW_RGB="1")
+    command = [args.diagnostic, "shot-preview" if args.proxy else "clip-export", "-",
+               "--decoder", "software", "--color-grade", "none"]
+    if not args.proxy:
+        command.append("--strip-metadata")
+    result = subprocess.run([*command, "-o", destination], capture_output=True, timeout=600,
+                            env=env, input=json.dumps(spec, allow_nan=False).encode())
+    require(result.returncode == 0 and destination.is_file(), "local diagnostic export failed")
+
+
 def compare(args):
     dual = args.layout == "insta"
     require(1 <= args.frames <= 360 and args.start_frame >= 0, "invalid trace range")
     require(not dual or args.start_frame == 0, "dual-lens seam history requires frame zero")
     require(dual or not args.proxy, "MAX proxy comparison is unavailable")
     require(all(16 <= n <= 7680 and n % 2 == 0 for n in (args.width, args.height))
-            and 5 <= args.fov <= 145 and all(math.isfinite(v) for v in (args.yaw, args.pitch, args.roll)),
-            "invalid dimensions or view")
+            and args.width * args.height * args.frames * 6 <= 512 * 1024**2,
+            "invalid dimensions or trace larger than diagnostic budget")
+    aims = trajectory(args)
     original = os.environ["SISU360_ORIGINAL" if dual else "SISU360_MAX"]
     proxy = os.environ["SISU360_PROXY"] if args.proxy else ""
-    folder = os.environ["SISU360_TRACE"]
-    require(original and folder and (not args.proxy or proxy), "empty fixture variable")
+    require(original and (not args.proxy or proxy), "empty fixture variable")
     options = {} if args.stabilization == "camera" else {"orientation": args.orientation}
     with s.open(original, proxy=proxy, lens="bare" if dual else "auto", motion=True,
                 seam="reframe" if dual else "fixed", backend=args.backend, **options) as src:
-        return compare_sequence(args, src, Path(folder))
+        if args.diagnostic:
+            with TemporaryDirectory() as temp:
+                folder = Path(temp) / "trace"
+                export_trace(args, original, src.info, folder, aims)
+                return compare_sequence(args, src, folder, aims)
+        folder = os.environ["SISU360_TRACE"]
+        require(folder, "empty trace variable")
+        return compare_sequence(args, src, Path(folder), aims)
 
 
-def compare_sequence(args, src, folder, *, chart_interval=None, observe=None):
+def compare_sequence(args, src, folder, aims, *, chart_interval=None, observe=None):
     """Compare identical native instants. Only generated charts supply their own CFR clock."""
     dual = args.layout == "insta"
-    focal = args.width / (2 * math.tan(math.radians(args.fov) / 2))
-    view = s.View(args.width, args.height, yaw=args.yaw, pitch=args.pitch, roll=args.roll,
-                  fov=args.fov, bits=16, interpolation=args.interpolation, stabilization=args.stabilization)
     counts, band = np.zeros((2, 65536), dtype=np.int64)
     differences = []
     frames = []
     info = src.info
-    rows = check_trace(args, info, folder, focal, chart_interval=chart_interval)
+    rows = check_trace(args, info, folder, aims, chart_interval=chart_interval)
     for i, (pts, rgb, poses, bins) in enumerate(rows):
         frame = src.seek_pts(pts) if i == 0 and args.start_frame else src.next()
         require(frame is not None and frame.pts == pts and frame.time_base == (info.num, info.den),
                 "source PTS mismatch or premature EOF")
+        aim = aims[i]
+        view = s.View(args.width, args.height, yaw=aim.yaw, pitch=aim.pitch, roll=aim.roll,
+                      fov=aim.fov, bits=16, projection=args.projection,
+                      interpolation=args.interpolation, stabilization=args.stabilization)
         angle = worst_angle(frame._poses(view), poses)
         if dual:
             differences.append(np.abs(numeric(frame._seam(), (120, 5)) - bins))
@@ -187,7 +272,7 @@ def compare_sequence(args, src, folder, *, chart_interval=None, observe=None):
         diff = np.abs(actual.astype(np.int32) - reference)
         counts += np.bincount(diff.ravel(), minlength=65536)
         if dual:
-            band += np.bincount(diff[seam_band(args, poses[8], focal)].ravel(), minlength=65536)
+            band += np.bincount(diff[seam_band(args, poses[8], aim.focal)].ravel(), minlength=65536)
         frames.append(dict(output=i, source_frame=args.start_frame + i,
                            pose_deg=angle, mean_abs=float(diff.mean())))
     seam = None
@@ -198,7 +283,7 @@ def compare_sequence(args, src, folder, *, chart_interval=None, observe=None):
     return dict(version=s.__version__, pixel_revision=s.pixel_revision, frames=len(frames),
                 layout=args.layout, proxy=args.proxy, start_frame=args.start_frame,
                 width=args.width, height=args.height, yaw=args.yaw, pitch=args.pitch,
-                roll=args.roll, fov=args.fov,
+                roll=args.roll, fov=args.fov, projection=args.projection, end_view=args.end_view,
                 orientation=None if args.stabilization == "camera" else args.orientation,
                 backend=args.backend, interpolation=args.interpolation,
                 stabilization=args.stabilization, codes=summary(counts), seam_band=summary(band),
@@ -211,6 +296,10 @@ def main():
     parser.add_argument("--start-frame", type=int, default=0)
     parser.add_argument("--layout", choices=("insta", "max_eac"), default="insta")
     parser.add_argument("--proxy", action="store_true")
+    parser.add_argument("--diagnostic", help="capture a fresh trace with this local instrumented binary")
+    parser.add_argument("--projection", choices=tuple(PROJECTIONS), default="rectilinear")
+    parser.add_argument("--end-view", type=float, nargs=4, metavar=("YAW", "PITCH", "ROLL", "FOV"),
+                        help="last frame, linear degrees from the start, angles are unwrapped")
     parser.add_argument("--backend", choices=("cpu", "cuda"), default="cpu")
     parser.add_argument("--interpolation", choices=("cubic", "reframe"), default="reframe")
     parser.add_argument("--orientation", choices=("native", "reframe"), default="reframe")
@@ -225,7 +314,8 @@ def main():
         print(json.dumps(compare(args), allow_nan=False))
     except Mismatch as error:
         parser.error(str(error))
-    except (OSError, KeyError, TypeError, ValueError, RuntimeError, OverflowError, AttributeError):
+    except (OSError, KeyError, TypeError, ValueError, RuntimeError, OverflowError, AttributeError,
+            subprocess.SubprocessError):
         parser.error("check fixture environment, trace format and installed diagnostic wheel")
 
 

@@ -16,6 +16,19 @@ This [development evidence](validation.md) applies to observed configurations on
 
 Treat every combination absent from the table as untested. See the [migration guide](migration.md) before trying a new binary or changing a consumer environment.
 
+## Comparisons with the MAX-capable fork
+
+The [Windows comparisons](validation.md#reference-orientation) cover three
+bare X4 originals, their three LRVs and three MAX originals. Both 24/1
+and 30000/1001 X4 pairs were included. The installed CPU and CUDA wheels
+were compared to a local instrumented build before encoding. The
+[complete X4 traces](validation.md#sequence-and-image-checks) cover two
+of these takes. [MAX face selection](validation.md#max-cell-boundaries)
+was also checked in later windows. These comparisons do not extend the
+capability list. A [lost moving object](validation.md#synthetic-pre-encoder-comparison)
+and [long-run drift](validation.md#long-motion-controls) block promotion.
+The same comparisons on Linux hardware remain open.
+
 ## Motion coverage
 
 Windows recheck with the FFmpeg 9.1 SDK on the same approved set. Full sensor inspection accepted all 88 bare X4 originals, 71 matching 30000/1001 proxies and 12 matching 24/1 proxies. All five mismatched proxies still failed. For the accepted inputs the reported count times the frame period agreed with the stream duration within 10 microseconds. The two known damaged tails remain excluded from complete picture claims.

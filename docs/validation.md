@@ -1309,3 +1309,27 @@ On CPU at +90° with forward motion, all 15,360 records across ten scenes matche
 | Cut | .44714 | .44714 |
 
 Both renderers lost the pole in 2 of 21 frames before encoding. They each showed a single run in the other 19, with up to 15 pixels of position error. The midpoint peak was 145.56 against 220. The failure survives removal of the output codec. The low scores on moving foreground and mixed depths remain open even though the fork and port agree.
+
+Repeat with `--yaw -90 --direction -1`, then both runs with the CUDA wheel and device-resident NVDEC. All 30,720 angular records per backend across 256 frames matched the fork in every field. The sensor hashes matched between CPU and CUDA. The nearest-rank p95 was one 16-bit code for each sequence. The largest absolute band SSIM difference between port and fork across all runs was .0000042. The maxima below use 16-bit channel codes. Each loss count was identical in the two renderers.
+
+| Backend | Yaw and motion | Worst scene MAE | Maximum | Lost pole frames | Maximum position error when visible |
+|---|---|---:|---:|---:|---:|
+| CPU | +90°, forward | .12367 | 45 | 2/21 | 15 px |
+| CUDA | +90°, forward | .11747 | 45 | 2/21 | 15 px |
+| CPU | −90°, reversed | .10161 | 40 | 1/21 | 15.5 px |
+| CUDA | −90°, reversed | .09702 | 40 | 1/21 | 15.5 px |
+
+### Moving views
+
+The [manual matrix on `9befae9`](https://github.com/rippe77/Sisu360/actions/runs/53148343697) passed Windows MSVC and clang-cl, Linux GCC and Clang, sanitizer checks, installed consumers and CUDA compilation with both primary compilers. GPU runtime checks below are local to Windows. Use the [moving-view driver](../tests/reference/reframe360-9695556.md#compare-the-installed-wheel) with pixel revision 6, ungraded RGB48, native CFR, zero virtual shutter, `world` and the fork solver. Take A original and LRV and the first MAX original were each compared on CPU and CUDA. Use 16 frames at 640 × 360 from the start, yaw 70° through 290°, pitch −20° through 25°, roll −15° through 15°. Start at 60° FOV. The table gives worst single-channel absolute errors across the two backends on a 0–255 scale before encoding.
+
+| Projection | Final FOV | A original | A LRV | MAX |
+|---|---:|---:|---:|---:|
+| Rectilinear | 130° | .844 | .233 | .023 |
+| Panini | 162° | 1.016 | .319 | .043 |
+| Fisheye | 205° | 2.342 | .611 | .023 |
+| Stereographic | 260° | 131.689 | 62.268 | .027 |
+
+The X4 angular records matched in all 15,360 comparisons per backend and the maximum rotational difference was .00001271°. The worst per-window MAE was .00713. The small mean hides large local errors in the wide stereographic sweep. Keep these windows as regressions. An earlier sweep starting at 90° or wider on the original was rejected because the fork automatically reduced the sensor side from 3840 to 1920. The repeated test used a finer first view. All accepted windows had equal decode dimensions.
+
+The `--diagnostic` option also ran directly on eight frames each of A original (`world`, rectilinear), B LRV (`camera_heading`, Panini) and the third MAX (`fpv`, fisheye) on CPU. With the gentler move from (72°, 12°, −3°, 65°) to (108°, −10°, 2°, 85°) the maximum differences were .148, .066 and .004 respectively.

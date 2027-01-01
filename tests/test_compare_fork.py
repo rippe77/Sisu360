@@ -4,6 +4,7 @@ from contextlib import nullcontext
 import json
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 from types import SimpleNamespace
 
@@ -89,6 +90,107 @@ def test_native_motion_control(trace):
     row = trace.run("--stabilization", "fpv", "--orientation", "native")
     assert trace.src.options["orientation"] == row["orientation"] == "native"
     assert row["stabilization"] == "fpv"
+
+
+@pytest.mark.parametrize("projection", ["rectilinear", "panini", "fisheye", "stereographic"])
+def test_moving_reference(trace, projection, monkeypatch):
+    monkeypatch.setattr("sisu360.View", lambda w, h, **kw: SimpleNamespace(**kw))
+    seen = []
+    for i, (row, frame) in enumerate(zip(trace.rows, trace.frames, strict=True)):
+        half = np.radians(25 + 25 * i)
+        if projection == "rectilinear":
+            span = np.tan(half)
+        elif projection == "fisheye":
+            span = half
+        else:
+            span = 2*np.sin(half)/(1+np.cos(half))
+        rotation = YAW if i == 0 else YAW @ YAW
+        row["views"][0].update(projection=projection, focal=16 / span,
+                               world_from_view=rotation.ravel().tolist())
+        poses = np.asarray(row["camera_from_world"]).reshape(2, 17, 3, 3)
+        frame._poses = lambda view, p=poses, r=rotation: p @ r
+        render = frame.render
+
+        def capture(view, inner=render):
+            seen.append((view.yaw, view.fov, view.projection))
+            return inner(view)
+
+        frame.render = capture
+    result = trace.run("--projection", projection, "--end-view", "180", "0", "0", "100")
+    assert result["projection"] == projection and result["end_view"] == [180, 0, 0, 100]
+    assert seen == [(90, 50, projection), (180, 100, projection)]
+    assert result["worst_pose_deg"] == 0 and result["codes"]["max_abs"] == 0
+    trace.run("--projection", projection, "--end-view", "179", "0", "0", "100",
+              error="view angle mismatch")
+
+
+def test_reject_incompatible_sweep_and_oversize_trace(trace):
+    trace.run("--frames", "1", "--end-view", "91", "0", "0", "60", error="multiple frames")
+    trace.run("--end-view", "90", "0", "0", "146", error="projection limits")
+    trace.run("--projection", "fisheye", "--fov", "221", error="projection limits")
+    trace.run("--width", "7680", "--height", "7680", error="diagnostic budget")
+    trace.run("--end-view", "90", "nan", "0", "45", error="non-finite")
+
+
+@pytest.mark.parametrize("projection", ["rectilinear", "panini", "fisheye", "stereographic"])
+def test_seam_band_against_spherical_rays(projection):
+    module = runpy.run_path(str(SCRIPT))
+    args = SimpleNamespace(projection=projection, width=129, height=83, frames=5,
+                           yaw=70, pitch=-20, roll=-15, fov=90, end_view=[290, 24, 15, 130])
+    aims = module["trajectory"](args)
+    assert [a.yaw for a in aims] == [70, 125, 180, 235, 290]
+    assert (aims[2].pitch, aims[2].roll, aims[2].fov) == (2, 0, 110)
+    aim = aims[0]
+    rotation = module["view_key"](aim)
+    y, x = np.indices((args.height, args.width))
+    x, y = x - 64, y - 41
+    r = np.hypot(x, y)
+    if projection == "panini":
+        yaw = 2*np.arctan2(x, 2*aim.focal)
+        tilt = np.arctan2(y*(1 + np.cos(yaw)), 2*aim.focal)
+        rays = [np.sin(yaw)*np.cos(tilt), np.sin(tilt), np.cos(yaw)*np.cos(tilt)]
+    else:
+        angle = {"rectilinear": np.arctan2(r, aim.focal),
+                 "stereographic": 2*np.arctan2(r, 2*aim.focal),
+                 "fisheye": np.minimum(np.pi, r/aim.focal)}[projection]
+        azimuth = np.arctan2(y, x)
+        rays = [np.sin(angle)*np.cos(azimuth), np.sin(angle)*np.sin(azimuth), np.cos(angle)]
+    expected = np.abs(np.einsum("i,ihw->hw", rotation[2], rays)) <= np.sin(.0349)
+    assert expected.any() and not expected.all()
+    np.testing.assert_array_equal(module["seam_band"](args, rotation, aim.focal), expected)
+
+
+def test_capture_temporary_trace_and_remove_private_outputs(trace, tmp_path, monkeypatch):
+    original = tmp_path / "private_original"
+    original.touch()
+    monkeypatch.setenv("SISU360_ORIGINAL", str(original))
+    monkeypatch.delenv("SISU360_TRACE")
+    seen = []
+
+    def export(command, *, input, env, capture_output, timeout):
+        assert command[1:3] == ["clip-export", "-"]
+        assert command[3:-1] == ["--decoder", "software", "--color-grade", "none",
+                                "--strip-metadata", "-o"]
+        assert capture_output and timeout > 0 and env["REFRAME360_RAW_RGB"] == "1"
+        assert str(original) not in command
+        spec = json.loads(input)
+        assert Path(spec["recording"]) == original.resolve()
+        assert spec["frame_rate"] == {"frames": 30000, "seconds": 1001}
+        assert spec["source_time_s"][-1]["value"] == pytest.approx(2002 / 30000)
+        assert spec["lens_profile"] == "bare" and spec["virtual_shutter_angle_deg"][0]["value"] == 0
+        folder = Path(env["REFRAME360_RAW_DIR"])
+        assert not any(folder.iterdir())
+        seen.append(folder)
+        for path in tmp_path.glob("*.*"):
+            (folder/path.name).write_bytes(path.read_bytes())
+        Path(command[-1]).touch()
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(subprocess, "run", export)
+    assert trace.run("--diagnostic", "test_cli")["codes"]["max_abs"] == 0
+    assert not seen[0].parent.exists()
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=1))
+    trace.run("--diagnostic", "test_cli", error="diagnostic export failed")
 
 
 def test_distinct_angular_bin_and_seam_band_residuals(trace):

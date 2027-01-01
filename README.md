@@ -237,6 +237,11 @@ For an original MAX omit the lens and seam arguments. Neither comparison
 requires an external renderer at runtime. To test against real fork output,
 follow the [local comparison procedure](tests/reference/reframe360-9695556.md#compare-the-installed-wheel).
 
+`examples/compare_fork.py` accepts an existing local trace or generates one
+with `--diagnostic reframe360-diagnostic`. Use `--end-view 290 25 15 130`
+to vary yaw, pitch, roll and horizontal FOV through a sequence. It checks
+the projection and virtual camera for each frame before scoring the images.
+
 `Info.imu` reports a loaded trajectory. Experimental holds remain absent from the advertised capabilities until the X4 lag, horizon, drift, lens timing and visual comparisons are independently verified. An absent rear exposure table uses the common front timing with a warning. A malformed table fails. The assumed 0.5 ms lag needs an X4 measurement. At 24/1, motion requires an explicit bare profile. Inspection advertises no new capability. An explicit profile that conflicts with the accessory flags produces a warning. A proxy with different timing remains ineligible.
 
 Use `python examples/imu_drift.py --lens bare --frames 21 --stride 6` on a local stationary scene with distant features to estimate residual motion. Set `SISU360_ORIGINAL` and optionally `SISU360_PROXY` with `--proxy`. OpenCV and NumPy are required. The report measures rotation relative to the first render. Inspect the accepted fraction and endpoint agreement before interpreting it.

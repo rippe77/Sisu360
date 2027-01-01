@@ -94,7 +94,8 @@ def compare(args, case):
         cfg = SimpleNamespace(layout="insta", proxy=False, backend=args.backend, frames=n,
                               start_frame=0, width=scene.WIDTH, height=scene.HEIGHT,
                               yaw=args.yaw, pitch=0, roll=0, fov=scene.FOV,
-                              stabilization="camera", interpolation="reframe")
+                              stabilization="camera", interpolation="reframe",
+                              projection="rectilinear", end_view=None)
         native, reference = [], []
 
         def observe(actual, expected):
@@ -103,8 +104,8 @@ def compare(args, case):
 
         with s.open(path, lens="bare", backend=args.backend, seam="reframe") as src:
             require(src.info.start_pts == 0, "unexpected chart origin")
-            comparison = fork.compare_sequence(cfg, src, folder, chart_interval=Fraction(1, scene.FPS),
-                                               observe=observe)
+            comparison = fork.compare_sequence(cfg, src, folder, fork.trajectory(cfg),
+                                               chart_interval=Fraction(1, scene.FPS), observe=observe)
             require(src.seam_updates == n and src.next() is None, "unexpected seam or frame count")
         truth = np.stack([scene.ideal(case, i, direction=args.direction) for i in range(n)])
         return dict(scene=case, sensor_sha256=digest, comparison=comparison,
