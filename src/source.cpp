@@ -145,6 +145,20 @@ struct Track {
         av_packet_unref(packet);
         draining=false;
     }
+    void check_eof() const {
+        auto* io = format->pb;
+        if (!io) return;
+        if (io->error != AVERROR_EOF) check(io->error, "read packet");
+        // A front-indexed MP4 can end on a complete packet boundary. FFmpeg
+        // then reports ordinary EOF even though the last sample is missing.
+        const int count = avformat_index_get_entries_count(stream);
+        if (count <= 0 || !(io->seekable & AVIO_SEEKABLE_NORMAL)) return;
+        const auto* last = avformat_index_get_entry(stream, count - 1);
+        if (!last || last->pos < 0 || last->size <= 0) return;
+        const int64_t bytes = avio_size(io);
+        if (bytes >= 0)
+            require(last->pos <= bytes - last->size, "truncated indexed video");
+    }
     Picture next() try {
         if (pending) return std::exchange(pending, nullptr);
         auto f=picture();
@@ -210,18 +224,23 @@ struct Track {
         require(current->pts <= target, "missing video at seek target");
         while (current->pts < target) {
             auto following = next();
-            if (!following || following->pts > target) {
-                // FFmpeg 7 can report the penultimate sample's duration for
-                // the final MP4 frame. read() already checked the stream end.
-                if (!following && end_of(stream)) return current;
-                if (current->duration > 0) {
-                    if (target >= add_ticks(current->pts, current->duration)) {
-                        require(!following, "gap in video timestamps");
-                        return {};
-                    }
-                } else if (!following) {
-                    throw std::invalid_argument("unknown final frame duration");
+            if (!following) {
+                // Lookahead may reach a damaged tail while the requested
+                // instant still lies inside the last complete picture.
+                if (current->duration > 0 && target < add_ticks(current->pts, current->duration))
+                    return current;
+                if (!end_of(stream)) {
+                    require(current->duration > 0, "unknown final frame duration");
+                    return {};
                 }
+                // A VFR stream can declare a longer final presentation
+                // interval than the decoder reports. read() bounds it.
+                check_eof();
+                return current;
+            }
+            if (following->pts > target) {
+                require(!current->duration || target < add_ticks(current->pts, current->duration),
+                        "gap in video timestamps");
                 pending = std::move(following);
                 break;
             }
@@ -561,7 +580,9 @@ struct Source::Impl {
         // overlap to this request. The future joins the other decoder even if
         // the first one throws, so no work can outlive read() or race a new seek.
         const auto read_track = [&](int k) {
-            return target ? tracks[k].select(ticks[k]) : tracks[k].next();
+            auto frame = target ? tracks[k].select(ticks[k]) : tracks[k].next();
+            if (!frame) tracks[k].check_eof();
+            return frame;
         };
         std::future<Picture> second;
         if (m->info.tracks == 2 && m->info.backend == "cuda")

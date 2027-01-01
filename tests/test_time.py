@@ -219,3 +219,36 @@ def test_reject_concealed_frame(sphere_path):
         assert source.next() is None
         np.testing.assert_array_equal(held.render(s.View(65, 33)), expected)
         np.testing.assert_array_equal(source.seek_pts(0).render(s.View(65, 33)), expected)
+
+@pytest.mark.parametrize("gop", [1, 10])
+def test_missing_indexed_tail(sphere_path, gop):
+    if not shutil.which("ffprobe"):
+        pytest.skip("Synthetic packet boundaries require ffprobe")
+    clip = encode(sphere_path, "short.mp4", "-i", sphere_path, "-c:v", "mpeg4",
+                  "-g", gop, "-bf", 0, "-video_track_timescale", 100, "-movflags", "+faststart")
+    packets = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+        "packet=pos,pts", "-of", "json", clip,
+    ]))["packets"]
+    assert [int(p["pts"]) for p in packets] == [0, 4, 8, 12, 16]
+    with s.open(clip, layout="equirect") as source:
+        assert source.seek_pts(19).pts == 16
+        assert source.next() is None
+
+    # Leave a complete front index but remove both final packets exactly at
+    # a packet boundary. There is no partial packet for the decoder to reject.
+    clip.write_bytes(clip.read_bytes()[:int(packets[3]["pos"])])
+    with s.open(clip, layout="equirect") as source:
+        assert [source.next().pts for _ in range(3)] == [0, 4, 8]
+        with pytest.raises((ValueError, RuntimeError), match="truncated|read packet"):
+            source.next()
+        assert source.next() is None
+        for t in (12, 16, 19):
+            with pytest.raises((ValueError, RuntimeError), match="truncated|read packet"):
+                source.seek_pts(t)
+            assert source.next() is None
+            assert source.seek_pts(0).pts == 0
+        assert source.seek_pts(11).pts == 8
+        with pytest.raises((ValueError, RuntimeError), match="truncated|read packet"):
+            source.next()
+        assert source.seek_pts(20) is None
