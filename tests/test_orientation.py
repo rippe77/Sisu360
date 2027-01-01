@@ -51,13 +51,13 @@ def video24(tmp_path_factory):
     return native_video(tmp_path_factory, "24", 24000)
 
 
-def trailer(change, *, fps24=False, covered=False):
+def trailer(change, *, fps24=False, covered=False, order=1):
     def fixed(k, v):
         return varint(k * 8 + 1) + struct.pack("<d", v)
 
     start = 1_000_000
     header = metadata({24: start + 100_000, 62: int(change != "encoded"),
-                       65: fields({1: 32, 2: 2000}), 104: int(covered)}, side=3840)
+                       65: fields({1: 32, 2: 2000}), 80: order, 104: 4 if covered else 3}, side=3840)
     header += fixed(25, 16.)
     if change != "delay":
         header += fixed(28, 2.)
@@ -130,6 +130,15 @@ def test_motion_records(tmp_path, video, change):
     else:
         with pytest.raises(ValueError):
             s.open(path, lens="bare", motion=True)
+
+
+def test_reversed_order_does_not_grant_native_capabilities(tmp_path, video):
+    path = tmp_path / "reversed.mp4"
+    path.write_bytes(video + trailer("ok", order=2))
+    info = s.inspect(path, lens="bare")
+    assert not info.capabilities and info.warnings
+    with pytest.raises(ValueError, match="motion"):
+        s.open(path, lens="bare", motion=True)
 
 
 @pytest.mark.parametrize("covered", [False, True])

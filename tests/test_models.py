@@ -45,6 +45,9 @@ def test_track_order(native_video):
     pairs = []
     for order in (1, 2):
         native_video.write_bytes(video + trailer(metadata({80: order})))
+        if order == 2:
+            with pytest.raises(ValueError, match="unverified.*profile"):
+                s.open(native_video)
         with s.open(native_video, lens="bare") as c:
             pairs.append(c.next().render_views(views))
     np.testing.assert_array_equal(pairs[0], pairs[1][::-1])
@@ -60,6 +63,8 @@ def test_other_modern_models_need_their_own_evidence(native_video, model):
     append_camera(native_video, {2: model})
     info = s.inspect(native_video)
     assert info.model == model and not info.capabilities and info.warnings
+    with pytest.raises(ValueError, match="unverified.*profile"):
+        s.open(native_video, lens="bare")
     with pytest.raises(ValueError, match="motion"):
         s.open(native_video, lens="bare", motion=True)
     native_video.write_bytes(video + trailer(metadata({2: model, 54: None})))
@@ -83,5 +88,31 @@ def test_physical_cover_override(native_video):
     assert auto.lens == "covered" and bare.lens == "bare"
     assert auto.calibration_id != bare.calibration_id
     assert any("override" in warning for warning in bare.warnings)
-    for profile in ("guard", "nd"):
+    with s.open(native_video, lens="bare") as src:
+        assert src.info.lens == "bare" and src.next() is not None
+    for profile in ("auto", "guard", "nd"):
         assert not s.inspect(native_video, lens=profile).capabilities
+        with pytest.raises(ValueError, match="unverified.*profile"):
+            s.open(native_video, lens=profile)
+
+
+@pytest.mark.parametrize("profile", ["guard", "nd"])
+def test_accessory_cannot_enable_rendering(native_video, profile):
+    append_camera(native_video)
+    info = s.inspect(native_video, lens=profile)
+    assert info.lens == "covered" and not info.capabilities
+    assert any("override" in warning for warning in info.warnings)
+    with pytest.raises(ValueError, match="unverified.*profile"):
+        s.open(native_video, lens=profile)
+
+
+@pytest.mark.parametrize("flags", [{68: 999}, {104: 999}, {68: None}, {104: None}, {68: 0, 104: 0}])
+def test_unknown_accessory_is_not_bare(native_video, flags):
+    append_camera(native_video, flags)
+    info = s.inspect(native_video)
+    assert info.lens == "unknown" and not info.capabilities
+    with pytest.raises(ValueError, match="unverified.*profile"):
+        s.open(native_video)
+    with s.open(native_video, lens="bare") as src:
+        assert src.info.lens == "bare"
+        assert any("override" in warning for warning in src.info.warnings)

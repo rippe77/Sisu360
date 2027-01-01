@@ -261,17 +261,20 @@ bool insta(Metadata& m,const std::filesystem::path& path,const Options& opt) {
         }
     }
     m.front=f.number[80]==2?0:1;
-    auto setting=f.number[68], detected=f.number[104];
-    bool covered=setting==4 || setting==5 || setting==7 || setting==8 || setting==9 || setting==12 ||
-                 detected==1 || detected==2 || (detected>=4 && detected<=8);
+    // Only the observed X4 combination is a candidate for automatic bare optics.
+    // Unknown or missing tags cannot rule out a physical accessory.
+    const auto setting = f.number[68], detected = f.number[104];
+    const bool covered = setting == 4 || setting == 5 || setting == 7 || setting == 8 ||
+                         setting == 9 || setting == 12 || detected == 1 || detected == 2 ||
+                         (detected >= 4 && detected <= 8);
+    const bool bare = i.model == "Insta360 X4" && setting == 6 && detected == 3;
+    i.lens = bare ? "bare" : covered ? "covered" : "unknown";
     if (opt.lens != "auto") {
-        const bool selected = opt.lens != "bare";
-        if (selected != covered)
+        const char* selected = opt.lens == "bare" ? "bare" : "covered";
+        if (i.lens != selected)
             i.warnings.emplace_back("Lens override differs from the camera accessory flags.");
-        covered = selected;
+        i.lens = selected;
     }
-    i.lens=covered?"covered":"bare";
-    float cover=covered?(i.model=="Insta360 X4"?1.015f:i.model=="Insta360 X5"?1.024f:1.0225f):1.f;
     // A lens count, two complete coefficient sets, and an optional trailing
     // factory flag. A corrupt long form must never shift or replace coefficients.
     const bool compact = !f.text.contains(111);
@@ -295,7 +298,7 @@ bool insta(Metadata& m,const std::filesystem::path& path,const Options& opt) {
         require(cw>0 && ch>0 && side>0 && a[1]>0 && a[2]>0,"invalid lens geometry");
         float scale=i.height/side;
         auto& l=m.lens[k];
-        l.mirror=a[0];l.fx=a[1]*scale;l.fy=a[2]*scale;l.cover=cover;
+        l.mirror=a[0];l.fx=a[1]*scale;l.fy=a[2]*scale;
         l.cx=((a[3]>=cw?a[3]-cw:a[3])-(cw-side)/2)*scale;
         l.cy=(a[4]-(ch-side)/2)*scale;
         l.transform=rz((90-a[7])*rad)*rx(a[5]*rad)*ry(a[6]*rad)*ry(k*pi);

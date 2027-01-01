@@ -10,7 +10,7 @@ This [development evidence](validation.md) applies to observed configurations on
 | X4 accessories, HDR, LOG and other modes | Unqualified | Original pairs, mode-specific timing, optics and color tests |
 | X3 paired original | Footer v3 inspection only. One real 2880 × 2880 pair with submode 12. | Mode identification, LRV, optics, clock, motion, render and quality |
 | X3 packed and companion roles | Synthetic inspection only | Complete original recordings and companions |
-| X4 Air, X5 and X6 | Unverified | Separate native evidence per profile |
+| X4 Air, X5 and X6 | Synthetic metadata inspection only. Rendering disabled | Separate native evidence per profile |
 | GoPro MAX original 5.6K | Synthetic equal-angle chart, three originals on Windows and one also on WSL2, experimental world, heading and FPV | Sensor lag, independent landmarks, held-out motion and seams |
 | MAX LRV, MAX2 | Unsupported | Independent layout and sensor evidence |
 
@@ -19,6 +19,10 @@ Treat every combination absent from the table as untested. See the [migration gu
 ## X4 evidence
 
 With `a0652f4` on Windows, the installed package opened the original motion track of 88 confirmed bare-lens X4 standard recordings. All used a common shutter table. Seven camera accessory indications disagreed with the physical profile (six at 24 fps). Use explicit `lens="bare"` only with independent confirmation. The flag discrepancy now produces a warning. Duplicate identity, timing, crop or calibration fields fail validation.
+
+Across these originals the front lens was always on the second video track. The automatic bare candidate is limited to X4 accessory settings 6 and 3 (fields 68 and 104 respectively). Even this combination needs confirmation from the operator. Other settings may signal a cover or unknown optics. A covered or unknown result blocks opening until the operator explicitly confirms a bare X4. Guard and ND remain inspection-only. The previous estimated cover corrections have been removed.
+
+A reversed original track order has synthetic spatial tests only. A camera-relative diagnostic open requires two tracks and explicit `lens="bare"` for that order. Do not infer native capabilities, proxy packing or motion alignment from this diagnostic. Other order values and unsupported camera modes fail inspection.
 
 Of 88 proposed companions, 83 matched calibration, capture, header timing and initial presentation samples. Motion loading succeeded for each accepted pair. The five rejected LRVs start at the expected tick but are longer than their originals, by one frame at 30000/1001 and by 173, 181, 182 and 187 frames at 24/1. Do not truncate or offset these companions without independent alignment evidence. A successful match still needs full timeline and quality checks.
 

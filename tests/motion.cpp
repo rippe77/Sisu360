@@ -289,7 +289,7 @@ void projection() {
     for (int k = 0; k < 2; ++k) {
         auto& lens = m->lens[k];
         lens.cx = lens.cy = lens.fx = lens.fy = 90;
-        lens.mirror = lens.cover = 1;
+        lens.mirror = 1;
         lens.transform = rz(pi / 2) * ry(k * pi);
     }
     try {

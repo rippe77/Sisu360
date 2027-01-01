@@ -29,7 +29,7 @@ inline Mat rx(float t) { return {{1,0,0},{0,cosf(t),sinf(t)},{0,-sinf(t),cosf(t)
 inline Mat rz(float t) { return {{cosf(t),sinf(t),0},{-sinf(t),cosf(t),0},{0,0,1}}; }
 struct Lens {
     Mat transform;
-    float mirror,fx,fy,cx,cy,cover,d[13];
+    float mirror,fx,fy,cx,cy,d[13];
 };
 struct Surface {
     const unsigned char* planes[3]{};

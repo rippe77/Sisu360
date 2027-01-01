@@ -87,7 +87,7 @@ def test_calibration_identity(pair):
     original, _ = pair
     base = original.read_bytes()
     ids = set()
-    for change in ({}, {80: 1}, {27: fields({3: 178})}):
+    for change in ({}, {80: 2}, {27: fields({3: 178})}):
         original.write_bytes(base + trailer(metadata(change)))
         ids.add(s.inspect(original).calibration_id)
     assert len(ids) == 3
@@ -113,7 +113,7 @@ def test_mismatched_optics(pair):
     proxy.write_bytes(packed + trailer(metadata({80: None})))
     assert s.inspect(original, proxy=proxy).proxy
     for changes in ({54: None}, {54: "2_bad"}, {27: fields({3: 178})},
-                    {68: 4}, {104: 1}, {80: 1}, {111: "unexpected"}):
+                    {68: 4}, {104: 1}, {80: 2}, {111: "unexpected"}):
         proxy.write_bytes(packed + trailer(metadata(changes)))
         for action in (s.inspect, s.open):
             with pytest.raises(ValueError, match="proxy"):
@@ -125,6 +125,15 @@ def test_mismatched_optics(pair):
     proxy.write_bytes(packed + trailer(fields({54: "duplicate"}) + metadata()))
     with pytest.raises(ValueError, match="ambiguous"):
         s.inspect(original, proxy=proxy)
+
+
+def test_reversed_proxy_order_needs_evidence(pair):
+    original, proxy = pair
+    append_camera(original, {80: 2})
+    append_camera(proxy, {80: None})
+    assert not s.inspect(original, proxy=proxy, lens="bare").capabilities
+    with pytest.raises(ValueError, match="unverified.*profile"):
+        s.open(original, proxy=proxy, lens="bare")
 
 
 def test_duplicate_header(pair):

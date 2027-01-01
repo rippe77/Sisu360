@@ -35,9 +35,9 @@ def metadata(overrides=None, side=180):
         26: fields({1: 0}),
         27: fields({3: side}),
         54: "_".join(map(str, [2] + lens * 2)),
-        68: 0,
-        80: 2,
-        104: 0,
+        68: 6,
+        80: 1,
+        104: 3,
     }
     values.update(overrides or {})
     return fields(values)

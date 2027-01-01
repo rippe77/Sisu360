@@ -122,12 +122,7 @@ S360_HD inline LensPoint project_lens(const Lens& l, Vec direction) {
     float tx = d[5] + d[7] * r, ty = d[6] + d[8] * r;
     float u = x * radial + (r + 2 * x * x) * tx + 2 * x * y * ty + r * (d[9] + r * d[11]);
     float v = y * radial + (r + 2 * y * y) * ty + 2 * x * y * tx + r * (d[10] + r * d[12]);
-    float e = l.cover;
-    if (e != 1) {
-        float a = acosf(bounded(p.z, -1.f, 1.f)) * 2 / pi;
-        e -= .0052f * (1 - a * a);
-    }
-    return {l.cx + l.fx * u * e, l.cy + l.fy * v * e, true};
+    return {l.cx + l.fx * u, l.cy + l.fy * v, true};
 }
 S360_HD inline bool lens_pixel(const Job& j, Vec direction, int k, Vec& color) {
     const auto& s = j.surface[k];

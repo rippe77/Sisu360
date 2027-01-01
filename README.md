@@ -159,6 +159,8 @@ For a 5.6K MAX original use `sisu360.inspect(path)` to check strip geometry, tim
 
 ### Experimental X4 stabilization
 
+For native Insta360 video, only the bare X4 profile can render. `inspect` can report other models and accessory flags for diagnosis. `open` rejects X4 Air, X5, X6, guards, ND and unresolved optics before decoder startup. Check the [track order and accessory limits](docs/support.md#x4-evidence) before overriding a camera flag.
+
 Keep the default camera-relative mode for ordinary opens. For a confirmed bare X4 standard original at 30000/1001 or exactly 24 fps, request motion loading with `Options::motion = true` or `sisu360.open(path, lens="bare", motion=True)`. A matching LRV uses the original's IMU and exposure tables. The solver runs once at open. Invalid sensor ranges, incomplete coverage and mismatched clocks raise errors. A retained frame shares the immutable trajectory.
 
 Set `View.stabilization` in C++ or pass `stabilization=` to the Python view constructor. `camera` uses camera coordinates without rolling correction. `world` levels against estimated gravity with zero yaw at the first exposed frame. `camera_heading` follows a smoothed horizontal heading. `fpv` removes high-frequency rotation using the raw gyro and retains banking. The latter three modes compensate sensor readout. They currently share the same conservative gravity and initial-heading requirements. Use `--stabilization` in the benchmark and comparison tools to select a matching mode.

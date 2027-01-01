@@ -461,8 +461,14 @@ struct Source::Impl {
                 i.warnings.emplace_back("Experimental MAX layout. Only initial metadata checked. Orientation unverified.");
             }
         } else {
-            const bool x4 = native_profile && i.model == "Insta360 X4" && i.mode == "standard" &&
-                            i.lens == "bare" &&
+            // Reversed tracks are tested on synthetic originals only. The packed
+            // proxy order and motion timing have no evidence for that variant.
+            const bool bare_x4 = i.model == "Insta360 X4" && i.mode == "standard" && i.lens == "bare";
+            const bool observed_order = m->front == 1;
+            if (!headers_only && !opt.motion)
+                require(bare_x4 && (observed_order || (i.tracks == 2 && opt.lens == "bare")),
+                        "unverified camera, lens or track profile");
+            const bool x4 = native_profile && bare_x4 && observed_order &&
                             ((i.proxy && i.width == 1664 && s->codecpar->codec_id == AV_CODEC_ID_H264) ||
                              (i.tracks == 2 && i.width == 3840 && s->codecpar->codec_id == AV_CODEC_ID_HEVC));
             const bool known = x4 && rate.matches(30'000, 1001);
