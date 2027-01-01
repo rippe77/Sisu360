@@ -1076,3 +1076,16 @@ Run `python examples/seam_alignment.py --lens bare --frames 12` on the original 
 Each row had 1,520 candidates. All sampled rays were covered by both lenses. One right-hand scene yielded no matches in either source and one left LRV scene had only one common match. Accepted samples can include close subjects, moving objects and projection or timing errors. Correspondences recur across consecutive frames. These are exploratory observations with unknown physical depth. A better average after interpolation can reflect smoothing. Reject global shifts. Keep the distant-landmark gate open and test temporally separated estimates on other footage. This was a quality run under concurrent work, with 28.74% average CPU activity outside the process and 66.20% in the busiest sampled interval.
 
 Windows MSVC CPU and NVCC 12.8 packages passed the sphere and four CPU and seven GPU-build CTests. Both external installed consumer checks worked with OpenCV 5.1 and with OpenCV disabled, including the negative strict check. The CPU lens and seam subset passed 34 tests, with four optional GPU tests skipped. The GPU-enabled run passed 92 tests including the zoom, seek and host-load checks. A seek to PTS 1 in the synthetic chart decoded an earlier picture too. The regression test compares the work with direct seeking and verifies the returned PTS separately.
+
+### Estimating a shift one second earlier
+
+At `7783490`, take ten more verified X4 pairs with no recording in common with the training or held-out clips above. Use the first six remaining 30000/1001 and four 24/1 pairs of at least four seconds. Use NVDEC on Windows, downloading each decoded frame for host analysis. At the middle frame minus 30 or 24 native frames respectively, fit each seam independently on four consecutive frames. Require eight matches spanning at least three frames. Use the component median limited to a Euclidean magnitude of four pixels. Freeze the shift, seek to the middle and measure the next eight frames with the same method. Fit and score each source type independently.
+
+| Input | Seam | Fits out of 10 | Improved / worse / no common matches | Common locations | Median p95 px before / after |
+|---|---|---:|---|---:|---|
+| Original | Left | 8 | 6 / 2 / 0 | 716 | 2.918 / 2.774 |
+| Original | Right | 5 | 3 / 1 / 1 | 302 | 2.117 / 1.856 |
+| LRV | Left | 5 | 3 / 1 / 1 | 197 | 3.399 / 3.210 |
+| LRV | Right | 4 | 3 / 0 / 1 | 87 | 3.784 / 2.990 |
+
+Only 19 of 40 seam and source combinations supplied a fit and at least one common location. Of those, 15 improved and four worsened. Two left original estimates relied on just one and two common locations when scored. On a right original with 63 common locations p95 grew from 1.968 to 3.214 px. Keep this experiment offline. Test estimates with spatially distributed landmarks, depth labels and temporal consistency through the complete transition. Average outside CPU load was 24.97%. No speed comparison was made.
