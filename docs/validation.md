@@ -812,3 +812,25 @@ With the Windows MSVC CUDA wheel, repeat the four-view LRV CPU workload from [th
 | 3 | 149.95 / 151.28 | 160.07 / 161.93 | 169.58 / 171.53 | 159.81 / 161.93 |
 
 Removing input and decoding from the timed section did not improve delivery. A short preliminary sweep on the same retained view (three warmup, 15 measured) gave p50 values of 43.65 and 42.97 ms at six threads for the CPU and CUDA wheels. One of the single-thread runs varied from about 205 ms p50 to 923 ms p95. Short runs are unsuitable for selecting a thread count here. Profile CPU clocks, scheduling and hot code during sustained work before changing the implementation.
+
+## Concealed output damage
+
+In `tests/test_video_bench.py::test_reject_concealed_output` generate four independent H.264 frames and replace the second half of the last packet payload with zeros. Keep the container and timestamps intact. The clean file passed verification. FFprobe 9.1 reported a decoding error on the damaged file but exited successfully with all four frame timestamps. This reproduced with the Windows NVENC and Linux libx264 fixtures. The earlier video benchmark accepted both damaged files.
+
+Both `examples/video_bench.py` and `examples/compare.py` now reject diagnostic output at FFprobe error level even when the frame count and PTS look correct. The video difference pass also stops on FFmpeg errors. Keep diagnostics private. This catches reported damage and cannot detect every possible bitstream change. These tools run independently of the library's existing packet and decoded-frame error checks.
+
+The updated installed-package suite on the same laptop passed 289 Python tests with 11 skips, the synthetic sphere and seven native CTests per CUDA build on Windows and Debian under WSL2. The Debian GCC CPU run without a driver passed 279 tests with 21 skips and all four CTests.
+
+### Repeat with strict verification
+
+Repeat the [Windows five-pair comparison](#paired-video-after-the-sdk-update) with the installed CUDA build at `81c2ea1` and the stricter diagnostic. Keep FFmpeg 9.1, the SisuCutAI legacy path, device, original, 120-frame camera trajectory and encoder settings fixed. Each timed path includes its own verification. Independently run the stricter check on all five reference MP4s after timing. All passed.
+
+| First | Reference s | Sisu360 s | Saved s | Paired ratio |
+|---|---:|---:|---:|---:|
+| Reference | 10.8644 | 4.3240 | 6.5404 | 2.513 |
+| Sisu360 | 11.2822 | 3.8550 | 7.4272 | 2.927 |
+| Reference | 10.4032 | 4.4796 | 5.9236 | 2.322 |
+| Sisu360 | 10.7380 | 4.5497 | 6.1883 | 2.360 |
+| Reference | 11.1761 | 5.1248 | 6.0513 | 2.181 |
+
+The median paired ratio was 2.36, with a median saving of 6.1883 seconds. Sisu360 delivered 23.42–31.13 fps through verification and used less than 578 MiB peak parent RSS. All five runs reported 240 lens pictures with no decoded-frame downloads. Separately comparing the last reference against a fresh output reproduced the earlier BGR8 differences (MAE 1.7233, worst frame p95 6, maximum 31, PSNR 40.16 dB). This confirms a repeatable advantage on this video-only camera-relative workload. Keep reference quality and full delivery with stabilized poses, audio and mixed cuts unverified.

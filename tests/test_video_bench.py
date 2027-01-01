@@ -49,6 +49,39 @@ def encoder():
     return "libx264"
 
 
+def test_reject_concealed_output(tmp_path, monkeypatch):
+    """A decoder may conceal damage, return success and report every expected PTS."""
+    from fractions import Fraction
+    from types import SimpleNamespace
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "examples"))
+    import compare
+    import video_bench as video
+
+    clip = tmp_path / "private-output.mp4"
+    args = SimpleNamespace(frames=4, width=256, height=144, rate=Fraction(25))
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=256x144:r=25",
+        "-frames:v", "4", "-g", "1", "-c:v", encoder(), "-colorspace", "bt709",
+        "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", clip,
+    ], check=True)
+    video.verify(clip, args)
+    compare.probe(clip, args)
+    packet = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+        "packet=pos,size", "-of", "json", clip,
+    ]))["packets"][-1]
+    # Keep the container index, timestamps and picture header intact.
+    pos, size = int(packet["pos"]), int(packet["size"])
+    data = bytearray(clip.read_bytes())
+    data[pos + size // 2:pos + size] = bytes(size - size // 2)
+    clip.write_bytes(data)
+
+    for probe, error in ((video.verify, video.Mismatch), (compare.probe, compare.Mismatch)):
+        with pytest.raises(error, match="probe") as failure:
+            probe(clip, args)
+        assert "private" not in str(failure.value) and str(tmp_path) not in str(failure.value)
+
+
 @pytest.mark.parametrize("reuse,prefetch", [(False, False), (True, False), (True, True)])
 def test_video_full_count(tmp_path, reuse, prefetch):
     codec = encoder()

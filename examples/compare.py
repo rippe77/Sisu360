@@ -44,10 +44,13 @@ def probe(reference, args):
     entries = ("stream=codec_name,time_base,width,height,sample_aspect_ratio,pix_fmt,"
                "color_range,color_space,color_transfer,color_primaries:"
                "stream_side_data=rotation:frame=pts,width,height")
-    result = json.loads(subprocess.check_output(
+    scan = subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", entries,
-         "-of", "json", reference], stderr=subprocess.DEVNULL,
-    ))
+         "-of", "json", reference], capture_output=True, timeout=300,
+    )
+    # Reject even recoverable decode errors without exposing private diagnostics.
+    require(scan.returncode == 0 and not scan.stderr.strip(), "reference video probe failed")
+    result = json.loads(scan.stdout)
     require(len(result["streams"]) == 1, "expected exactly one reference video track")
     stream = result["streams"][0]
     require(stream.get("sample_aspect_ratio", "1:1") == "1:1", "non-square reference pixels")

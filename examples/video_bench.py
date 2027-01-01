@@ -30,13 +30,15 @@ def require(condition, message):
 
 
 def verify(path, args):
-    raw = subprocess.check_output([
+    probe = subprocess.run([
         "ffprobe", "-v", "error", "-show_entries",
         "stream=codec_type,codec_name,time_base,width,height,pix_fmt,color_space,color_range,"
         "color_primaries,color_transfer,sample_aspect_ratio:frame=pts,width,height:stream_side_data=rotation",
         "-of", "json", str(path),
-    ], stderr=subprocess.DEVNULL, timeout=300)
-    result = json.loads(raw)
+    ], capture_output=True, timeout=300)
+    # A concealed frame can still have a valid PTS and a successful exit code.
+    require(probe.returncode == 0 and not probe.stderr.strip(), "encoded video probe failed")
+    result = json.loads(probe.stdout)
     stream, = result["streams"]
     require(stream["codec_name"] == "h264" and stream["codec_type"] == "video"
             and stream["pix_fmt"] == "yuv420p" and stream["color_space"] == "bt709"
@@ -62,7 +64,7 @@ def encoded_difference(path, reference, args):
 
     def decode(clip):
         return subprocess.Popen([
-            "ffmpeg", "-nostdin", "-v", "error", "-i", str(clip), "-map", "0:v:0",
+            "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", str(clip), "-map", "0:v:0",
             "-fps_mode", "passthrough", "-vf", "scale=in_color_matrix=bt709",
             "-pix_fmt", "bgr24", "-f", "rawvideo", "-",
         ], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
