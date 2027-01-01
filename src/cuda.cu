@@ -1,4 +1,4 @@
-#include "project.cuh"
+#include "grid.cuh"
 #include "gpu_profile.hpp"
 #include <algorithm>
 #include <cuda_runtime.h>
@@ -49,6 +49,20 @@ __global__ void project_view(const Job job, uint8_t* data, size_t pitch, unsigne
         atomicExch(uncovered, 1u);
 }
 
+template <class Point>
+__global__ void project_cells(const Job job, uint8_t* data, size_t pitch, unsigned* uncovered) {
+    __shared__ Point points[4];
+    const int left = blockIdx.x * grid::size, top = blockIdx.y * grid::size;
+    if (!threadIdx.y && threadIdx.x < 4)
+        grid::corner(job, left, top, threadIdx.x, points);
+    __syncthreads();
+    const int x = left + threadIdx.x, y = top + threadIdx.y;
+    const bool missing = x < job.width && y < job.height &&
+                         !grid::draw(job, points, x, y, data + y * pitch + x * 3 * (job.bits / 8));
+    if (uncovered && __syncthreads_or(missing) && !threadIdx.x && !threadIdx.y)
+        atomicExch(uncovered, 1u);
+}
+
 struct Event {
     cudaEvent_t handle;
     Event() { check_cuda(cudaEventCreate(&handle), "create timing event"); }
@@ -73,8 +87,8 @@ struct Timings {
 template <bool Measure = false>
 void launch(const Job& job, void* dst, size_t pitch, cudaStream_t stream,
             unsigned* uncovered = nullptr, Timings* times = nullptr) {
-    const dim3 block(32, 8);
-    const dim3 grid((job.width + block.x - 1) / block.x, (job.height + block.y - 1) / block.y);
+    const dim3 block(job.cells && !job.small ? grid::size : 32, grid::size);
+    const dim3 blocks((job.width + block.x - 1) / block.x, (job.height + block.y - 1) / block.y);
     check_cuda(cudaGetLastError(), "previous CUDA operation");
     // Keep diagnostics independent for concurrent views. The only control
     // readback is a 4-byte flag for the calibrated dual-lens layout.
@@ -89,10 +103,14 @@ void launch(const Job& job, void* dst, size_t pitch, cudaStream_t stream,
     if constexpr (Measure)
         times->start.mark(stream);
     auto* pixels = static_cast<uint8_t*>(dst);
-    if (job.supersample)
-        project_view<true><<<grid, block, 0, stream>>>(job, pixels, pitch, uncovered);
+    if (job.cells && job.layout == 1)
+        project_cells<grid::Corner><<<blocks, block, 0, stream>>>(job, pixels, pitch, uncovered);
+    else if (job.cells && !job.small)
+        project_cells<FacePoint><<<blocks, block, 0, stream>>>(job, pixels, pitch, uncovered);
+    else if (job.supersample)
+        project_view<true><<<blocks, block, 0, stream>>>(job, pixels, pitch, uncovered);
     else
-        project_view<false><<<grid, block, 0, stream>>>(job, pixels, pitch, uncovered);
+        project_view<false><<<blocks, block, 0, stream>>>(job, pixels, pitch, uncovered);
     check_cuda(cudaGetLastError(), "launch projection");
     // Even on an event failure, finish queued work before releasing the frame.
     const auto kernel_recorded =

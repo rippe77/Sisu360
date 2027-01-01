@@ -12,6 +12,7 @@ from fixtures_camera import append_camera
 from fixtures_h264 import fixture_encoder
 import seam_scene as scene
 from sphere import sphere
+from test_lens import lens, packed
 from test_time import encode, inspect_frames
 
 
@@ -82,9 +83,10 @@ def test_history_and_retention(tmp_path):
 
 
 @pytest.mark.parametrize("side", [-1, 1])
-def test_corrected_plane(tmp_path, side):
+@pytest.mark.parametrize("mode", ["cubic", "reframe"])
+def test_corrected_plane(tmp_path, side, mode):
     path = scene.write_y4m(tmp_path / "near.y4m", "near", seam=side, frames=[4])
-    view = s.View(640, 360, yaw=90 * side, fov=50, interpolation="cubic")
+    view = s.View(640, 360, yaw=90 * side, fov=50, interpolation=mode)
     with s.open(path, lens="bare", seam="reframe") as src:
         frame = src.next()
         result = frame.render(view)
@@ -92,7 +94,57 @@ def test_corrected_plane(tmp_path, side):
     # A corrected view should leave the unblended diagnostic available.
     with s.open(path, lens="bare") as src:
         fixed = src.next()
-    np.testing.assert_array_equal(fixed._lens_samples(view), frame._lens_samples(view))
+    if mode == "cubic":
+        np.testing.assert_array_equal(fixed._lens_samples(view), frame._lens_samples(view))
+    else:
+        with pytest.raises(ValueError, match="single-ray"):
+            frame._lens_samples(view)
+        with pytest.raises(ValueError, match="requires"):
+            fixed.render(view)
+
+
+def test_cell_interpolation(tmp_path):
+    # Interpolate weight and colour separately between corners. The last
+    # partial cell must use the next grid point outside the picture.
+    path, _ = clip(tmp_path)
+    with s.open(path, lens="bare", seam="reframe") as src:
+        frame = src.seek_pts(2)
+    view = s.View(83, 13, yaw=90, fov=40, bits=16, interpolation="reframe")
+    image = frame.render(view)
+
+    def smooth(x):
+        x = np.clip(x, 0, 1)
+        return x*x*(3-2*x)
+
+    y, x = np.mgrid[:17:8, :89:8]
+    scale = np.tan(np.deg2rad(20)) / 41.5
+    right, down = (x - 41)*scale, (y - 6)*scale
+    angle = np.arcsin(-right / np.sqrt(1 + right**2 + down**2))
+    yy, xx = np.mgrid[:13, :83] / 8
+    a, b = yy.astype(int), xx.astype(int)
+    fy, fx = yy - a, xx - b
+
+    def sample(z):
+        return ((1-fx) * ((1-fy)*z[a, b] + fy*z[a+1, b]) +
+                fx * ((1-fy)*z[a, b+1] + fy*z[a+1, b+1]))
+
+    front = sample(smooth((angle + .0349)/.0698))
+    shift = sample((80 - 160/6)*.5*(1-smooth(abs(angle)/.4363)))
+    expected = ((160 + shift)*front + (80 - shift)*(1-front) - 16) * 65535 / 219
+    np.testing.assert_allclose(image[..., 0], expected, atol=.6, rtol=0)
+    np.testing.assert_array_equal(image[..., 0], image[..., 2])
+    assert not np.array_equal(image, frame.render(s.View(83, 13, yaw=90, fov=40, bits=16,
+                                                          interpolation="cubic")))
+    np.testing.assert_array_equal(image, frame.render(view))
+
+
+def test_incomplete_cell_coverage(tmp_path):
+    packed(tmp_path, lens(72), lens(72))
+    with s.open(tmp_path / "packed.y4m", lens="bare", seam="reframe") as src:
+        frame = src.next()
+    with pytest.raises(ValueError, match="uncovered ray"):
+        frame.render(s.View(83, 13, yaw=90, fov=40, interpolation="reframe"))
+    assert frame.render(s.View(1, 1, interpolation="reframe")).shape == (1, 1, 3)
 
 
 def test_seam_rejections(tmp_path):
@@ -202,7 +254,7 @@ def test_cuda_overlap(tmp_path):
     calibrated(path)
     options = dict(lens="bare", seam="reframe")
     views = [s.View(160, 90, yaw=yaw, interpolation=mode, bits=depth)
-             for yaw in (-90, 90) for mode in ("bilinear", "cubic", "bilinear_2x2")
+             for yaw in (-90, 90) for mode in ("bilinear", "cubic", "bilinear_2x2", "reframe")
              for depth in (8, 16)]
     with (s.open(path, backend="nvdec", **options) as host,
           s.open(path, backend="cuda", **options) as device):

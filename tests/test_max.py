@@ -149,6 +149,44 @@ def probe(face, across, down, full, interpolation="bilinear"):
     return view, np.clip(expected, 0, 255)
 
 
+@pytest.mark.parametrize("backend", [
+    "cpu", pytest.param("cuda", marks=pytest.mark.skipif(
+        os.getenv("SISU360_TEST_CUDA") != "1", reason="optional NVDEC and CUDA")),
+])
+def test_reframe_cells(tmp_path, strips, backend):
+    with s.open(mux(tmp_path, strips), backend=backend) as source:
+        frame = source.next()
+        # A cell straddles the boundary between the front and right
+        # faces. Their chroma markers must stay distinct right up to the join.
+        edge = s.View(642, 83, yaw=45, fov=50, interpolation="reframe")
+        image = frame.render(edge)
+        for col in range(317, 325):
+            _, expected = probe(1, .999, .5, False) if col < 321 else probe(2, .001, .5, False)
+            np.testing.assert_allclose(image[41, col], expected, atol=.51, rtol=0)
+
+        # Across the duplicated 64 columns, interpolate the unsplit local
+        # coordinate first, then mix the two copies using that coordinate.
+        for width in (251, 511):
+            view = s.View(width, 17, yaw=90, fov=50, bits=16, interpolation="reframe")
+            row = frame.render(view)[8, :, 0]
+            x = np.arange(width)
+            scale = np.tan(np.deg2rad(25)) * 2 / width
+
+            def u(column):
+                angle = np.arctan((column - (width - 1)/2) * scale)
+                return (.5 + 2/np.pi * angle)*1312 - .5
+
+            if width == 251:  # Fewer than five pixels per degree.
+                coords = u(x)
+            else:
+                coords = u(x//8 * 8) * (1 - x%8/8) + u(x//8 * 8 + 8) * (x%8/8)
+            blend = np.clip((coords - 624)/63, 0, 1)
+            expected = (111 + 27*(2*blend - 1) - 16) * 65535 / 219
+            middle = abs(x - width//2) <= width//12
+            np.testing.assert_allclose(row[middle], expected[middle], atol=.64, rtol=0)
+        assert source.downloads == 0
+
+
 @pytest.mark.parametrize("full", [False, True])
 def test_eac_chart(tmp_path, strips, full):
     path = mux(tmp_path, strips, "full" if full else "")
@@ -171,7 +209,8 @@ def test_eac_chart(tmp_path, strips, full):
             points.extend(product((0.25, 0.75), repeat=2))
             if face % 3 != 1:
                 points.extend(((x + 0.5) / 1312, 0.5) for x in (623, 624, 625, 640, 671, 686, 687, 688))
-            for (u, v), mode in product(points, ("bilinear", "cubic")):
+            modes = ("bilinear", "cubic") if full else ("bilinear", "cubic", "reframe")
+            for (u, v), mode in product(points, modes):
                 view, expected = probe(face, u, v, full, mode)
                 np.testing.assert_allclose(frame.render(view)[0, 0], expected, atol=0.51, rtol=0,
                                            err_msg=f"face {face} at {u}, {v}")

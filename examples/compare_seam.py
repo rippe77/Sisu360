@@ -1,7 +1,7 @@
 """Compare synthetic seam views to a midpoint camera from a source checkout.
 
 python examples/compare_seam.py --case pole
-python examples/compare_seam.py --case all --seam reframe --reference reframe360
+python examples/compare_seam.py --case all --seam reframe --interpolation reframe --reference reframe360
 
 Native uses the installed CPU library and packed Y4M. The optional CLI path
 also needs FFmpeg and FFprobe on PATH or in FFMPEG and FFPROBE. It compares
@@ -63,7 +63,8 @@ def score(case, direction, truth, actual):
 
 def native(path, n, args):
     options = {} if args.seam == "fixed" else {"seam": args.seam}
-    view = s.View(scene.WIDTH, scene.HEIGHT, yaw=args.yaw, fov=scene.FOV, interpolation="cubic")
+    view = s.View(scene.WIDTH, scene.HEIGHT, yaw=args.yaw, fov=scene.FOV,
+                  interpolation=args.interpolation)
     images = []
     try:
         source = s.open(path, lens="bare", backend="cpu", **options)
@@ -258,14 +259,18 @@ def main():
     parser.add_argument("--yaw", type=int, choices=(-90, 90), default=90)
     parser.add_argument("--direction", type=int, choices=(-1, 1), default=1)
     parser.add_argument("--seam", choices=("fixed", "reframe"), default="fixed")
+    parser.add_argument("--interpolation", choices=("cubic", "reframe"), default="cubic")
     parser.add_argument("--reference", help="optional deployed reframe360 executable")
     parser.add_argument("--ffmpeg", default=os.environ.get("FFMPEG", "ffmpeg"))
     parser.add_argument("--ffprobe", default=os.environ.get("FFPROBE", "ffprobe"))
     args = parser.parse_args()
+    if args.interpolation == "reframe" and args.seam != "reframe":
+        parser.error("--interpolation reframe requires --seam reframe")
     try:
         cases = scene.CASES if args.case == "all" else [args.case]
         result = dict(sisu360=s.__version__, pixel_revision=s.pixel_revision, backend="cpu",
-                      seam=args.seam, interpolation="cubic", yaw=args.yaw, direction=args.direction,
+                      seam=args.seam, interpolation=args.interpolation, yaw=args.yaw,
+                      direction=args.direction,
                       fps=scene.FPS, fov=scene.FOV, stabilization="camera", lens="bare")
         result["native_sha256"] = hashlib.sha256(Path(s._sisu360.__file__).read_bytes()).hexdigest()
         if args.reference:

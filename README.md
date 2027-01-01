@@ -187,11 +187,19 @@ X4 flags 68 = 6 and 104 = 3 can be ambiguous. Automatic selection preserves the 
 
 For the experimental reframe360 seam set `options.lens = "bare"` and
 `options.seam = "reframe"` in C++ or use
-`sisu360.open(path, lens="bare", seam="reframe")`. Use cubic interpolation
-for reference comparisons. The default `"fixed"` retains the previous
+`sisu360.open(path, lens="bare", seam="reframe")`. The default `"fixed"` retains the previous
 blend. Include `Info.seam`, interpolation and `pixel_revision` in cache keys.
 This option targets standard X4 footage with the BT.709 matrix. It requires a
 confirmed lens profile. Original MAX uses the in-camera EAC stitch.
+
+Set `view.interpolation = "reframe"` in C++ or pass `interpolation="reframe"`
+to `sisu360.View` to reproduce the fork's 8 × 8 cells on CPU or CUDA. This
+requires the experimental seam on X4. On MAX EAC, leave `seam="fixed"`.
+The cell path interpolates sampling positions, lens weights and color offsets.
+It uses exact rays across cube edges and for small MAX views. On X4 it falls
+back to an exact ray if a required corner falls outside calibrated coverage.
+To isolate the effect of cell interpolation on X4, keep the same seam and
+select `interpolation="cubic"` for direct per-pixel projection.
 
 The source measures overlap once per new synchronized picture. The resulting
 frame keeps its correction across views, seeks and close. A fresh seek may
@@ -215,7 +223,8 @@ Use `python examples/imu_drift.py --lens bare --frames 21 --stride 6` on a local
 
 To reproduce the synthetic chart from a checkout, install the CPU package and run
 `python examples/compare_seam.py --case all`. Add `--seam reframe` to test
-the adaptive seam. Use `--yaw -90 --direction -1`
+the adaptive seam and `--interpolation reframe` to use the fork's cells.
+Use `--yaw -90 --direction -1`
 for a reversed crossing at the other seam. Set `--reference` to a local
 reframe360 executable for paired ProRes HQ comparisons. This optional step
 needs FFmpeg and FFprobe on PATH or in `FFMPEG` and `FFPROBE`. The driver

@@ -53,7 +53,7 @@ S360_HD inline float cubic(float a, float b, float c, float d, float t) {
 }
 
 S360_HD inline float sample(const Surface& s, int ch, float u, float v, int offset, int width,
-                            bool wrap) {
+                            bool wrap, bool linear = false) {
     int div = ch ? 2 : 1, plane = ch && s.packed ? 1 : ch;
     width /= div;
     float x = ch ? (u - s.chroma_x) * .5f : u;
@@ -63,7 +63,7 @@ S360_HD inline float sample(const Surface& s, int ch, float u, float v, int offs
     int ix = int(floorf(x)), iy = int(y);
     float fx = x - ix, fy = y - iy;
     int a = ix < 0 ? width - 1 : ix, b = ix + 1 == width ? (wrap ? 0 : ix) : ix + 1;
-    const bool cubic_luma = s.cubic && ch == 0;
+    const bool cubic_luma = s.cubic && ch == 0 && !linear;
     auto row = [&](int r) {
         auto at = [&](int col) -> float {
             int k = col + offset / div;
@@ -95,10 +95,10 @@ S360_HD inline bool finite_coordinate(float value) {
 }
 
 S360_HD inline Vec pixel(const Surface& s, float u, float v, int offset, int w, bool wrap = false,
-                         Vec shift = {}) {
+                         Vec shift = {}, bool linear = false) {
     if (!finite_coordinate(u) || !finite_coordinate(v))
         return {};
-    float y = sample(s, 0, u, v, offset, w, wrap);
+    float y = sample(s, 0, u, v, offset, w, wrap, linear);
     float cb = sample(s, 1, u, v, offset, w, wrap) - 128;
     float cr = sample(s, 2, u, v, offset, w, wrap) - 128;
     if (s.reference_levels) {
@@ -134,23 +134,22 @@ S360_HD inline LensPoint project_lens(const Lens& l, Vec direction) {
     const Vec p = l.transform * direction;
     return project_aligned(l, p.x, p.y, p.z);
 }
-S360_HD inline bool lens_pixel(const Job& j, Vec direction, int k, Vec& color,
-                              SeamShift shift = {}) {
+S360_HD inline LensPoint lens_point(const Job& j, Vec direction, int k, float apart) {
     const auto& s = j.surface[k];
     const auto& lens = j.lens[k];
     const auto& poses = j.pose[k];
     auto shifted = [&](Vec p) {
-        p.z += shift.apart;
+        p.z += apart;
         return p.unit();
     };
     const Vec middle = j.rolling ? poses[8] * direction : direction;
-    auto point = project_lens(lens, shift.apart ? shifted(middle) : middle);
+    auto point = project_lens(lens, apart ? shifted(middle) : middle);
     if (j.rolling) {
         // The sensor row determines the exposure time, which in turn moves that row.
         // Start from the middle and refine twice, independently for each lens.
         for (int pass = 0; pass < 2; ++pass) {
             if (!point.visible || !finite_coordinate(point.v))
-                return false;
+                return {};
             const float row = bounded(point.v / s.height, 0.f, 1.f) * 16;
             const int a = row < 16 ? int(row) : 15;
             const Vec first = poses[a] * direction;
@@ -160,8 +159,15 @@ S360_HD inline bool lens_pixel(const Job& j, Vec direction, int k, Vec& color,
     }
     // Test the final sensor position in lens-local coordinates, before any
     // clamping for filter taps or offset into a packed proxy.
-    if (!(point.visible && point.u >= 0 && point.u < s.height && point.v >= 0 &&
-          point.v < s.height))
+    point.visible = point.visible && point.u >= 0 && point.u < s.height &&
+                    point.v >= 0 && point.v < s.height;
+    return point;
+}
+S360_HD inline bool lens_pixel(const Job& j, Vec direction, int k, Vec& color,
+                              SeamShift shift = {}) {
+    const auto& s = j.surface[k];
+    const auto point = lens_point(j, direction, k, shift.apart);
+    if (!point.visible)
         return false;
     color = pixel(s, point.u, point.v, s.width == s.height ? 0 : k * s.height, s.height, false,
                   shift.colour);
@@ -173,15 +179,19 @@ S360_HD inline float smooth_step(float value) {
     return t * t * (3.f - 2.f * t);
 }
 
-// Exact-ray version of reframe360 LensPair.corner and Seam.at. Preserve the
-// existing coverage rule when calibration leaves only one usable sensor.
-S360_HD inline bool corrected_pixel(const Job& j, Vec p, Vec& color) {
+struct Blend {
+    float front;
+    SeamShift shift;
+};
+
+// reframe360 LensPair.corner and Seam.at. The front and rear corrections
+// have opposite signs. The weight is determined at the middle of readout.
+S360_HD inline Blend correction(const Job& j, Vec p) {
     const Vec middle = j.rolling ? j.pose[0][8] * p : p;
     const float angle = asinf(bounded(middle.z, -1.f, 1.f));
     constexpr float half_width = .0349f, fade = .4363f;
     const float front = smooth_step((angle + half_width) / (2 * half_width));
     const float scale = .5f * (1.f - smooth_step(fabsf(angle) / fade));
-    const int primary = angle < 0.f;
     SeamShift shift{};
     if (scale > 0) {
         const float turn = atan2f(middle.y, middle.x) / (2 * pi);
@@ -190,12 +200,21 @@ S360_HD inline bool corrected_pixel(const Job& j, Vec p, Vec& color) {
         const float t = index - i;
         const auto& a = j.shifts[i % seam_steps];
         const auto& b = j.shifts[(i + 1) % seam_steps];
-        const float factor = primary ? scale : -scale;
-        shift.apart = (a.apart + (b.apart - a.apart) * t) * factor;
-        shift.colour = (a.colour + (b.colour - a.colour) * t) * factor;
+        shift.apart = (a.apart + (b.apart - a.apart) * t) * -scale;
+        shift.colour = (a.colour + (b.colour - a.colour) * t) * -scale;
     }
+    return {front, shift};
+}
+
+S360_HD inline bool corrected_pixel(const Job& j, Vec p, Vec& color) {
+    const Blend blend = correction(j, p);
+    const float front = blend.front;
+    const int primary = front < .5f;
+    SeamShift shift = blend.shift;
+    if (primary)
+        shift = {-shift.apart, shift.colour * -1.f};
     const bool valid = lens_pixel(j, p, primary, color, shift);
-    if (valid && fabsf(angle) >= half_width)
+    if (valid && (front == 0 || front == 1))
         return true;
     Vec other;
     if (!lens_pixel(j, p, !primary, other, {-shift.apart, shift.colour * -1.f}))
@@ -206,7 +225,11 @@ S360_HD inline bool corrected_pixel(const Job& j, Vec p, Vec& color) {
         color = primary ? other * front + color * (1 - front) : color * front + other * (1 - front);
     return true;
 }
-S360_HD inline Vec eac(const Job& j, Vec p) {
+struct FacePoint {
+    int track, offset;
+    float u, v;
+};
+S360_HD inline FacePoint eac_point(Vec p) {
     float ax = fabsf(p.x), ay = fabsf(p.y), az = fabsf(p.z), a, b;
     int offset, track;
     if (ax >= ay && ax >= az) {
@@ -225,22 +248,32 @@ S360_HD inline Vec eac(const Job& j, Vec p) {
         a = track ? -p.y : p.x;
         b = track ? -p.x : p.y;
     }
-    auto& s = j.surface[track];
     float d = fmaxf(ax, fmaxf(ay, az));
     float u = (.5f + 2 / pi * atan2f(a, d)) * (offset == 1376 ? 1344 : 1312) - .5f;
     float v = (.5f + 2 / pi * atan2f(b, d)) * 1344 - .5f;
+    return {track, offset, u, v};
+}
+S360_HD inline Vec sample_eac(const Job& j, FacePoint p) {
+    const auto& s = j.surface[p.track];
+    const float u = p.u, v = p.v;
+    const int offset = p.offset;
+    auto region = [&](float x, int start, int width) {
+        // max_region uses bounded bilinear taps near a face or half-face edge.
+        const bool edge = j.cells && (x < 1 || x > width - 8 || v < 1 || v >= 1342);
+        return pixel(s, x, v, start, width, false, {}, edge);
+    };
     if (offset == 1376)
-        return pixel(s, u, v, offset, 1344);
-    if (u < 624)
-        return pixel(s, u, v, offset, 688);
+        return region(u, offset, 1344);
+    if (u <= 624)
+        return region(u, offset, 688);
     if (u >= 687)
-        return pixel(s, u - 624, v, offset + 688, 688);
+        return region(u - 624, offset + 688, 688);
     float t = (u - 624) / 63;
-    return pixel(s, u, v, offset, 688) * (1 - t) + pixel(s, u - 624, v, offset + 688, 688) * t;
+    return region(u, offset, 688) * (1 - t) + region(u - 624, offset + 688, 688) * t;
 }
 S360_HD inline bool project(const Job& j, Vec p, Vec& color) {
     if (j.layout == 2) {
-        color = eac(j, p);
+        color = sample_eac(j, eac_point(p));
         return true;
     }
     if (j.layout == 0) {
@@ -271,6 +304,21 @@ S360_HD inline bool project(const Job& j, Vec p, Vec& color) {
     return true;
 }
 
+S360_HD inline void store_color(const Job& j, Vec color, uint8_t* out) {
+    float channels[] = {color.x, color.y, color.z};
+    for (float c : channels) {
+        c = bounded(c, 0.f, 1.f);
+        if (j.bits == 8)
+            *out++ = uint8_t(c * 255 + .5f);
+        else {
+            uint16_t value = uint16_t(c * 65535 + .5f);
+            // Host and device targets permit odd row strides.
+            memcpy(out, &value, 2);
+            out += 2;
+        }
+    }
+}
+
 template <bool Supersample>
 S360_HD inline bool write_pixel(const Job& j, int x, int y, uint8_t* out) {
     const float u = float(2 * x + 1 - j.width), v = float(2 * y + 1 - j.height);
@@ -292,18 +340,7 @@ S360_HD inline bool write_pixel(const Job& j, int x, int y, uint8_t* out) {
     } else if (!project(j, j.view * ray(j, u * j.scale, v * j.scale), color)) {
         return false;
     }
-    float channels[] = {color.x, color.y, color.z};
-    for (float c : channels) {
-        c = bounded(c, 0.f, 1.f);
-        if (j.bits == 8)
-            *out++ = uint8_t(c * 255 + .5f);
-        else {
-            uint16_t value = uint16_t(c * 65535 + .5f);
-            // Host and device targets permit odd row strides.
-            memcpy(out, &value, 2);
-            out += 2;
-        }
-    }
+    store_color(j, color, out);
     return true;
 }
 } // namespace sisu360

@@ -52,7 +52,7 @@ struct Job {
     float scale=1;
     Mat view;
     Mat pose[2][17];
-    bool rolling=false, supersample=false, adaptive=false;
+    bool rolling=false, supersample=false, adaptive=false, cells=false, small=false;
     SeamShift shifts[seam_steps];
 };
 }

@@ -2,7 +2,7 @@
 #include "motion.hpp"
 #include "max.hpp"
 #include "output.hpp"
-#include "project.cuh"
+#include "grid.cuh"
 #include <algorithm>
 #include <limits>
 #include <numbers>
@@ -95,7 +95,8 @@ Job prepare(const FrameData& data, const View& v, bool uncorrected = false) {
             "invalid angle");
     Job j{};
     j.supersample = v.interpolation == "bilinear_2x2";
-    require(v.interpolation == "bilinear" || v.interpolation == "cubic" || j.supersample,
+    j.cells = v.interpolation == "reframe";
+    require(v.interpolation == "bilinear" || v.interpolation == "cubic" || j.supersample || j.cells,
             "unknown interpolation");
     j.bits = v.bits;
     j.width = v.width;
@@ -115,6 +116,12 @@ Job prepare(const FrameData& data, const View& v, bool uncorrected = false) {
     float half = float(v.fov) * rad / 2;
     j.scale = (j.projection == 3 ? half : tanf(j.projection == 0 ? half : half / 2)) / v.width;
     j.layout = info.layout == "insta" ? 1 : info.layout == "max_eac" ? 2 : 0;
+    if (j.cells) {
+        require(j.layout == 2 || (data.corrections && info.height >= 10),
+                "reframe interpolation requires MAX EAC or a reframe seam");
+        const float focal = (j.projection == 1 || j.projection == 2 ? .25f : .5f) / j.scale;
+        j.small = j.layout == 2 && focal * rad < 5;
+    }
     j.view = ry(radians(v.yaw)) * rx(radians(v.pitch)) * rz(radians(v.roll));
     if (v.stabilization != "camera") {
         require(data.meta->motion || data.meta->max_motion, "motion not requested");
@@ -149,14 +156,40 @@ Job prepare(const FrameData& data, const View& v, bool uncorrected = false) {
         require((f.format == AV_PIX_FMT_CUDA) == (data.pic[0]->format == AV_PIX_FMT_CUDA),
                 "inconsistent frame storage");
         j.surface[k] = surface(f);
-        j.surface[k].cubic = v.interpolation == "cubic";
-        if (j.adaptive) {
+        j.surface[k].cubic = v.interpolation == "cubic" || j.cells;
+        if (j.cells)
+            require(j.surface[k].kr == .2126f && j.surface[k].kb == .0722f,
+                    "reframe interpolation requires BT.709 matrix");
+        if (j.adaptive || j.cells) {
             j.surface[k].reference_levels = true;
             j.surface[k].chroma_x = 0;
             j.surface[k].chroma_y = .5f;
         }
     }
     return j;
+}
+
+template <class Point>
+void render_cells(const Job& j, void* dst, size_t stride) {
+    int uncovered = 0;
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) reduction(| : uncovered) if (j.width * j.height >= 64000)
+#endif
+    for (int top = 0; top < j.height; top += grid::size) {
+        for (int left = 0; left < j.width; left += grid::size) {
+            Point points[4];
+            for (int i = 0; i < 4; ++i)
+                grid::corner(j, left, top, i, points);
+            for (int y = top; y < std::min(top + grid::size, j.height); ++y) {
+                auto* row = static_cast<uint8_t*>(dst) + stride * y;
+                for (int x = left; x < std::min(left + grid::size, j.width); ++x) {
+                    if (!grid::draw(j, points, x, y, row + x * 3 * (j.bits / 8)))
+                        uncovered = 1;
+                }
+            }
+        }
+    }
+    require(!uncovered, "uncovered ray in lens projection");
 }
 
 template <bool Supersample>
@@ -270,7 +303,11 @@ void Frame::render_into(const View& v, void* dst, size_t stride, size_t bytes) c
         return;
     }
 #endif
-    if (j.supersample)
+    if (j.cells && j.layout == 1)
+        render_cells<grid::Corner>(j, dst, stride);
+    else if (j.cells && !j.small)
+        render_cells<FacePoint>(j, dst, stride);
+    else if (j.supersample)
         render_cpu<true>(j, dst, stride);
     else
         render_cpu<false>(j, dst, stride);
@@ -301,7 +338,7 @@ void sample_lenses(const Frame& frame, const View& view, std::span<float> sample
     const size_t count = size_t(view.width) * view.height * 3;
     require(samples.size() == 2 * count, "incorrect lens sample count");
     const Job j = prepare(input, view, true);
-    require(!j.supersample, "lens diagnostic requires single-ray sampling");
+    require(!j.supersample && !j.cells, "lens diagnostic requires single-ray sampling");
     constexpr float missing = std::numeric_limits<float>::quiet_NaN();
     for (int y = 0; y < j.height; ++y) {
         const float v = float(2 * y + 1 - j.height) * j.scale;

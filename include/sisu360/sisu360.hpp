@@ -16,6 +16,7 @@ struct View {
     std::string projection="rectilinear", stabilization="camera";
     int bits=8;
     // "cubic" uses Catmull-Rom luma. "bilinear_2x2" averages four projected rays.
+    // "reframe" reproduces the fork's 8x8 cells for a reframe seam or MAX EAC.
     std::string interpolation = "bilinear";
 };
 struct Options {

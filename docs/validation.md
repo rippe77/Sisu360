@@ -1192,3 +1192,35 @@ Compare RGB48 before encoding to Sisu360 BGR16 after channel reversal. Divide ab
 Across all 5,760 angular measurements per backend the discrete choices, refined displacements and all three filtered color differences matched the diagnostic exactly after JSON parsing. The first implementation used float projection for the overlap grid. On take A it matched all choices but differed on 88 displacements. Keeping the original coefficients and grid arithmetic in double until the final float coordinate resolved the mismatch. Independent 8-bit and 10-bit ramps confirmed the conversion to left-aligned limited-range P010 samples. The synthetic grid test checks crop, rotation, chroma pairing and all 13 distortion terms, including optional nonzero coefficient 15. Physical evidence for a nonzero fifth radial term remains open.
 
 Device-resident NVDEC and CUDA projection also made eight measurements per input, with zero full-frame downloads. Mean errors against the same CPU reference differed from the CPU values by at most .00001 after rounding. The largest CUDA difference was 31.52. The overlap gather currently uploads 34,080 coordinate pairs and downloads 34,080 YCbCr pairs per new measurement. The test compares the numeric contents, not transfer speed. The worst local errors require an isolated comparison of reference cell interpolation and direct rays. These are short reproduction checks, not a quality or replacement decision.
+
+### Reference cell interpolation
+
+The same Windows inputs, settings and raw traces as above, plus the first eight frames of one original GoPro MAX 5.6K EAC recording at 30000/1001. Pixel revision 5, `interpolation="reframe"`, `seam="reframe"` on X4 only. Each row gives absolute differences in 8-bit channel units before encoding. The CPU and CUDA wheels used software decode and device-resident NVDEC respectively.
+
+| Input | CPU MAE | CPU maximum | CUDA MAE | CUDA maximum |
+|---|---:|---:|---:|---:|
+| A original | .00156 | .13619 | .00150 | .13230 |
+| A LRV | .00092 | .07004 | .00090 | .07004 |
+| B original | .00102 | .07782 | .00098 | .07782 |
+| B LRV | .00071 | .05837 | .00070 | .05447 |
+| C original | .00107 | .14397 | .00104 | .12062 |
+| C LRV | .00045 | .07393 | .00044 | .05837 |
+| MAX original | .00029 | .01946 | .00030 | .01946 |
+
+Matching the fork's interpolation of lens positions, weights and color offsets over 8 × 8 cells accounts for the large local differences on C. Both paths still matched all 5,760 X4 angular records exactly. The CUDA path downloaded no full decoded pictures. The MAX chart independently checks both sides of a cube edge, the duplicated 64 columns, small views and partial cells. The X4 chart checks a known color step across a sequence, including interpolation beyond the last output sample, and rejects uncovered rays. These checks cover one real camera direction and a short interval. They establish reproduction in that interval only.
+
+For the [synthetic driver](../examples/compare_seam.py), add `--case all --seam reframe --interpolation reframe` and the same deployed executable as the fixed control. All 112 frames at +90° rendered without missing coverage. Here is band SSIM against independent scene truth, with encoded results compared after separate ProRes HQ round trips. The CPU wheel extension SHA-256 was `434db76a63e56bab8afc2a709ffc4907fe41a61cbde766937c7d4e5d80b453d5`.
+
+| Scene | Direct rays raw | Cells raw | Cells ProRes | Deployed ProRes |
+|---|---:|---:|---:|---:|
+| Zero | .99729 | .99731 | .99605 | .99669 |
+| Far | .99684 | .99687 | .99561 | .99623 |
+| Plane | .99572 | .99575 | .99451 | .99511 |
+| Near | .98759 | .98760 | .98641 | .98696 |
+| Gain | .99684 | .99688 | .99561 | .99623 |
+| Tilt | .96214 | .96318 | .96197 | .96257 |
+| Layers | .64803 | .64493 | .64472 | .64446 |
+| Wide | .44063 | .44140 | .44137 | .44095 |
+| Pole | .63017 | .63125 | .63095 | .63083 |
+
+Direct rays, cells and the deployed reference each missed the moving pole in 2 of 21 frames. Each saw one run in the other 19, with up to 15 pixels of position error. The center peaks were 144.95, 145.14 and 144.43 respectively against 220. This failure blocks promotion. Keep the port unchanged for comparison when testing a separate correction.
