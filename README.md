@@ -204,6 +204,16 @@ a separate instrumented diagnostic run.
 
 See the [real X4 measurements](docs/validation.md#overlapping-decoder-work-and-reusing-output).
 
+### Measuring projection alone
+
+Use `examples/bench.py` with `--retain-first --pattern moving --reuse-output`
+to vary the view over one retained picture. The initial seek runs once
+before warmup even with `--warmup 0`. It counts towards `warmup_decoded`
+and `demux_bytes.warmup`. Timed requests must read no new input and decode
+no additional pictures. The rate measures view sets delivered to the host
+per second on that picture. Omit `--retain-first` to measure playback.
+Use separate invocations for stride or random-seek comparisons.
+
 ### Input bytes
 
 Use `source.demux_bytes()` in C++ or `source.demux_bytes` in Python to read

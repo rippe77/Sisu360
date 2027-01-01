@@ -777,3 +777,38 @@ The CPU projection dominated both LRV workloads. Hardware decoding with a full i
 Across 72 runs, each original pass decoded 660 pictures and each proxy pass decoded 330 including warmup. The `nvdec` path downloaded every decoded picture. The other paths reported zero explicit decoded-frame downloads. Rendering views never caused another decode. Each timed moving run delivered 1,866,240,000 BGR bytes and each timed analysis run delivered 829,440,000. RSS is process memory, separate from GPU memory.
 
 The original CUDA moving workload stayed above 30 fps and below 33.3 ms p95 on both hosts for in-memory delivery. The WSL2 analysis runs varied widely and missed that budget. Analysis has its own sampling needs. Neither workload establishes an application preview or export rate. WSL2 used a read-only mount of the Windows file, and the OS, compiler, host runtime and driver interface vary together. Investigate the CPU projection time on a retained frame before attributing the difference to the compiler.
+
+## Single-thread projection on a retained frame
+
+Use the installed CPU builds of `81c2ea1` on the same laptop with FFmpeg 9.1 and Python 3.13. Set `OMP_NUM_THREADS=1`. The clang-cl build disabled OpenMP. Supply the same original and approved bare X4 LRV to `examples/bench.py`. Use the options below, varying `--stabilization` between `camera` and `world`. Each process seeks once and reuses the first decoded picture. Each timed request produces a single 640 × 360 view with 90° FOV and yaw increasing one degree per instant.
+
+```
+--retain-first --backend cpu --lens bare --projection stereographic --stabilization world --pattern moving --width 640 --views 1 --reuse-output --warmup 5 --frames 40 --json
+```
+
+Per host and hold, run three pairs, with Clang first in the second pair. Each row gives the median of the three run means and p95 values, then the range of run p95 values, in ms. All runs decoded one picture during setup with no timed AVIO reads or decodes. Projection includes delivery to a reusable BGR8 NumPy array.
+
+| Host and compiler | Hold | Mean | p95 | Range of p95 |
+|---|---|---:|---:|---:|
+| Windows MSVC 19.44 | camera | 23.42 | 24.37 | 24.31–25.39 |
+| Windows clang-cl 22.1.8 | camera | 20.36 | 21.22 | 21.06–21.36 |
+| Debian GCC 14.2 | camera | 16.59 | 17.17 | 17.12–17.52 |
+| Debian Clang 19.1 | camera | 17.16 | 17.67 | 17.19–18.05 |
+| Windows MSVC 19.44 | world | 51.57 | 54.25 | 52.16–56.91 |
+| Windows clang-cl 22.1.8 | world | 45.99 | 48.53 | 48.41–49.57 |
+| Debian GCC 14.2 | world | 38.15 | 39.80 | 39.00–40.40 |
+| Debian Clang 19.1 | world | 41.85 | 45.09 | 41.81–45.68 |
+
+The world hold cost more than twice the camera hold in every build. Its two rolling shutter refinements project each lens repeatedly. The single-thread MSVC and GCC difference is smaller than the sustained six-thread difference. The workloads and runtime libraries also differ. These results do not isolate compiler effects across operating systems.
+
+### Checking the Windows slowdown
+
+With the Windows MSVC CUDA wheel, repeat the four-view LRV CPU workload from [the sustained test](#sustained-x4-delivery-with-ffmpeg-91), with and without `--retain-first`. Use six OpenMP threads and switch order in the second pair. Each cell gives continuous / retained and times are ms per set of four 640 × 360 views. All retained runs decoded exactly once and all continuous runs decoded 330 pictures including warmup.
+
+| Pair | Mean | p50 | p95 | Render p50 |
+|---|---:|---:|---:|---:|
+| 1 | 149.66 / 153.06 | 159.70 / 165.32 | 167.49 / 172.08 | 159.44 / 165.32 |
+| 2 | 152.26 / 154.63 | 161.46 / 165.35 | 171.36 / 174.06 | 161.20 / 165.35 |
+| 3 | 149.95 / 151.28 | 160.07 / 161.93 | 169.58 / 171.53 | 159.81 / 161.93 |
+
+Removing input and decoding from the timed section did not improve delivery. A short preliminary sweep on the same retained view (three warmup, 15 measured) gave p50 values of 43.65 and 42.97 ms at six threads for the CPU and CUDA wheels. One of the single-thread runs varied from about 205 ms p50 to 923 ms p95. Short runs are unsuitable for selecting a thread count here. Profile CPU clocks, scheduling and hot code during sustained work before changing the implementation.

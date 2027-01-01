@@ -57,6 +57,24 @@ def test_native_read_bytes(command):
         _ = source.demux_bytes
 
 
+@pytest.mark.parametrize("warmup", [0, 2])
+def test_retained_projection(command, warmup):
+    # Seven sets from one instant of a five-picture file, including two views per set.
+    row = stats(command, "--retain-first", "--warmup", str(warmup), "--frames", "7",
+                "--views", "2", "--pattern", "moving", "--reuse-output")
+    assert row["retain_first"] and row["complete"] and row["frames"] == 7
+    assert row["seek0_ms"] > 0 and row["decoded"] == row["warmup_decoded"] == 1
+    assert row["demux_bytes"]["timed"] == 0
+    assert row["decode"] == dict(mean_ms=0, p50_ms=0, p95_ms=0)
+    assert row["mean_ms"] == row["render"]["mean_ms"]
+
+
+@pytest.mark.parametrize("flag", ["--compare-stride", "--seek-seed"])
+def test_retained_projection_rejects_seek_comparison(command, flag):
+    run = subprocess.run([*command, "--retain-first", flag, "1"], text=True, capture_output=True)
+    assert run.returncode and not run.stdout and "--retain-first cannot be combined" in run.stderr
+
+
 def test_stages_and_warmup(command):
     result = stats(command, "--frames", "3", "--warmup", "2", "--views", "2")
     assert result["complete"] and result["frames"] == 3

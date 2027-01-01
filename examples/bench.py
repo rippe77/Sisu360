@@ -71,16 +71,18 @@ def gpu_summary(samples):
 
 
 def sample(src, views, target=None, gpu_samples=None, outputs=None, signatures=None,
-           *, skip=0, exact=False):
+           *, skip=0, exact=False, retained=None):
     start = clock()
-    if target is None:
+    if retained is not None:
+        frame = retained
+    elif target is None:
         for _ in range(skip):
             if src.next() is None:
                 return None
         frame = src.next()
     else:
         frame = src.seek_pts(target) if exact else src.seek(target)
-    selected = clock()
+    selected = clock() if retained is None else start
     if frame is None:
         return None
     count = src.decoded
@@ -214,15 +216,26 @@ def benchmark(args):
         outputs = [] if args.reuse_output else None
         first_seek = None
         warmup_decoded = 0
+        retained = None
+        if args.retain_first:
+            start = clock()
+            retained = src.seek(0)
+            first_seek = (clock() - start) * 1000
+            if retained is None:
+                raise ValueError("no picture at the start of the source")
+            warmup_decoded = src.decoded
+            warmed = getattr(src, "demux_bytes", None)
         for i in range(args.warmup + args.frames):
             # Prepare the request before timing either fixed or moving views.
-            timing = sample(src, views_at(args, i), 0 if i == 0 and args.warmup else None,
+            seek_first = i == 0 and args.warmup and retained is None
+            timing = sample(src, views_at(args, i), 0 if seek_first else None,
                             gpu_samples if i >= args.warmup else None, outputs, signatures,
+                            retained=retained,
                             skip=args.compare_stride - 1 if i and args.compare_stride else 0)
             if timing is None:
                 break
             if i < args.warmup:
-                if i == 0:
+                if seek_first:
                     first_seek = timing[0]
                 warmup_decoded = src.decoded
                 if i + 1 == args.warmup:
@@ -234,6 +247,8 @@ def benchmark(args):
         decoded = src.decoded
         downloads = getattr(src, "downloads", None)
         reads = demux_reads(src, initial, warmed)
+        if retained is not None and (decoded != warmup_decoded or (reads and reads["timed"])):
+            raise RuntimeError("retained projection advanced the input")
     ordered = None
     if signatures is not None:
         # Replay the actual absolute PTS, including warmup and nonuniform intervals.
@@ -258,6 +273,7 @@ def benchmark(args):
         projection=args.projection, output_bytes_per_frame=(
             args.width * args.height * 3 * len(args.yaw) * (args.bits // 8)),
         requested_frames=args.frames, frames=len(times), complete=len(times) == args.frames,
+        retain_first=args.retain_first,
         warmup=args.warmup, warmup_decoded=warmup_decoded, decoded=decoded,
         render_decodes=int(render_decodes.sum()), open_ms=opened, seek0_ms=first_seek,
         decode=summarize(decode), render=summarize(render), **total,
@@ -291,6 +307,8 @@ def main():
                        help="four cardinal views at pitch -5 and horizontal FOV 110")
     p.add_argument("--warmup", type=int, default=1,
                    help="discard initial frames including seek(0), or 0 to start with next()")
+    p.add_argument("--retain-first", action="store_true",
+                   help="seek once before warmup and time only delivery from the first picture")
     p.add_argument("--pattern", choices=("fixed", "moving"), default="fixed",
                    help="moving adds one degree of yaw per request")
     p.add_argument("--seek-seed", type=int, help="also measure seeded cold random seeks")
@@ -309,6 +327,8 @@ def main():
         p.error("--gpu-profile requires a CUDA-enabled package with profiling support")
     if args.frames < 1 or args.views < 1 or args.width < 2 or args.warmup < 0:
         p.error("frames and views must be positive, width >= 2 and warmup >= 0")
+    if args.retain_first and (args.compare_stride is not None or args.seek_seed is not None):
+        p.error("--retain-first cannot be combined with seeking benchmarks")
     if args.compare_seeks and args.seek_seed is None:
         p.error("--compare-seeks requires --seek-seed")
     if args.compare_stride is not None and args.compare_stride < 1:
@@ -330,6 +350,8 @@ def main():
           "open_ms", round(result["open_ms"], 2), "seek0_ms", result["seek0_ms"])
     print("frames", result["frames"], "views", result["views"], "width", args.width,
           "decoded", result["decoded"], "fps", round(result["fps"], 2))
+    if args.retain_first:
+        print("Retained first picture. Throughput measures view sets per second without decoding.")
     if not result["complete"]:
         print("short input, requested", args.frames, "measured", result["frames"])
     print("p50/p95 ms for decode, render+deliver, total")
