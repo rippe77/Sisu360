@@ -1722,8 +1722,10 @@ requests. On Debian 13 under WSL2, FFmpeg 9.1 with libx264 reproduced
 the 13 Windows reference MP4 frames with both GCC 14.2 CPU and CUDA
 13.1 rendering. The native samples and presentation times matched in
 every case, including the reference replay. The same installed wheel
-passed 97 synthetic shot and diagnostic tests. Linux NVENC encoding
-and audio muxing remain separate checks.
+passed 97 synthetic shot and diagnostic tests. A separate WSL2 run
+reproduced the ten-frame NVENC proxy preview with both the CPU and CUDA
+projection paths, including the native decoded samples and clock.
+Audio muxing remains a separate consumer check.
 
 ### Original-only 2160p and a late proxy preview
 
@@ -1764,8 +1766,7 @@ diagnostic checks, the Windows CPU wheel passed 531 tests with
 passed with MSVC, clang-cl, GCC and Clang, including Linux sanitizer
 checks and Windows and Linux CUDA compilation. The Linux environment
 also encoded and decoded all eight frames of a synthetic 640 × 360
-H.264 NVENC clip. Real footage comparisons for that encoder on Linux
-are still open.
+H.264 NVENC clip before the [camera preview comparison](#h264-delivery-at-preview-and-1080p-sizes).
 
 ### Repeatable shot parity matrix
 
@@ -1785,3 +1786,62 @@ fixture when it was labeled 25 fps. The reference trace recorded
 30000/1001 fps. All eight MAX rows passed when repeated with the
 correct rate. The Windows CUDA wheel passed 552 Python tests with
 12 skips and all 12 CTest checks.
+
+### Consumer-generated camera curves and the installed CUDA API
+
+Run the existing adapter and frame-selection suites from an isolated
+archive of SisuCutAI's integration checkpoint `d2b4f0d`. The two
+suites passed 71 tests with five optional skips without the wheel, and
+76 tests with the installed Sisu360 CPU wheel.
+
+Use the same checkpoint's `camera.shot_spec` to build 640 × 360
+stereographic World shots with the Rec.709 preset. Use smooth camera
+keys at output positions 0, 2.25 and 8, including a yaw wrap and
+fractional roll. Compare eight frames from a 24 fps bare X4 original,
+the range [3, 7) from its verified LRV and eight frames from a GoPro
+MAX original. The comparison sets sound to `none` for video-only
+delivery. The consumer's normal preview requests the clip sound.
+
+On Windows the CPU and CUDA wheels each matched 20 pictures at
+both depths and after ProRes decode. Each backend matched
+4,608,000 pixels per depth and nine backward replay results.
+The original and companion selections matched on all eligible
+source pictures.
+
+An independent MSVC CMake target linked the installed CUDA package
+and used `render_shot_device` on a clipped X4 LRV preview. It rendered
+three out-of-order BGR16 results with multiple source pictures per
+output into a caller-owned pitched allocation on a non-default stream.
+All images matched the CPU shot and the row padding retained its
+sentinel value. The calling stream was complete on return.
+
+### First matched timing of the reference preview path
+
+Use a verified bare 24 fps X4 LRV. Render 24 pictures at 960 × 540
+from source position 62.75 with World hold, a smooth stereographic
+camera move and zero virtual shutter. Use Rec.709, video-only H.264
+NVENC and the same FFmpeg 9.1 executable. Time source open through
+FFprobe verification on Windows. The plain pinned fork uses software
+decoding, and the Sisu360 runs use CPU or CUDA for decode and projection.
+Set six OpenMP threads and alternate the order of the paired runs.
+The decoded video matched on all 24 pictures in each pair.
+
+| Sisu360 backend | Fork median | Sisu360 median | Fork time / Sisu360 time, range |
+|---|---:|---:|---:|
+| CPU | 1.35 s | 2.45 s | 0.52–1.07 |
+| CUDA | 1.04 s | 1.83 s | 0.56–0.64 |
+
+Three pairs per backend are an initial timing check. Aggregate system
+CPU use during the runs was 18–37% on a shared machine. GPU load was
+unavailable. The observed timings did not establish a repeatable speed
+advantage for this configuration.
+
+Repeat twice per backend with stage timers. The 24 Sisu360 draws,
+including source selection, decode, seam work and projection, took
+0.46–1.74 s on CPU and 0.76–0.77 s on CUDA. CUDA shot open took
+0.16–0.42 s, RGB packing took about 0.20 s and pipe writes took
+0.12–0.14 s. Fork verification varied between 0.14 s and 0.73 s.
+All pictures remained exact. Isolate input reads and seam processing
+from projection before selecting a renderer optimization. This 1×
+shot already uses consecutive source frames, so it leaves retimed
+seek costs to a separate workload.
