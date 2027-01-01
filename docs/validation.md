@@ -1104,3 +1104,48 @@ Measure the shared shutter stamps in the approved bare recordings independently 
 A fixed 1 ms cumulative cutoff would reject genuine recordings. Keep the existing per-frame, initial and lens-pair checks. For any interval of nominal duration T now require an absolute elapsed-time mismatch at most 1 ms + 0.0001 T. The rate allowance exceeds twice the largest observed clip rate discrepancy. It is an engineering limit for the experimental profile, without a manufacturer guarantee. Compute both signed envelopes in one pass with two extrema per lens. Subtract integer stamps before converting to double. Continue using the actual exposure times to select IMU poses.
 
 The new MSVC CPU package accepted all 88 original motion tracks. All four CTests passed, including the new positive and negative drift and excursion fixtures. The timestamp and orientation Python subset passed 28 tests with one local fixture skipped. This check detects clock inconsistency. It cannot determine camera lag or prove correspondence with scene motion.
+
+## Synthetic comparison of reframe360 and Orbis core
+
+On 2027-01-01 an isolated Windows investigation compared two existing stitchers to a known virtual camera. This was an exploratory test for the [algorithm plan](superpowers/plans/2026-12-31-sisu360.md#algorithm-development-and-verification). Sisu360 did not participate. No camera footage, GPU stitcher, stabilization or throughput comparison was involved. Rebuild the fixture as a repeatable test in C1 before using it for acceptance.
+
+- The reframe360 executable reported 0.6.8 and matched the deployed SHA-256 `ff76bc68334ba10d7b613d42dc4c5f96107622d9b78c05555be66a3fcfee10dd`. Exact source provenance remains unknown. Use software decode, camera hold, bare lens, zero virtual shutter, Rec.709 and no audio.
+- [Orbis b8c4d31](https://github.com/Schabo/orbis-reframe/tree/b8c4d31a7678539c204737f46c0e95a97b3da6b6/lib/orbis-core) built in a separate CMake parent using Ninja, MSVC 19.44, C++20, Threads and OpenCV 5.1. The core and CPU seam-flow targets built without Qt. The upstream test needed `_USE_MATH_DEFINES` for `M_PI`. Both CTests passed. The driver called the CPU flow, color, veil and fade routines with their temporal windows. First render the unmodified equirectangular projection at 4608 × 2304 and resample with Lanczos. In a separate scratch build replace only the output ray generation with matching rectilinear rays. Both approaches gave the same ordering on every row below. These are library experiments, without the editor's Vulkan path.
+- Use two ideal 1536 × 1536 opposing MEI lenses, mirror 1, focal length 648 px, center (768, 768), no distortion, optical centers 33 mm apart. Generate an 8-bit grayscale pattern from sinusoids and a narrow curved stripe on a plane. Evaluate each lens independently from its own center. Feed lossless PNG tracks in a synthetic camera container to reframe360 and the corresponding uncompressed samples to Orbis. Generate the expected image from the midpoint. The fixed view looks across the right seam at yaw +90°, horizontal FOV 50°, pitch and roll zero, 640 × 360 at 30 fps.
+- Translate the planar pattern 2.25 output pixels per frame. For crossings move a foreground object from −105 to +105 px relative to the center over 21 frames at 0.70 m against a background at 8 m. Use a textured 108 px panel and a bright 10 px pole separately. Compare the direct rays after ProRes 422 HQ encoding on both sides using FFmpeg 9.1. Check frame counts and every output PTS before scoring. Compute local SSIM on decoded 8-bit gray with an 11 × 11 Gaussian, σ 1.5, constants (0.01 × 255)² and (0.03 × 255)². Average over columns [296, 344) and rows [5, 355), then over frames. A higher value indicates closer agreement with the synthetic target in this band.
+
+<details>
+<summary>Chart definition for the repeatable fixture</summary>
+
+Use zero-based indices, angles in radians and positive modulo. Set the view focal length `F = 320 / tan(25°)`. For the ideal image use `u = column − 319.5`, `v = row − 179.5` and lens offset `b = 0`. For lens sign `s = +1` (front) or `−1` (rear) use `b = 0.0165 s` metres. For `x = (column − 768) / 648` and `y = (row − 768) / 648` set `u = F (x² + y² − 1) / (2x)` and `v = F y / (s x)`. Fill only the front image's rightmost and the rear image's leftmost 460 columns with the scene. The rest is gray 105. Both lenses use a 90° calibration roll and zero distortion, with the front track first.
+
+Use the following texture for background (j = 0) and foreground (j = 1). Round to the nearest 8-bit code after evaluating the scene.
+
+```text
+e = (u + 14 sin(0.045 v) + 126 j) mod 65
+T(u,v,j) = 112 + 26 j + 30 sin(0.097 u + 0.013 v) + 22 cos(0.143 v − 0.044 u)
+           + 17 sin(0.263 u + 0.084 v) + 9 cos(0.63 u − 0.32 v)
+           + 39 clamp(3 − |e − 28|, 0, 1)
+```
+
+For plane and band cases subtract `2.25 (frame − 4.5)` from u. A plane at distance d metres samples `T(u − b F / d, v, 0)`. Zero parallax uses infinite d. For the brightness case add `9 b / 0.0165` codes. For the vertical case add `1.6 b / 0.0165` to v. For bands use the foreground texture at 0.70 m when `floor((v + 198) / 53)` is even and background at 8 m elsewhere.
+
+For crossings keep the background stationary at 8 m. Set `p = u − b F / 0.70 − 10.5 (frame − 10)`. Use `T(p,v,1)` where `|p| < 54` for the panel, or 220 where `|p| < 5` for the pole. Use background elsewhere.
+
+</details>
+
+| Right seam scene | Frames | reframe360 SSIM | Orbis CPU direct rays SSIM |
+|---|---:|---:|---:|
+| Zero parallax control | 10 | 0.997 | 0.995 |
+| Plane at 4 m | 10 | 0.996 | 0.939 |
+| Plane at 1.2 m | 10 | 0.995 | 0.693 |
+| Plane at 0.42 m | 10 | 0.987 | 0.116 |
+| Alternating horizontal bands at 0.70 and 8 m | 10 | 0.644 | 0.447 |
+| Moving panel | 21 | 0.441 | 0.569 |
+| Moving pole | 21 | 0.630 | 0.788 |
+| Plane at 4 m with opposite 9-code brightness offsets | 10 | 0.996 | 0.947 |
+| Plane at 1.2 m with opposite 1.6 px vertical offsets | 10 | 0.963 | 0.654 |
+
+The same ordering held for the moving subjects with the unmodified Orbis panorama path (0.569 and 0.788). A better average concealed a defect. At frame index 10 the pole should cover ten columns at gray level 220. In the central 84 columns, the brightest column averaged over the middle 350 rows reached only 144.4 for reframe360 and 162.6 for direct Orbis. Neither cleared 170, a diagnostic threshold used to count bright runs in this chart.
+
+The ideal midpoint view favors geometry that stays close to a single pinhole. A locally smooth warp can score poorly even where a viewer sees no double edge. Periodic texture can produce ambiguous matches. Sampling, conversion and encoder differences remain visible in the zero-parallax control. These short sequences cover one synthetic orientation, one texture family and one direction. Use separate object and temporal measurements, additional unseen scenes and independent X4 review before selecting a renderer.
