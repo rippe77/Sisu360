@@ -725,3 +725,55 @@ Local CPU tests passed four native CTests for each of MSVC 19.44, clang-cl 22.1.
 The installed CUDA builds used MSVC with NVCC 12.8 on Windows and GCC with NVCC 13.1 on Debian 13 under WSL2. Each passed all seven native CTests, the standalone consumer checks, the synthetic sphere and 284 Python tests with 11 skips. The CUDA toolkit must be discoverable even when configuring a new standalone C++ consumer against an existing CUDA installation.
 
 Run the local tests from `tests/test_inspect.py`, `tests/test_orientation.py`, `tests/test_camera_gpu.py` and `tests/test_max.py` with `-k local`, the 30000/1001 pair, the 24 fps pair and one MAX original. The baseline and the temporary single-stream variant each passed eight checks on each platform. These are repeated regression checks on the same fixtures, with no change to camera qualification.
+
+## Sustained X4 delivery with FFmpeg 9.1
+
+Use the unmodified installed CUDA build at `81c2ea1`, FFmpeg 9.1 and Python 3.13 on the same laptop as [the stream selection trial](#selecting-a-single-stream-per-ffmpeg-reader). Use the same previously accessed 30000/1001 bare X4 pair. Run one fresh process per configuration, six OpenMP threads, no concurrent builds or camera jobs, with the original first positional argument. Append `--proxy` and the verified LRV path for the proxy rows. Use these common arguments.
+
+``
+--lens bare --projection stereographic --stabilization world --reuse-output --warmup 30 --frames 300 --json
+``
+
+For analysis add `--analysis --width 640` (four 640 × 360 scout views per instant). For moving add `--pattern moving --width 1920` (one 1920 × 1080 view advancing one degree per instant). Use BGR8 bilinear output. Loop over LRV then original, analysis then moving. For each workload run three rounds, rotating the order of `--backend cpu`, `--backend nvdec` and `--backend cuda` by one each round. The NVDEC path downloads full input pictures and projects on CPU. CUDA projects on the device and delivers host output. The CPU backend runs in the same binary.
+
+Count complete sets per second. Report the range of three runs, median run p50 and p95 in ms, slowest run p95, median decode and render p50, highest parent peak RSS in MiB and median timed AVIO reads in decimal MB. Stage percentiles cannot be added. Opening, the initial seek and warmup are outside the timed interval. The results include synchronous host delivery and exclude editing, UI, packing an encoded video and audio.
+
+### Windows MSVC
+
+| Source | Work | Backend | Sets/s | p50 | p95 | Worst p95 | Decode p50 | Render p50 | MiB | MB read |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| LRV | analysis | cpu | 6.27–6.67 | 159.50 | 167.85 | 214.88 | 0.25 | 159.20 | 76.42 | 10.55 |
+| LRV | analysis | nvdec | 6.35–6.50 | 161.50 | 176.06 | 182.22 | 2.57 | 158.67 | 188.16 | 10.52 |
+| LRV | analysis | cuda | 890.55–893.91 | 1.07 | 1.43 | 1.51 | 0.10 | 0.96 | 216.59 | 10.52 |
+| LRV | moving | cpu | 2.45–2.79 | 358.63 | 393.49 | 562.04 | 0.25 | 358.38 | 79.56 | 10.55 |
+| LRV | moving | nvdec | 2.13–2.83 | 395.14 | 677.19 | 765.46 | 4.32 | 386.52 | 191.47 | 10.52 |
+| LRV | moving | cuda | 323.91–707.11 | 1.65 | 2.26 | 3.91 | 0.22 | 1.41 | 220.06 | 10.52 |
+| Original | analysis | cpu | 3.29–4.90 | 242.73 | 435.16 | 436.25 | 1.35 | 230.96 | 593.01 | 535.75 |
+| Original | analysis | nvdec | 3.79–3.81 | 272.69 | 306.94 | 327.84 | 101.76 | 169.31 | 583.76 | 536.49 |
+| Original | analysis | cuda | 103.99–110.18 | 9.38 | 12.03 | 12.44 | 7.43 | 2.02 | 570.63 | 536.49 |
+| Original | moving | cpu | 2.63–2.78 | 364.09 | 461.49 | 513.27 | 1.35 | 362.70 | 594.81 | 535.75 |
+| Original | moving | nvdec | 2.11–2.20 | 458.95 | 582.49 | 623.55 | 111.30 | 353.80 | 587.25 | 536.49 |
+| Original | moving | cuda | 103.40–104.23 | 9.48 | 13.19 | 13.27 | 7.31 | 2.28 | 573.82 | 536.49 |
+
+The CPU projection dominated both LRV workloads. Hardware decoding with a full input download did not consistently accelerate CPU output. On the original, the CUDA backend took about 7.3 ms at the median to deliver two synchronized decoded surfaces and another 2.0–2.3 ms to deliver projected views. The proxy moving workload had a wide range of rates, even with no other deliberate camera workload. Keep the range and slowest run visible. These figures cannot isolate thermal effects, OS scheduling or the impact of the SDK upgrade.
+
+### Debian GCC under WSL2
+
+| Source | Work | Backend | Sets/s | p50 | p95 | Worst p95 | Decode p50 | Render p50 | MiB | MB read |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| LRV | analysis | cpu | 27.59–28.18 | 35.37 | 40.59 | 42.81 | 0.73 | 34.56 | 88.99 | 10.55 |
+| LRV | analysis | nvdec | 25.13–25.62 | 38.51 | 46.99 | 47.47 | 3.55 | 34.60 | 177.37 | 10.52 |
+| LRV | analysis | cuda | 389.31–397.80 | 2.43 | 3.62 | 3.67 | 1.24 | 1.14 | 208.27 | 10.52 |
+| LRV | moving | cpu | 12.50–13.04 | 78.08 | 87.72 | 92.76 | 0.70 | 77.36 | 92.29 | 10.55 |
+| LRV | moving | nvdec | 12.08–12.28 | 81.44 | 91.02 | 92.03 | 4.93 | 76.66 | 180.58 | 10.52 |
+| LRV | moving | cuda | 194.45–376.72 | 2.66 | 3.63 | 19.15 | 1.23 | 1.42 | 211.36 | 10.52 |
+| Original | analysis | cpu | 13.42–14.75 | 66.17 | 98.56 | 98.82 | 15.08 | 50.03 | 603.73 | 535.75 |
+| Original | analysis | nvdec | 11.35–12.01 | 84.53 | 99.16 | 102.26 | 46.37 | 37.47 | 357.41 | 536.49 |
+| Original | analysis | cuda | 27.68–44.06 | 20.82 | 38.09 | 71.98 | 18.80 | 2.05 | 346.49 | 536.49 |
+| Original | moving | cpu | 6.93–9.51 | 105.84 | 132.53 | 216.84 | 13.76 | 91.89 | 606.64 | 535.75 |
+| Original | moving | nvdec | 6.74–7.07 | 141.97 | 182.82 | 191.51 | 58.32 | 75.63 | 360.84 | 536.49 |
+| Original | moving | cuda | 47.24–51.04 | 19.86 | 26.75 | 28.31 | 17.79 | 2.14 | 350.01 | 536.49 |
+
+Across 72 runs, each original pass decoded 660 pictures and each proxy pass decoded 330 including warmup. The `nvdec` path downloaded every decoded picture. The other paths reported zero explicit decoded-frame downloads. Rendering views never caused another decode. Each timed moving run delivered 1,866,240,000 BGR bytes and each timed analysis run delivered 829,440,000. RSS is process memory, separate from GPU memory.
+
+The original CUDA moving workload stayed above 30 fps and below 33.3 ms p95 on both hosts for in-memory delivery. The WSL2 analysis runs varied widely and missed that budget. Analysis has its own sampling needs. Neither workload establishes an application preview or export rate. WSL2 used a read-only mount of the Windows file, and the OS, compiler, host runtime and driver interface vary together. Investigate the CPU projection time on a retained frame before attributing the difference to the compiler.
