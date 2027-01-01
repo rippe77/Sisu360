@@ -215,6 +215,8 @@ No camera media, third-party binaries, FFmpeg or NVIDIA SDK are bundled. Review 
 
 Set `SISU360_ORIGINAL` to an approved original. Run `python examples/video_bench.py --lens bare --rate 30000/1001 --frames 120 --start-pts 0 --step 0.25` for the [X4 test trajectory](docs/validation.md#encoded-original-diagnostic) using CPU and libx264. To test hardware add `--backend cuda --encoder h264_nvenc`. Add `--reuse-output` for [buffer reuse](#reusable-numpy-output) after each complete encoder write. For stitched media use `--layout equirect` instead of a lens profile. The FFmpeg executable needs the requested H.264 encoder. Both FFmpeg and ffprobe must be on PATH. The tool measures video through a temporary MP4 including a full frame count and PTS check. It requires a constant cadence and assumes BT.709 without grading. It excludes audio and application delivery.
 
+Use `--prefetch` to let a single reader decode at most one future frame while the caller renders the current frame and writes it to FFmpeg. The reader joins before the source closes, including on failure. With this flag the JSON field `decode_wait` measures the time the caller waits, including the first seek and scheduling. It cannot be used as total decoder time. Keep `--reuse-output` independent. No frame is dropped to meet a deadline.
+
 For a matched video-only H.264 reference set `SISU360_REFERENCE` and add `--compare`. The two videos must use the same source, timing, trajectory and settings. The decoded BGR8 differences are calculated after timing. Set `SISU360_TEST_NVENC=1` to run `python -m pytest -q tests/test_video_bench.py` with hardware encoding when available.
 
 ### Rehearse a wheel update offline

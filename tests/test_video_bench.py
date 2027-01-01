@@ -49,14 +49,18 @@ def encoder():
     return "libx264"
 
 
-@pytest.mark.parametrize("reuse", [False, True])
-def test_video_full_count(tmp_path, reuse):
+@pytest.mark.parametrize("reuse,prefetch", [(False, False), (True, False), (True, True)])
+def test_video_full_count(tmp_path, reuse, prefetch):
     codec = encoder()
     flags = ["--reuse-output", "--interpolation", "cubic"] if reuse else []
+    if prefetch:
+        flags.append("--prefetch")
     result = diagnostic(tmp_path, "--encoder", codec, *flags)
     assert result.returncode == 0, result.stderr
     stats = json.loads(result.stdout)
     assert stats.get("reuse_output", False) is reuse
+    assert stats.get("prefetch", False) is prefetch
+    assert ("decode_wait" in stats) is prefetch and ("decode" in stats) is not prefetch
     assert stats["interpolation"] == ("cubic" if reuse else "bilinear") and stats["pixel_revision"] > 0
     assert stats["video_only"] and stats["frames"] == 4 and stats["decoded"] == 5
     assert stats["verified_s"] >= stats["encoded_s"] > 0
@@ -64,8 +68,9 @@ def test_video_full_count(tmp_path, reuse):
     assert stats["verified_fps"] == pytest.approx(4 / stats["verified_s"])
 
 
-def test_video_short_input(tmp_path):
-    result = diagnostic(tmp_path, "--encoder", encoder(), "--frames", "6")
+@pytest.mark.parametrize("flags", [[], ["--prefetch"]])
+def test_video_short_input(tmp_path, flags):
+    result = diagnostic(tmp_path, "--encoder", encoder(), "--frames", "6", *flags)
     assert result.returncode and "ended early" in result.stderr and not result.stdout
 
 
@@ -107,3 +112,67 @@ def test_video_reuse_pixels(tmp_path, monkeypatch):
         report = video.run(options, path)
         assert report["decoded"] == 5
     assert video.encoded_difference(*paths, options)["identical"]
+    options.prefetch = True
+    prefetched = tmp_path / "prefetched.mp4"
+    report = video.run(options, prefetched)
+    assert report["decoded"] == 5 and report["prefetch"]
+    assert video.encoded_difference(paths[0], prefetched, options)["identical"]
+
+
+@pytest.mark.parametrize("failure", ["decode", "render"])
+def test_prefetch_failure_joins_reader(tmp_path, monkeypatch, failure):
+    from fractions import Fraction
+    from threading import Event
+    from types import SimpleNamespace
+    import numpy as np
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "examples"))
+    import video_bench as video
+
+    started, release, finished = Event(), Event(), Event()
+    reads = []
+
+    class First:
+        pts = 0
+
+        def render(self, view):
+            try:
+                assert started.wait(5)
+                if failure == "render":
+                    raise RuntimeError("failed render")
+                return np.zeros((144, 256, 3), dtype=np.uint16)
+            finally:
+                release.set()
+
+    class Source:
+        info = SimpleNamespace(transfer="bt709", primaries="bt709", matrix="bt709",
+                               fps=25, num=1, den=25, proxy=False)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            assert finished.is_set()
+
+        def seek_pts(self, pts):
+            assert pts == 0
+            return First()
+
+        def next(self):
+            reads.append(1)
+            started.set()
+            try:
+                assert release.wait(5)
+                raise RuntimeError("failed decode")
+            finally:
+                finished.set()
+
+    monkeypatch.setenv("SISU360_ORIGINAL", "synthetic")
+    monkeypatch.setattr(video.s, "open", lambda *args, **kw: Source())
+    args = SimpleNamespace(encoder=encoder(), frames=3, width=256, height=144, rate=Fraction(25),
+                           backend="cpu", layout="equirect", lens=None, stabilization="camera",
+                           projection="stereographic", start_pts=0, step=73, yaw=0, fov=90,
+                           prefetch=True, reuse_output=False)
+    with pytest.raises(RuntimeError, match=f"failed {failure}"):
+        video.run(args, tmp_path / "aborted.mp4")
+    assert reads == [1]

@@ -410,3 +410,34 @@ On the confirmed 30000/1001 X4 pair under Windows CUDA, run three pairs of 30 wa
 The original's ranges overlap. The LRV clearly exposes the higher projection cost. These results exclude UI, encoding, audio and cold starts.
 
 On the [encoded 1080p camera shot](#post-correction-video-comparison), cubic gave MAE 1.7575, worst frame p95 6, maximum 27 and PSNR 40.19 dB. The [three moving 640 × 360 camera comparisons](#moving-seam-and-wrap-comparisons) went the other way. Cubic gave MAE 2.900, 3.081 and 2.448, worst frame p95 9, 10 and 7 and temporal MAE 3.884, 4.187 and 3.262. Those reference clips include scaling and compression. Do not equate closeness to the encoded clip with sharper or more accurate details. Keep bilinear as default and assess aliasing and ringing separately before selecting a filter for delivery.
+
+## Bounded video decode overlap
+
+A local Windows experiment with the `1c707f6` CUDA wheel compared an external FFmpeg encoder and a temporary in-process PyAV 19.1.0 encoder using the same H.264 NVENC settings. Use the same 120-frame original as the [camera video comparison](#post-correction-video-comparison), BGR16, bilinear filtering and one reusable output. Time source open through MP4 closure, excluding imports and independent verification. Each variant submitted the first seek to one worker. Sequential variants advanced on the calling thread. Prefetch variants submitted just one next frame before rendering the current one. Reverse the order of the four variants on even rounds. No other local build or camera work ran during these rounds.
+
+| Round | FFmpeg s | PyAV s | FFmpeg prefetch s | PyAV prefetch s |
+|---|---:|---:|---:|---:|
+| 1 | 1.8768 | 3.1277 | 2.2443 | 2.4105 |
+| 2 | 2.9057 | 3.1467 | 2.3004 | 2.3979 |
+| 3 | 3.3688 | 3.1847 | 2.2946 | 2.5731 |
+| 4 | 2.6060 | 3.1870 | 2.3262 | 2.4976 |
+| 5 | 2.6899 | 3.1449 | 2.3043 | 2.5399 |
+| Median | 2.6899 | 3.1467 | 2.3004 | 2.4976 |
+
+All 20 files passed frame count, timestamp, format and color checks and produced identical full decoded YUV420P frame checksums. Every source decoded 240 lens pictures without a full-frame download. Prefetch improved four of five FFmpeg rounds and every PyAV round. The fastest individual FFmpeg run was sequential. Keep the option explicit. The PyAV experiment used Main profile explicitly and borrowed the BGR48LE array only through synchronous conversion, then submitted a separate YUV420P frame. The in-process variant still moved rendered images to host and did not outperform the prefetched external pipeline. Avoid adding a required dependency. Measure a separate device-input path before choosing an application encoder.
+
+The checked-in `examples/video_bench.py --prefetch` performs the first seek on the calling thread. It reports wait including queue submission separately from render and write. The reader is joined before source close. No extra read follows the requested final frame.
+
+## Prefetched video versus reframe360
+
+Repeat the [post-correction test](#post-correction-video-comparison) on Windows using the `1c707f6` CUDA wheel with `examples/video_bench.py --prefetch --reuse-output`. Keep the same bilinear 120-frame camera trajectory, 1080p H.264 NVENC settings and verification. Include startup. The source had been accessed previously.
+
+| First | Reference s | Sisu360 s | Saved s | Paired ratio |
+|---|---:|---:|---:|---:|
+| Reference | 10.238 | 4.279 | 5.959 | 2.393 |
+| Sisu360 | 11.200 | 4.550 | 6.650 | 2.462 |
+| Reference | 9.702 | 4.360 | 5.342 | 2.225 |
+| Sisu360 | 10.159 | 4.206 | 5.953 | 2.415 |
+| Reference | 10.485 | 4.360 | 6.125 | 2.405 |
+
+Median paired ratio 2.40 and median saving 5.959 seconds. The absolute Sisu360 times improved over the earlier median but reference times were lower too. With verification and startup, throughput was 26.37–28.53 fps. Peak parent RSS stayed below 579 MiB and the frame counts were unchanged, with zero full-input downloads. A separate decoded comparison produced MAE 1.7964, worst frame p95 6, maximum 29 and PSNR 39.92 dB. Audio, stabilized delivery, UI preview and complete consumer export remain outside this result.

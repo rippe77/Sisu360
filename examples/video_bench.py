@@ -4,6 +4,8 @@ Use SISU360_ORIGINAL. Output is temporary. No audio, display transform, consumer
 timeline, proxy substitution or support inference. Use only confirmed profiles.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from fractions import Fraction
 import json
 import os
@@ -108,6 +110,7 @@ def command(path, args):
 def run(args, path):
     start = clock()
     timings = []
+    prefetch = getattr(args, "prefetch", False)
     image = None
     interpolation = getattr(args, "interpolation", "bilinear")
     options = {"interpolation": "cubic"} if interpolation == "cubic" else {}
@@ -119,18 +122,26 @@ def run(args, path):
         require(all(getattr(info, field) in ("bt709", "unknown")
                     for field in ("matrix", "transfer", "primaries")), "expected BT.709 input")
         base = Fraction(info.num, info.den)
-        with subprocess.Popen(command(path, args), stdin=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL) as encoder:
+        # Join the sole reader before closing the source, also on an encoder failure.
+        reader = ThreadPoolExecutor(max_workers=1) if prefetch else nullcontext()
+        pending = None
+        with reader as worker, subprocess.Popen(command(path, args), stdin=subprocess.PIPE,
+                                                stderr=subprocess.DEVNULL) as encoder:
             try:
                 for i in range(args.frames):
                     view = s.View(args.width, args.height, bits=16, yaw=args.yaw + args.step * i,
                                   fov=args.fov, projection=args.projection,
                                   stabilization=args.stabilization, **options)
                     a = clock()
-                    frame = source.seek_pts(args.start_pts) if i == 0 else source.next()
+                    if i == 0:
+                        frame = source.seek_pts(args.start_pts)
+                    else:
+                        frame = pending.result() if pending is not None else source.next()
                     require(frame is not None, "source ended early")
                     require((frame.pts - args.start_pts) * base == i / args.rate,
                             "source timestamp mismatch")
+                    if worker is not None and i + 1 < args.frames:
+                        pending = worker.submit(source.next)
                     b = clock()
                     # Buffered writes have consumed or copied the previous image before reuse.
                     if args.reuse_output and image is not None:
@@ -149,7 +160,7 @@ def run(args, path):
                     encoder.kill()
                 raise
         decoded, downloads = source.decoded, source.downloads
-        del frame, image, data
+        del frame, image, data, pending
     encoded = clock()
     verify(path, args)
     end = clock()
@@ -161,7 +172,8 @@ def run(args, path):
                 yaw=args.yaw, step=args.step, video_only=True, decoded=decoded, downloads=downloads,
                 pixel_revision=getattr(s, "pixel_revision", None), interpolation=interpolation,
                 reuse_output=args.reuse_output,
-                decode=summarize(decode), render=summarize(render), write=summarize(write),
+                prefetch=prefetch, render=summarize(render), write=summarize(write),
+                **{"decode_wait" if prefetch else "decode": summarize(decode)},
                 input_latency=summarize(decode + render + write), output_bytes=path.stat().st_size,
                 parent_peak_rss_bytes=peak_rss_bytes(), encoded_s=encoded-start,
                 verified_s=end-start, verified_fps=args.frames/(end-start))
@@ -184,6 +196,8 @@ def main():
     parser.add_argument("--interpolation", choices=("bilinear", "cubic"), default="bilinear")
     parser.add_argument("--projection", default="stereographic")
     parser.add_argument("--stabilization", default="camera")
+    parser.add_argument("--prefetch", action="store_true",
+                        help="overlap one next() with delivery and report wait instead of decode time")
     parser.add_argument("--reuse-output", action="store_true",
                         help="reuse the BGR16 array after each complete encoder write")
     parser.add_argument("--compare", action="store_true",
