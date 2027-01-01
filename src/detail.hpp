@@ -28,9 +28,6 @@ inline void check(int result, const char* action) {
 inline void require(bool ok, const char* message) {
     if (!ok) throw std::invalid_argument(message);
 }
-// Preserve factory precision until rounding the nearest overlap sample.
-// Render jobs retain the portable single-precision lens representation.
-using SamplingLens = LensModel<double, std::array<double, 9>>;
 struct Metadata {
     Info info;
     Lens lens[2]{};

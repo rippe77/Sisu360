@@ -1398,3 +1398,18 @@ The larger X4 sample representation adds 24 temporary bytes per IMU sample on th
 Repeat the nine [input-verified stereographic sweeps](#exact-pixels-and-source-identity). Add five eight-frame 80°–130° rectilinear shots at later offsets with the same yaw, pitch and roll. Use X4 B at frame 96 in `camera_heading`, C at 36 in `world` and MAX 1 at 24 in `world`. Originals use 1920 × 1080 and LRVs use 960 × 540. Start with a fresh seam at the requested frame. All 184 inputs on each backend matched the fork's decoded buffers. Every X4 seam field matched. The worst MAX pose difference fell to 6.1 × 10⁻¹⁴ degrees and the maximum channel difference was one RGB48 code on both backends. X4 still rounded to float at projection time. The worst angle there was .00001266° and the worst channel differences were 69 codes on CPU and 68 on CUDA. These checks cover ungraded single-exposure views.
 
 The [manual matrix on `6aa0242`](https://github.com/rippe77/Sisu360/actions/runs/53154414435) passed Windows MSVC and clang-cl, Linux GCC and Clang, sanitizer checks, installed consumers, Python tests and CUDA compilation. It predates the sensor precision change. GPU runtime checks remain local to Windows.
+
+### X4 cell precision
+
+Pixel revision 10 keeps the two calibrated lenses, seam displacement and sensor-row rotations in double precision until a cell corner has a position and weights. An alternating one-pixel stripe exposed the earlier rounding. The installed tests now check the resulting codes against the analytic stripe and check the row matrices at double precision. CUDA copies a 3,840-byte table per reference X4 view on the rendering stream and keeps its lifetime separate from the four-byte coverage flag. An odd-sized BGR8 view checks alignment and profiling.
+
+Repeat the X4 portion of [the revision 9 comparisons](#reference-motion-precision). All 128 input pictures and all 15,360 angular corrections matched on each backend. The largest measured pose difference was 7.3 × 10⁻¹⁴ degrees. Each row covers 63,590,400 pixels in the original and LRV views combined.
+
+| Windows Release | Depth | Pixels with any differing channel | Exact pixels | Maximum channel error in native codes |
+|---|---:|---:|---:|---:|
+| CPU | 16 | 581,096 | 99.086189% | 1 |
+| CPU | 8 | 2,217 | 99.996514% | 1 |
+| CUDA | 16 | 566,779 | 99.108703% | 2 |
+| CUDA | 8 | 2,194 | 99.996550% | 1 |
+
+A small maximum still leaves differences. Check the filter order, colour blend and final rounding against the fork separately.

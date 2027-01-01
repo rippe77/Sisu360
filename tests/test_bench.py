@@ -277,6 +277,10 @@ def test_gpu_summary_without_pool():
     assert profile["kernel"]["p50_ms"] == 2 and profile["output_bytes"] == 246
     assert profile["workspace_peak_bytes"] == 124
     assert profile["pool_used_peak_bytes"] is profile["pool_reserved_peak_bytes"] is None
+    assert "optics_bytes" not in profile
+    profiled = dict(sample, optics_ms=.25, optics_bytes=3840)
+    stats = summarize([profiled, dict(profiled, optics_ms=.75)])["gpu_profile"]
+    assert stats["optics_bytes"] == 7680 and stats["optics"]["p50_ms"] == .5
 
 
 @pytest.mark.skipif(os.getenv("SISU360_TEST_CUDA") != "1", reason="optional NVDEC and CUDA")
@@ -329,6 +333,7 @@ def test_gpu_profile(tmp_path, dual):
         assert (p["lens_flag"]["p50_ms"] > 0) == dual
         assert p["output_bytes"] == count * result["output_bytes_per_frame"]
         assert p["lens_flag_bytes"] == count * 4 * (4 if dual else 0)
+        assert p["optics_bytes"] == 0
         assert p["workspace_peak_bytes"] == (99 * 55 * 6 + 3) // 4 * 4 + (4 if dual else 0)
         if p["pool_used_peak_bytes"] is not None:
             assert p["pool_reserved_peak_bytes"] >= p["pool_used_peak_bytes"] >= p["workspace_peak_bytes"]

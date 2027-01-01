@@ -175,7 +175,7 @@ def test_reference_rows(tmp_path, video, change):
             expected = 12 - 125*np.stack([times, rear])
             angle = np.degrees(np.arctan2(pose[..., 0, 2], pose[..., 2, 2]))
             np.testing.assert_allclose(angle, expected, rtol=0, atol=1e-5)
-            np.testing.assert_allclose(np.linalg.det(pose), 1, atol=3e-7, rtol=0)
+            np.testing.assert_allclose(np.linalg.det(pose), 1, atol=2e-14, rtol=0)
             np.testing.assert_array_equal(held._poses(s.View(1, 1))[1, 12], np.eye(3))
             render = held.render(view)
             assert (src.decoded, src.seam_updates) == before

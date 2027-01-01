@@ -156,6 +156,36 @@ def test_corrected_plane(tmp_path, side, mode):
             fixed.render(view)
 
 
+def test_cell_corner_coordinates_and_camera_aim(tmp_path):
+    # The visible lens sees a striped sensor. At selected grid corners a
+    # float-only projection chooses a different subpixel phase. Neither the
+    # seam nor the row poses contribute to these camera-relative rays.
+    path = tmp_path / "stripes.y4m"
+    y = np.tile([16, 235], (128, 128)).astype(np.uint8)
+    path.write_bytes(b"YUV4MPEG2 W256 H128 F24:1 Ip A1:1 C420mpeg2 XCOLORRANGE=LIMITED\nFRAME\n"
+                     + y.tobytes() + bytes([128]) * 128**2)
+    focal = 58.9120732
+    with s.open(calibrated(path, focal=focal), lens="bare", seam="reframe") as src:
+        frame = src.next()
+    width = 369
+    yaw, fov = 357.67349, 274.321
+    view = s.View(width, 17, yaw=yaw, fov=fov, projection="stereographic",
+                  interpolation="reframe", bits=16)
+    image = frame.render(view)
+    x = np.arange(144, 225, 8)
+    theta = np.radians(yaw) + 2*np.arctan(2*(x - (width-1)/2)*np.tan(np.radians(fov/4))/width)
+    assert np.abs(theta - 2*np.pi).max() < np.pi/2 - .4363
+    col = (64 + focal*np.tan(theta/2)).astype(np.float32).astype(np.float64)
+    phase = col % 1
+    level = phase**2 * (3 - 2*phase)
+    expected = 65535 * np.where((col // 1) % 2, 1 - level, level)
+    np.testing.assert_allclose(image[8, x, 0], expected, atol=.53, rtol=0)
+    angle = np.radians(yaw)
+    turn = [[np.cos(angle), 0, np.sin(angle)], [0, 1, 0], [-np.sin(angle), 0, np.cos(angle)]]
+    np.testing.assert_allclose(frame._poses(view), np.broadcast_to(turn, (2, 17, 3, 3)),
+                               atol=2e-14, rtol=0)
+
+
 def test_cell_interpolation(tmp_path):
     # Interpolate weight and colour separately between corners. The last
     # partial cell must use the next grid point outside the picture.
@@ -408,6 +438,17 @@ def test_cuda_overlap(tmp_path):
                 assert delta.max() <= (1 if expected.dtype == np.uint8 else 257)
                 assert np.percentile(delta, 99) <= 1
         assert host.seam_updates == device.seam_updates == 6
+        # A non-aligned row exercises the padding before the double-precision
+        # cell table. The status word remains separate from the table upload.
+        profiled = s.View(161, 91, yaw=90, fov=260, projection="stereographic",
+                          interpolation="reframe")
+        images, stats = b._profile_views([profiled])
+        np.testing.assert_array_equal(images[0], b.render(profiled))
+        assert stats["optics_bytes"] == 3840 and stats["optics_ms"] >= 0
+        assert stats["lens_flag_bytes"] == 4
+        assert stats["workspace_peak_bytes"] == (161*91*3 + 7)//8*8 + 3840 + 4
+        _, direct = b._profile_views([s.View(161, 91)])
+        assert direct["optics_bytes"] == 0
         assert device.downloads == 0
         assert host.downloads == host.decoded
     np.testing.assert_array_equal(a._seam(), b._seam())

@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <type_traits>
 
 #ifdef SISU360_CUDA
 #include <cuda.h>
@@ -21,7 +22,7 @@ void gather_cuda(const Surface&, const Surface&, const seam::Spot*, seam::Pair*,
 #endif
 
 // The CPU and GPU kernels evaluate the same output pixel from the original planes.
-S360_HD inline float bounded(float v, float low, float high) {
+template <class T> S360_HD inline T bounded(T v, T low, T high) {
     return v < low ? low : v > high ? high : v;
 }
 
@@ -87,7 +88,7 @@ S360_HD inline float sample(const Surface& s, int ch, float u, float v, int offs
                      row(below + 1 < s.height ? below + 1 : below), fy);
     return row(iy) * (1 - fy) + row(below) * fy;
 }
-S360_HD inline bool finite_coordinate(float value) {
+template <class T> S360_HD inline bool finite_coordinate(T value) {
 #ifdef __CUDA_ARCH__
     return isfinite(value);
 #else
@@ -113,30 +114,40 @@ S360_HD inline Vec pixel(const Surface& s, float u, float v, int offset, int w, 
     float b = y + 2 * (1 - s.kb) * cb / chroma, r = y + 2 * (1 - s.kr) * cr / chroma;
     return {b, (y - s.kb * b - s.kr * r) / (1 - s.kr - s.kb), r};
 }
-struct LensPoint {
-    float u, v;
+template <typename T> struct ProjectedPoint {
+    T u, v;
     bool visible;
 };
+using LensPoint = ProjectedPoint<float>;
 template <typename T, typename Rotation>
-S360_HD inline LensPoint project_aligned(const LensModel<T, Rotation>& l, T px, T py, T pz) {
+S360_HD inline ProjectedPoint<T> project_aligned(const LensModel<T, Rotation>& l, T px, T py,
+                                                 T pz) {
     // On the unit sphere the unified camera model needs a positive denominator
     // and increasing radius. Beyond the tangent, a rear ray folds back in.
     if (!(pz + l.mirror > 0 && 1 + l.mirror * pz > 0))
         return {};
-    T x = px / (pz + l.mirror), y = py / (pz + l.mirror), r = x * x + y * y;
+    T x, y;
+    if constexpr (std::is_same_v<T, double>) {
+        const T inv = 1 / (pz + l.mirror);
+        x = px * inv;
+        y = py * inv;
+    } else {
+        x = px / (pz + l.mirror);
+        y = py / (pz + l.mirror);
+    }
+    const T r = x * x + y * y;
     auto d = l.d;
     T radial = 1 + r * (d[0] + r * (d[1] + r * (d[2] + r * (d[3] + r * d[4]))));
     T tx = d[5] + d[7] * r, ty = d[6] + d[8] * r;
     T u = x * radial + (r + 2 * x * x) * tx + 2 * x * y * ty + r * (d[9] + r * d[11]);
     T v = y * radial + (r + 2 * y * y) * ty + 2 * x * y * tx + r * (d[10] + r * d[12]);
-    return {float(l.cx + l.fx * u), float(l.cy + l.fy * v), true};
+    return {l.cx + l.fx * u, l.cy + l.fy * v, true};
 }
 S360_HD inline LensPoint project_lens(const Lens& l, Vec direction) {
     const Vec p = l.transform * direction;
     return project_aligned(l, p.x, p.y, p.z);
 }
-S360_HD inline LensPoint lens_point(const Job& j, Vec direction, int k, float apart,
-                                   bool refine = true) {
+S360_HD inline LensPoint lens_point(const Job& j, Vec direction, int k, float apart) {
     const auto& s = j.surface[k];
     const auto& lens = j.lens[k];
     const auto& poses = j.pose[k];
@@ -146,7 +157,7 @@ S360_HD inline LensPoint lens_point(const Job& j, Vec direction, int k, float ap
     };
     const Vec middle = j.rolling ? poses[8] * direction : direction;
     auto point = project_lens(lens, apart ? shifted(middle) : middle);
-    if (j.rolling && refine) {
+    if (j.rolling) {
         // The sensor row determines the exposure time, which in turn moves that row.
         // Start from the middle and refine twice, independently for each lens.
         for (int pass = 0; pass < 2; ++pass) {
@@ -178,44 +189,49 @@ S360_HD inline bool lens_pixel(const Job& j, Vec direction, int k, Vec& color,
     return true;
 }
 
-S360_HD inline float smooth_step(float value) {
-    const float t = bounded(value, 0.f, 1.f);
-    return t * t * (3.f - 2.f * t);
+template <class T> S360_HD inline T smooth_step(T value) {
+    const T t = bounded(value, T(0), T(1));
+    return t * t * (3 - 2 * t);
 }
 
-struct Blend {
-    float front;
-    SeamShift shift;
+template <class T> struct Blend {
+    T front, apart;
+    Vec colour;
     bool beside_band;
 };
 
-// reframe360 LensPair.corner and Seam.at. The front and rear corrections
-// have opposite signs. The weight is determined at the middle of readout.
-S360_HD inline Blend correction(const Job& j, Vec p) {
-    const Vec middle = j.rolling ? j.pose[0][8] * p : p;
-    const float angle = asinf(bounded(middle.z, -1.f, 1.f));
-    constexpr float half_width = .0349f, fade = .4363f;
-    const float front = smooth_step((angle + half_width) / (2 * half_width));
-    const float scale = .5f * (1.f - smooth_step(fabsf(angle) / fade));
-    SeamShift shift{};
+// reframe360 LensPair.corner and Seam.at. Geometry keeps the precision
+// of the projected ray, but the colour lanes are always single precision.
+template <class T> S360_HD inline Blend<T> correction(const Job& j, Vector3<T> middle) {
+    const T angle = std::asin(bounded(middle.z, T(-1), T(1)));
+    constexpr T half_width = T(.0349), fade = T(.4363);
+    const T front = smooth_step((angle + half_width) / (2 * half_width));
+    const T scale = T(.5) * (1 - smooth_step(std::abs(angle) / fade));
+    Blend<T> blend{front, 0, {}, std::abs(angle) < 2 * half_width};
     if (scale > 0) {
-        const float turn = atan2f(middle.y, middle.x) / (2 * pi);
-        const float index = (turn < 0 ? 1 + turn : turn) * seam_steps;
+        const T turn = std::atan2(middle.y, middle.x) / (2 * T(pi64));
+        const T index = (turn < 0 ? 1 + turn : turn) * seam_steps;
         const int i = int(index);
-        const float t = index - i;
-        const auto& a = j.shifts[i % seam_steps];
-        const auto& b = j.shifts[(i + 1) % seam_steps];
-        shift.apart = (a.apart + (b.apart - a.apart) * t) * -scale;
-        shift.colour = (a.colour + (b.colour - a.colour) * t) * -scale;
+        const T t = index - i;
+        const int first = i % seam_steps, next = (i + 1) % seam_steps;
+        const auto& a = j.shifts[first];
+        const auto& b = j.shifts[next];
+        if constexpr (std::is_same_v<T, double>) {
+            const auto* apart = j.optics->apart;
+            blend.apart = (apart[first] + (apart[next] - apart[first]) * t) * -scale;
+        } else {
+            blend.apart = (a.apart + (b.apart - a.apart) * t) * -scale;
+        }
+        blend.colour = (a.colour + (b.colour - a.colour) * float(t)) * -float(scale);
     }
-    return {front, shift, fabsf(angle) < 2 * half_width};
+    return blend;
 }
 
 S360_HD inline bool corrected_pixel(const Job& j, Vec p, Vec& color) {
-    const Blend blend = correction(j, p);
+    const auto blend = correction(j, j.rolling ? j.pose[0][8] * p : p);
     const float front = blend.front;
     const int primary = front < .5f;
-    SeamShift shift = blend.shift;
+    SeamShift shift{blend.apart, blend.colour};
     if (primary)
         shift = {-shift.apart, shift.colour * -1.f};
     const bool valid = lens_pixel(j, p, primary, color, shift);
@@ -263,9 +279,9 @@ S360_HD inline FacePoint eac_point(Vector3<T> p) {
 S360_HD inline FacePoint reference_eac(const Job& j, int x, int y) {
     // Keep both the face decision and the inverse EAC projection in double
     // precision. Even an interior/boundary filter decision can change here.
-    const auto p = ray(j, (2 * x + 1 - j.width) * j.eac_scale,
-                       (2 * y + 1 - j.height) * j.eac_scale);
-    return eac_point(j.eac_view * p);
+    const auto p =
+        ray(j, (2 * x + 1 - j.width) * j.precise_scale, (2 * y + 1 - j.height) * j.precise_scale);
+    return eac_point(j.precise_view * p);
 }
 S360_HD inline Vec sample_eac(const Job& j, FacePoint p) {
     const auto& s = j.surface[p.track];

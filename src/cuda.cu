@@ -31,6 +31,14 @@ class CurrentContext {
 
 // Keep by-value kernel parameters within the portable 4 KiB launch budget.
 static_assert(sizeof(Job) + 2 * sizeof(void*) + sizeof(size_t) <= 4096);
+static_assert(std::is_trivially_copyable_v<CellOptics>);
+static_assert(sizeof(CellOptics) % sizeof(unsigned) == 0);
+
+size_t scratch_bytes(const Job& job) {
+    if (job.layout != 1)
+        return 0;
+    return sizeof(unsigned) + (job.optics ? sizeof(CellOptics) : 0);
+}
 
 __global__ void gather_overlap(Surface front, Surface back, const seam::Spot* spots,
                                seam::Pair* output) {
@@ -81,7 +89,7 @@ struct Event {
 };
 
 struct Timings {
-    Event start, kernel, flag;
+    Event upload, start, kernel, flag;
 };
 
 template <bool Measure = false>
@@ -93,25 +101,46 @@ void launch(const Job& job, void* dst, size_t pitch, cudaStream_t stream,
     // Keep diagnostics independent for concurrent views. The only control
     // readback is a 4-byte flag for the calibrated dual-lens layout.
     std::unique_ptr<unsigned, decltype(&cudaFree)> status(nullptr, cudaFree);
+    CellOptics* optics = nullptr;
     if (job.layout == 1) {
         if (!uncovered) {
-            check_cuda(cudaMalloc(&uncovered, sizeof(unsigned)), "allocate lens status");
+            check_cuda(cudaMalloc(&uncovered, scratch_bytes(job)), "allocate lens workspace");
             status.reset(uncovered);
+        }
+        if (job.optics) {
+            optics = reinterpret_cast<CellOptics*>(uncovered);
+            uncovered += sizeof(CellOptics) / sizeof(unsigned);
         }
         check_cuda(cudaMemsetAsync(uncovered, 0, sizeof(unsigned), stream), "clear lens status");
     }
+    if (job.optics) {
+        if constexpr (Measure)
+            times->upload.mark(stream);
+        check_cuda(
+            cudaMemcpyAsync(optics, job.optics, sizeof(CellOptics), cudaMemcpyHostToDevice, stream),
+            "upload X4 optics");
+    }
+    // Keep host geometry alive even if timing or launching fails after an upload.
+    auto check_after_upload = [&](cudaError_t status_code, const char* action) {
+        if (status_code != cudaSuccess && optics)
+            cudaStreamSynchronize(stream);
+        check_cuda(status_code, action);
+    };
     if constexpr (Measure)
-        times->start.mark(stream);
+        check_after_upload(cudaEventRecord(times->start.handle, stream), "record projection start");
     auto* pixels = static_cast<uint8_t*>(dst);
-    if (job.cells && job.layout == 1)
-        project_cells<grid::Corner><<<blocks, block, 0, stream>>>(job, pixels, pitch, uncovered);
-    else if (job.cells && !job.small)
+    if (optics) {
+        Job device_job = job;
+        device_job.optics = optics;
+        project_cells<grid::Corner>
+            <<<blocks, block, 0, stream>>>(device_job, pixels, pitch, uncovered);
+    } else if (job.cells && !job.small)
         project_cells<FacePoint><<<blocks, block, 0, stream>>>(job, pixels, pitch, uncovered);
     else if (job.supersample)
         project_view<true><<<blocks, block, 0, stream>>>(job, pixels, pitch, uncovered);
     else
         project_view<false><<<blocks, block, 0, stream>>>(job, pixels, pitch, uncovered);
-    check_cuda(cudaGetLastError(), "launch projection");
+    check_after_upload(cudaGetLastError(), "launch projection");
     // Even on an event failure, finish queued work before releasing the frame.
     const auto kernel_recorded =
         Measure ? cudaEventRecord(times->kernel.handle, stream) : cudaSuccess;
@@ -189,10 +218,11 @@ void project_cuda_to_host(const Job& job, CUcontext context, CUstream input, voi
                           size_t stride, GpuProfile* profile) {
     CurrentContext current(context);
     const size_t row = size_t(job.width) * 3 * (job.bits / 8);
-    // Put the optional status word just past the last pixel, aligned even
-    // for odd-width BGR8 images. Never write into caller-owned padding.
-    const size_t words = (row * job.height + sizeof(unsigned) - 1) / sizeof(unsigned);
-    const size_t bytes = (words + (job.layout == 1)) * sizeof(unsigned);
+    // Place optional cell geometry and the status word in the same private
+    // allocation after the image. Preserve alignment even for odd-width BGR8.
+    const size_t alignment = job.optics ? alignof(CellOptics) : sizeof(unsigned);
+    const size_t padded = (row * job.height + alignment - 1) / alignment * alignment;
+    const size_t bytes = padded + scratch_bytes(job);
     int id, pools;
     check_cuda(cudaGetDevice(&id), "query CUDA device");
     check_cuda(cudaDeviceGetAttribute(&pools, cudaDevAttrMemoryPoolsSupported, id),
@@ -207,7 +237,7 @@ void project_cuda_to_host(const Job& job, CUcontext context, CUstream input, voi
             cudaFree(p);
     };
     std::unique_ptr<void, decltype(release)> buffer(device, release);
-    auto* uncovered = job.layout == 1 ? device + words : nullptr;
+    auto* uncovered = job.layout == 1 ? device + padded / sizeof(unsigned) : nullptr;
     auto download = [&] {
         check_cuda(cudaMemcpy2D(dst, stride, device, row, row, job.height, cudaMemcpyDeviceToHost),
                    "download projected image");
@@ -220,6 +250,10 @@ void project_cuda_to_host(const Job& job, CUcontext context, CUstream input, voi
 
     Timings times;
     launch<true>(job, device, row, input, uncovered, &times);
+    if (job.optics) {
+        profile->optics_ms += times.start.since(times.upload);
+        profile->optics_bytes += sizeof(CellOptics);
+    }
     profile->kernel_ms += times.kernel.since(times.start);
     if (uncovered) {
         profile->lens_flag_ms += times.flag.since(times.kernel);

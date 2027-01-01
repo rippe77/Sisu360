@@ -109,6 +109,7 @@ py::tuple profile_views(const Frame& frame, std::vector<View> views, py::object 
     py::dict stats("kernel_ms"_a = profile.kernel_ms, "lens_flag_ms"_a = profile.lens_flag_ms,
                    "output_ms"_a = profile.output_ms, "output_bytes"_a = profile.output_bytes,
                    "lens_flag_bytes"_a = profile.lens_flag_bytes,
+                   "optics_bytes"_a = profile.optics_bytes, "optics_ms"_a = profile.optics_ms,
                    "workspace_peak_bytes"_a = profile.workspace_peak_bytes);
     if (profile.pooled) {
         stats["pool_used_peak_bytes"] = profile.pool_used_peak_bytes;

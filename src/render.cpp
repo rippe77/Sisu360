@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <limits>
 #include <numbers>
+#include <optional>
 extern "C" {
 #include <libavutil/pixdesc.h>
 }
@@ -103,11 +104,22 @@ Mat64 precise_aim(const View& v) {
     return (yaw * pitch * roll).matrix64();
 }
 
-Job prepare(const FrameData& data, const View& v, bool uncorrected = false) {
+// A job may refer to this view's immutable X4 row table. Keep its storage
+// alive until every CPU worker or the synchronous CUDA launch has finished.
+struct PreparedView {
+    Job job{};
+    std::optional<CellOptics> optics;
+
+    PreparedView(const FrameData&, const View&, bool uncorrected = false);
+    PreparedView(const PreparedView&) = delete;
+    PreparedView& operator=(const PreparedView&) = delete;
+};
+
+PreparedView::PreparedView(const FrameData& data, const View& v, bool uncorrected) {
     const auto& info = data.meta->info;
     require(std::isfinite(v.yaw) && std::isfinite(v.pitch) && std::isfinite(v.roll),
             "invalid angle");
-    Job j{};
+    auto& j = job;
     j.supersample = v.interpolation == "bilinear_2x2";
     j.cells = v.interpolation == "reframe";
     require(v.interpolation == "bilinear" || v.interpolation == "cubic" || j.supersample || j.cells,
@@ -133,15 +145,16 @@ Job prepare(const FrameData& data, const View& v, bool uncorrected = false) {
     if (j.cells) {
         require(j.layout == 2 || (data.corrections && info.height >= 10),
                 "reframe interpolation requires MAX EAC or a reframe seam");
-        if (j.layout == 2) {
-            const double half_angle = v.fov * pi64 / 360;
-            const bool wide = j.projection == 1 || j.projection == 2;
-            j.eac_scale = (j.projection == 3 ? half_angle :
-                           std::tan(wide ? half_angle / 2 : half_angle)) / v.width;
-            const double focal = (wide ? .25 : .5) / j.eac_scale;
-            j.small = focal * pi64 / 180 < 5;
-            j.eac_view = precise_aim(v);
-        }
+        const double half_angle = v.fov * pi64 / 360;
+        const bool wide = j.projection == 1 || j.projection == 2;
+        j.precise_scale =
+            (j.projection == 3 ? half_angle : std::tan(wide ? half_angle / 2 : half_angle)) /
+            v.width;
+        j.precise_view = precise_aim(v);
+        const double focal = (wide ? .25 : .5) / j.precise_scale;
+        j.small = j.layout == 2 && focal * pi64 / 180 < 5;
+        if (j.layout == 1)
+            j.optics = &optics.emplace();
     }
     j.view = ry(radians(v.yaw)) * rx(radians(v.pitch)) * rz(radians(v.roll));
     if (v.stabilization != "camera") {
@@ -158,11 +171,19 @@ Job prepare(const FrameData& data, const View& v, bool uncorrected = false) {
         if (data.meta->max_motion) {
             // Stitched in-camera. A single projection applies to all faces.
             if (j.cells)
-                j.eac_view = data.meta->max_motion->world_to_image64(data.pts, hold) * j.eac_view;
+                j.precise_view =
+                    data.meta->max_motion->world_to_image64(data.pts, hold) * j.precise_view;
             else
                 j.view = data.meta->max_motion->world_to_image(data.pts, hold) * j.view;
         } else {
-            data.meta->motion->pose_rows(data.pts, j.pose, hold);
+            if (optics) {
+                data.meta->motion->pose_rows(data.pts, optics->pose, hold);
+                for (int k = 0; k < 2; ++k)
+                    for (int row = 0; row <= 16; ++row)
+                        j.pose[k][row] = optics->pose[k][row].as<float>();
+            } else {
+                data.meta->motion->pose_rows(data.pts, j.pose, hold);
+            }
             j.rolling = true;
         }
     }
@@ -171,10 +192,14 @@ Job prepare(const FrameData& data, const View& v, bool uncorrected = false) {
         for (int i = 0; i < seam_steps; ++i) {
             const auto& bin = (*data.corrections)[i];
             j.shifts[i] = {float(bin.apart), bin.colour};
+            if (optics)
+                optics->apart[i] = bin.apart;
         }
     }
     for (int k = 0; k < 2; k++) {
         j.lens[k] = data.meta->lens[k];
+        if (optics)
+            optics->lens[k] = data.meta->sampling_lens[k];
         auto& f = *data.pic[k % info.tracks];
         require(f.width == info.width && f.height == info.height, "source dimensions changed");
         require((f.format == AV_PIX_FMT_CUDA) == (data.pic[0]->format == AV_PIX_FMT_CUDA),
@@ -190,7 +215,6 @@ Job prepare(const FrameData& data, const View& v, bool uncorrected = false) {
             j.surface[k].chroma_y = .5f;
         }
     }
-    return j;
 }
 
 template <class Point>
@@ -270,15 +294,12 @@ std::vector<seam::Spot> seam_spots(const Metadata& m) {
             auto& spot = grid[c * seam::rows + r];
             for (int k = 0; k < 2; ++k) {
                 const auto& lens = m.sampling_lens[k];
-                const auto dot = [&](int row) {
-                    const auto* v = lens.transform.data() + row * 3;
-                    return v[0] * x + v[1] * y + v[2] * z;
-                };
-                const auto point = project_aligned(lens, dot(0), dot(1), dot(2));
+                const Vec64 ray = (lens.transform * Vec64{x, y, z}).unit();
+                const auto point = project_aligned(lens, ray.x, ray.y, ray.z);
                 require(point.visible, "lens cannot project seam strip");
                 const int start = m.info.tracks == 1 ? k * side : 0;
-                spot.x[k] = static_cast<uint16_t>(start + index(point.u));
-                spot.y[k] = static_cast<uint16_t>(index(point.v));
+                spot.x[k] = static_cast<uint16_t>(start + index(float(point.u)));
+                spot.y[k] = static_cast<uint16_t>(index(float(point.v)));
             }
         }
     }
@@ -319,7 +340,8 @@ Image Frame::render(const View& v) const {
 void Frame::render_into(const View& v, void* dst, size_t stride, size_t bytes) const {
     validate_target(v, dst, stride, bytes);
     const auto& input = data();
-    const Job j = prepare(input, v);
+    const PreparedView prepared(input, v);
+    const auto& j = prepared.job;
 #ifdef SISU360_CUDA
     if (input.pic[0]->format == AV_PIX_FMT_CUDA) {
         const auto& device = cuda_source(input);
@@ -340,11 +362,17 @@ void Frame::render_into(const View& v, void* dst, size_t stride, size_t bytes) c
 void pose_values(const Frame& frame, const View& view, std::span<double> values) {
     row_size(view);
     require(values.size() == 2 * 17 * 9, "incorrect rotation count");
-    const Job j = prepare(FrameAccess::get(frame), view);
-    for (const auto& lens : j.pose) {
-        for (const auto& row : lens) {
-            const Mat64 p = j.cells && j.layout == 2 ? j.eac_view :
-                            (j.rolling ? row * j.view : j.view).as<double>();
+    const PreparedView prepared(FrameAccess::get(frame), view);
+    const auto& j = prepared.job;
+    for (int side = 0; side < 2; ++side) {
+        for (int row = 0; row <= 16; ++row) {
+            Mat64 p;
+            if (j.optics && j.rolling)
+                p = j.optics->pose[side][row] * j.precise_view;
+            else if (j.cells)
+                p = j.precise_view;
+            else
+                p = (j.rolling ? j.pose[side][row] * j.view : j.view).as<double>();
             // Row-major camera-from-view matrices, including the virtual aim.
             for (double v : {p.a.x, p.b.x, p.c.x, p.a.y, p.b.y, p.c.y, p.a.z, p.b.z, p.c.z}) {
                 values.front() = v;
@@ -374,7 +402,8 @@ void sample_lenses(const Frame& frame, const View& view, std::span<float> sample
     row_size(view);
     const size_t count = size_t(view.width) * view.height * 3;
     require(samples.size() == 2 * count, "incorrect lens sample count");
-    const Job j = prepare(input, view, true);
+    const PreparedView prepared(input, view, true);
+    const auto& j = prepared.job;
     require(!j.supersample && !j.cells, "lens diagnostic requires single-ray sampling");
     constexpr float missing = std::numeric_limits<float>::quiet_NaN();
     for (int y = 0; y < j.height; ++y) {
@@ -401,14 +430,15 @@ void GpuProfile::render(const Frame& frame, const View& v, void* dst, size_t str
     validate_target(v, dst, stride, bytes);
     const auto& data = FrameAccess::get(frame);
     const auto& device = cuda_source(data);
-    project_cuda_to_host(prepare(data, v), device.cuda_ctx, device.stream, dst, stride, this);
+    project_cuda_to_host(PreparedView(data, v).job, device.cuda_ctx, device.stream, dst, stride,
+                         this);
 }
 
 void render_device(const Frame& frame, const View& v, const DeviceTarget& target) {
     validate_target(v, target.data, target.pitch, target.bytes);
     const auto& data = FrameAccess::get(frame);
     const auto& device = cuda_source(data);
-    project_cuda(prepare(data, v), device.cuda_ctx, device.stream, target);
+    project_cuda(PreparedView(data, v).job, device.cuda_ctx, device.stream, target);
 }
 #endif
 } // namespace sisu360

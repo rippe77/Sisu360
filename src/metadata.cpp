@@ -162,9 +162,9 @@ void calibrated_lens(LensModel<T, Rotation>& lens, const T* data, bool compact, 
         const double z = (90 - a[7]) * degree;
         const double sx = std::sin(x), sy = std::sin(y), sz = std::sin(z);
         const double cx = std::cos(x), cy = std::cos(y), cz = std::cos(z);
-        lens.transform = {cz * cy - sz * sx * sy, -sz * cx, cz * sy + sz * sx * cy,
-                          sz * cy + cz * sx * sy, cz * cx, sz * sy - cz * sx * cy,
-                          -cx * sy, sx, cx * cy};
+        lens.transform = {{cz * cy - sz * sx * sy, sz * cy + cz * sx * sy, -cx * sy},
+                          {-sz * cx, cz * cx, sx},
+                          {cz * sy + sz * sx * cy, sz * sy - cz * sx * cy, cx * cy}};
     }
 }
 

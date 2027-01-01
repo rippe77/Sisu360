@@ -211,6 +211,10 @@ in C++ or `source.seam_updates` in Python counts measurements including replay.
 The current CUDA implementation uploads 272,640 bytes of coordinates and
 downloads 408,960 bytes of overlap samples per measurement. It performs no
 additional full-frame download. Correction values travel as kernel arguments.
+Each X4 view using reference cells also uploads 3,840 bytes for lens
+calibration, readout matrices and angular displacements. The GPU profile
+reports this upload separately. The cell corners use double precision until
+the sampling coordinates and weights are ready for interpolation.
 These are architectural limits. Interactive seek latency remains unqualified.
 
 The fork starts its recursive seam filter at the first picture of each shot.

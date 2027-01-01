@@ -43,6 +43,7 @@ template <typename Scalar, typename Rotation> struct LensModel {
     Scalar mirror,fx,fy,cx,cy,d[13];
 };
 using Lens = LensModel<float, Mat>;
+using SamplingLens = LensModel<double, Mat64>;
 struct Surface {
     const unsigned char* planes[3]{};
     int pitch[3]{}, width=0,height=0,depth=8;
@@ -52,6 +53,13 @@ struct Surface {
     float chroma_x=.5f, chroma_y=.5f;
 };
 inline constexpr int seam_steps = 120;
+// Keep the factory geometry and sensor-row transforms in double precision
+// until the four corners are converted to the reference's float attributes.
+struct CellOptics {
+    SamplingLens lens[2];
+    Mat64 pose[2][17];
+    double apart[seam_steps];
+};
 struct SeamShift {
     float apart;
     Vec colour;
@@ -62,9 +70,10 @@ struct Job {
     int layout=0, projection=0, width=0,height=0,bits=8;
     float scale=1;
     Mat view;
-    // MAX can switch to an unrelated face at a one-ULP difference in direction.
-    double eac_scale=1;
-    Mat64 eac_view;
+    // Both cell paths need double precision up to the sample coordinates.
+    double precise_scale = 1;
+    Mat64 precise_view;
+    const CellOptics* optics = nullptr;
     Mat pose[2][17];
     bool rolling=false, supersample=false, adaptive=false, cells=false, small=false;
     SeamShift shifts[seam_steps];

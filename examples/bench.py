@@ -75,6 +75,9 @@ def gpu_summary(samples):
                for stage in ("kernel", "lens_flag", "output")}
     for key in ("output_bytes", "lens_flag_bytes"):
         profile[key] = sum(item[key] for item in samples)
+    if all("optics_bytes" in item for item in samples):
+        profile["optics_bytes"] = sum(item["optics_bytes"] for item in samples)
+        profile["optics"] = summarize([item["optics_ms"] for item in samples])
     for key in ("workspace_peak_bytes", "pool_used_peak_bytes", "pool_reserved_peak_bytes"):
         profile[key] = max((item[key] for item in samples if key in item), default=None)
     return dict(gpu_profile=profile)
