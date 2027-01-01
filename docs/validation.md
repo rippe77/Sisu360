@@ -674,3 +674,54 @@ Repeat the [prefetched video test](#prefetched-video-versus-reframe360) on Windo
 The median paired ratio was 2.39 and the median saving was 7.0189 seconds. Sisu360 delivered 17.26–27.82 fps through verification. Source opening through encoder close took 1.86–2.50 seconds. Per-frame p95 for input wait, projection and pipe submission together ranged from 12.15 to 17.02 ms. These intervals exclude encoder drain and verification. Each run decoded 240 lens pictures with no full-input downloads. Peak Sisu360 parent RSS was below 577 MiB, excluding the encoder and verifier.
 
 A separate `--compare` pass against the last reference output verified every PTS and measured BGR8 MAE 1.7233, worst frame p95 6, maximum 31 and PSNR 40.16 dB. This measures a difference between two encoded videos. Local optics and color still need independent evaluation. Keep world stabilization, cold access, audio and full consumer export open.
+
+## FFmpeg input bytes for four simultaneous views
+
+Use the Windows CUDA build at `81c2ea1` with FFmpeg 9.1 on the [ordered analysis workload](#ordered-analysis-requests). One diagnostic run per stride. For stride 1 also add `--seek-seed 43 --seeks 30 --compare-seeks`. Each pass opens the source once except the reopened random pass. These are decimal MB from the AVIO counters across all input contexts. They include buffered reads and rereads. They exclude direct camera metadata reads, output traffic and OS cache effects. Do not equate them to physical storage traffic.
+
+| X4 input | Stride | Timed continuous MB | Timed exact seeks MB |
+|---|---:|---:|---:|
+| Original | 1 | 71.85 | 720.61 |
+| Original | 5 | 282.03 | 486.69 |
+| Original | 15 | 798.32 | 436.12 |
+| Original | 30 | 1583.00 | 326.67 |
+| LRV | 1 | 0.97 | 20.50 |
+| LRV | 5 | 5.29 | 13.90 |
+| LRV | 15 | 16.00 | 12.92 |
+| LRV | 30 | 32.05 | 10.70 |
+
+Each cell covers 30 sets of four views, excluding open and three warmup sets. The 240 timed selections and 960 delivered images matched the exact seek replay. In both paths the crossover in read volume fell between strides 5 and 15 for this start position. The result depends on the keyframe layout.
+
+| Random seeks | Open MB | Request MB | Total MB | Decoded pictures |
+|---|---:|---:|---:|---:|
+| Original, 30 opens | 742.66 | 620.71 | 1363.37 | 694 |
+| Original, one open | 24.76 | 620.71 | 645.47 | 694 |
+| LRV, 30 opens | 697.22 | 16.54 | 713.76 | 347 |
+| LRV, one open | 23.24 | 16.54 | 39.78 | 347 |
+
+All 60 random requests matched across strategies, including all 240 images. The LRV opening count includes the original reader that verifies the companion clock. Keeping the validated source open avoids repeating that work. Preserve the checks when switching recordings. Neither workload downloaded any decoded input or required extra decodes to render additional views.
+
+## Selecting a single stream per FFmpeg reader
+
+Build a temporary variant of `81c2ea1` on both systems. At the start of `Track::start` after metadata and timing validation, set `discard = AVDISCARD_ALL` on every stream other than the track selected in this demuxer. Keep the two independent readers, seeks, validation and decoders unchanged. Compare against the unmodified installed package. The test uses the same [X4 four-view workload](#ffmpeg-input-bytes-for-four-simultaneous-views) with world stabilization and CUDA. The same RTX A1000 Laptop GPU and SSD served both systems. Linux read the Windows files through read-only mounts under WSL2.
+
+Run a separate parity pass per build. Compare a digest of every exact PTS and all four BGR8 images at 330 consecutive instants and 30 random seeks (seed 43). All 1,440 images and their timestamps matched on each system. Each build decoded 660 lens pictures in the continuous pass including warmup, and 694 for random access, with no decoded-frame downloads. For timing, omit hashing, run three pairs in order variant first, baseline first, variant first and use a new process per build. Discard 30 initial consecutive frames, measure 300 more, then open a fresh source once for all 30 random seeks. Exclude opening times. Each cell gives baseline / variant. Latencies include delivery to reusable host arrays.
+
+| Host and workload | AVIO MB | Median mean ms | Median p95 ms | Range of p95 ms |
+|---|---:|---:|---:|---:|
+| Windows sequential | 536.49 / 267.97 | 9.22 / 9.23 | 12.20 / 12.49 | 11.04–12.33 / 12.10–12.49 |
+| Windows random | 620.71 / 317.14 | 106.05 / 102.94 | 181.68 / 181.31 | 153.42–182.16 / 174.59–185.00 |
+| WSL2 sequential | 536.49 / 267.97 | 19.97 / 15.26 | 26.34 / 20.57 | 25.63–26.91 / 19.20–20.63 |
+| WSL2 random | 620.71 / 317.14 | 228.79 / 153.60 | 402.64 / 262.09 | 383.50–428.71 / 260.51–269.39 |
+
+Selecting only the needed stream reduced AVIO traffic by 50% in continuous playback and 49% on random seeks. WSL2 latency improved beyond run-to-run variation here. Windows p95 ranges overlap and the sequential median increased slightly. The benefit may depend on the filesystem boundary. Keep this experiment outside the default reader. Test on a native Linux filesystem, broader seek patterns and other source layouts before changing the default.
+
+## Installed builds with the input counter
+
+[Manual run 53109855389](https://github.com/rippe77/Sisu360/actions/runs/53109855389) at `81c2ea1` passed Windows MSVC and clang-cl plus Linux GCC and Clang, including CUDA compilation on the primary pair. The hosted GPU job was skipped. Local development used the pinned FFmpeg 9.1 and OpenCV 5.1 SDKs on both systems.
+
+Local CPU tests passed four native CTests for each of MSVC 19.44, clang-cl 22.1.8 without OpenMP, GCC 14.2 and Clang 19.1. The four tests also passed with MSVC ASan and Linux GCC and Clang ASan/UBSan. The independent installed C++ consumer passed with OpenCV required and explicitly disabled, including rejection when both were requested. The Linux CPU wheels each passed 274 Python tests with 21 skips.
+
+The installed CUDA builds used MSVC with NVCC 12.8 on Windows and GCC with NVCC 13.1 on Debian 13 under WSL2. Each passed all seven native CTests, the standalone consumer checks, the synthetic sphere and 284 Python tests with 11 skips. The CUDA toolkit must be discoverable even when configuring a new standalone C++ consumer against an existing CUDA installation.
+
+Run the local tests from `tests/test_inspect.py`, `tests/test_orientation.py`, `tests/test_camera_gpu.py` and `tests/test_max.py` with `-k local`, the 30000/1001 pair, the 24 fps pair and one MAX original. The baseline and the temporary single-stream variant each passed eight checks on each platform. These are repeated regression checks on the same fixtures, with no change to camera qualification.
