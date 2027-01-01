@@ -11,6 +11,9 @@
 namespace sisu360 {
 namespace {
 constexpr std::uint64_t tolerance_us = 1000;
+// The measured X4 shutter and movie rates differed by up to 42 ppm.
+// Allow 100 ppm of relative clock drift in addition to the timestamp tolerance.
+constexpr double shutter_rate_tolerance = 100e-6;
 constexpr std::uint32_t imu_stride = 20, shutter_stride = 16;
 // Cap both the raw record sizes and their expanded trajectories before allocation.
 constexpr std::int64_t max_frames = 300'000;
@@ -129,7 +132,8 @@ X4Motion X4Motion::read(std::istream& file, const MotionInput& m, const Info& in
             break;
         }
         std::size_t n = 0;
-        std::uint64_t last = 0;
+        std::uint64_t first = 0, last = 0;
+        double min_late = 0, max_early = 0;
         each_sample<shutter_stride>(file, m.exposures[side], [&](const char* p) {
             const auto stamp = little_endian<std::uint64_t>(p);
             if (!n && stamp < m.first_us && m.first_us - stamp > tolerance_us)
@@ -142,6 +146,19 @@ X4Motion X4Motion::read(std::istream& file, const MotionInput& m, const Info& in
             last = stamp;
             if (n == centers.size())
                 return; // Sensor post-roll is outside the video timeline.
+            if (n == 0)
+                first = stamp;
+            // Bound every interval, including excursions that cancel before EOF.
+            // For a late clock, error - drift may grow by at most tolerance_us
+            // from any prior minimum. Reverse the signs for an early clock.
+            const double elapsed = double(n) * 1e6 * period;
+            const double error = double(stamp - first) - elapsed;
+            const double drift = elapsed * shutter_rate_tolerance;
+            const double late = error - drift, early = error + drift;
+            check(late - min_late <= tolerance_us && max_early - early <= tolerance_us,
+                  "exposure clock drift");
+            min_late = std::min(min_late, late);
+            max_early = std::max(max_early, early);
             if (!front.empty()) {
                 if (side == 0)
                     front[n] = stamp;

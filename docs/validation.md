@@ -1089,3 +1089,18 @@ At `7783490`, take ten more verified X4 pairs with no recording in common with t
 | LRV | Right | 4 | 3 / 0 / 1 | 87 | 3.784 / 2.990 |
 
 Only 19 of 40 seam and source combinations supplied a fit and at least one common location. Of those, 15 improved and four worsened. Two left original estimates relied on just one and two common locations when scored. On a right original with 63 common locations p95 grew from 1.968 to 3.214 px. Keep this experiment offline. Test estimates with spatially distributed landmarks, depth labels and temporal consistency through the complete transition. Average outside CPU load was 24.97%. No speed comparison was made.
+
+## X4 shutter clock consistency
+
+At `a64c73d`, a synthetic 30-frame shutter series with an extra 900 µs per interval on both lenses passed validation. The last exposure was 26.1 ms late despite the adjacent checks. Another fixture accumulates error and returns to nominal by the last frame. A third swings from −800 µs to +800 µs over two interior intervals. Check both signs and retain the high timestamp test near the unsigned 64-bit limit.
+
+Measure the shared shutter stamps in the approved bare recordings independently of the orientation solver. Exclude sensor pre-roll and post-roll. Compute the rate error between the first and last video stamps relative to the exact movie cadence. For each recording also measure the largest absolute phase difference from the declared first stamp and the largest excess over a 100 ppm allowance on any pair of video stamps.
+
+| Cadence | Clips | Observed rate error ppm | Largest phase difference µs | Largest adjacent error µs | Largest excess µs |
+|---|---:|---|---:|---:|---:|
+| 24/1 | 16 | −15.61 to −14.40 | 4,182 | 107.67 | 103.50 |
+| 30000/1001 | 72 | +30.63 to +41.73 | 22,578.67 | 79.67 | 78.99 |
+
+A fixed 1 ms cumulative cutoff would reject genuine recordings. Keep the existing per-frame, initial and lens-pair checks. For any interval of nominal duration T now require an absolute elapsed-time mismatch at most 1 ms + 0.0001 T. The rate allowance exceeds twice the largest observed clip rate discrepancy. It is an engineering limit for the experimental profile, without a manufacturer guarantee. Compute both signed envelopes in one pass with two extrema per lens. Subtract integer stamps before converting to double. Continue using the actual exposure times to select IMU poses.
+
+The new MSVC CPU package accepted all 88 original motion tracks. All four CTests passed, including the new positive and negative drift and excursion fixtures. The timestamp and orientation Python subset passed 28 tests with one local fixture skipped. This check detects clock inconsistency. It cannot determine camera lag or prove correspondence with scene motion.

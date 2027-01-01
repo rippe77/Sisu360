@@ -204,6 +204,43 @@ template <typename F> void corrupt(F edit) {
     reject([&] { data.read(); });
 }
 
+void shutter_drift() {
+    // Both lenses can move together while each adjacent interval is within
+    // 1 ms. Include a clock that recovers before the last picture.
+    for (int direction : {-1, 1}) {
+        for (bool recover : {false, true}) {
+            TestFile data;
+            for (const auto& lens : data.config.exposures)
+                for (int i = 0; i < count; ++i) {
+                    const int steps = recover ? std::min(i, count - 1 - i) : i;
+                    const auto stamp = first + i * 100100 / 3 + direction * 900 * steps;
+                    data.replace(lens.offset + (i + 2) * 16, stamp);
+                }
+            reject([&] { data.read(); });
+        }
+        // Every stamp stays within 800 us of the initial clock. A short
+        // excursion between two interior stamps still spans 1.6 ms.
+        TestFile interior;
+        interior.config.exposures[1] = {};
+        const auto offset = interior.config.exposures[0].offset;
+        interior.replace(offset + 12 * 16, first + 10 * 100100 / 3 + direction * 800);
+        interior.replace(offset + 14 * 16, first + 12 * 100100 / 3 - direction * 800);
+        reject([&] { interior.read(); });
+    }
+
+    // A small steady rate error plus bounded timestamp jitter is legitimate.
+    // Form intervals before converting high absolute stamps to floating point.
+    TestFile data;
+    for (const auto& lens : data.config.exposures)
+        for (int i = 0; i < count; ++i)
+            data.replace(lens.offset + (i + 2) * 16,
+                         first + i * 100100 / 3 + 2 * i + (i >= 20 ? 980 : 0));
+    const auto motion = data.read();
+    const double elapsed = ((count - 1) * 100100 / 3 + 2 * (count - 1) + 980) * 1e-6;
+    const double center = .1 + elapsed + .002 - .0005 - .014 * .5;
+    close(motion.center(data.info.start_pts + (count - 1) * 1001, 0), center, 1e-12);
+}
+
 void invalid_motion() {
     corrupt([](auto& d) { d.info.model = "Insta360 X5"; });
     corrupt([](auto& d) { d.info.mode = "timelapse"; });
@@ -351,6 +388,7 @@ int main() try {
     projection();
     shared_exposure();
     invalid_motion();
+    shutter_drift();
     clock_24();
     std::cout << "synthetic X4 motion records passed\n";
 } catch (const std::exception& e) {
