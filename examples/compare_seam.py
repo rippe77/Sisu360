@@ -134,9 +134,9 @@ def probe(args, path, n, *, sensors=False):
     check_video(json.loads(result), n, sensors=sensors)
 
 
-def recording_metadata(n):
+def recording_metadata(n, *, packed=False):
     # The reference reader requires synthetic timing records even in camera hold.
-    options = scene.calibration()
+    options = scene.calibration(packed=packed)
     options.update({24: 2_000_000, 62: 1, 65: fields({1: 16, 2: 2000})})
     imu = b"".join(struct.pack("<Q6H", 1_000_000 + i*1000, 30720, *([32768]*5))
                    for i in range(2500 + n*34))

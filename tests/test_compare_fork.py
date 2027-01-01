@@ -151,6 +151,11 @@ def test_wrong_view_or_time(trace):
     trace.run(error="PTS mismatch")
 
 
+def test_real_recordings_require_verified_clock(trace):
+    trace.src.info.motion_step_pts = 0
+    trace.run(error="missing CFR clock")
+
+
 def test_missing_or_clipped_rgb(trace, tmp_path):
     trace.run("--frames", "3", error="missing")
     (tmp_path / "frame-1.rgb48le").write_bytes(b"short")

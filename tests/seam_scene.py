@@ -14,7 +14,7 @@ WIDTH, HEIGHT, FOV, FPS = 640, 360, 50, 30
 SIZE = 1536
 FOCAL = WIDTH / (2 * np.tan(np.radians(FOV / 2)))
 DEPTH = {"zero": np.inf, "far": 4, "plane": 1.2, "near": .42, "gain": 4, "tilt": 1.2}
-CASES = {**dict.fromkeys(DEPTH, 10), "layers": 10, "wide": 21, "pole": 21}
+CASES = {**dict.fromkeys(DEPTH, 10), "layers": 10, "wide": 21, "pole": 21, "cut": 16}
 STRIP = 460
 
 
@@ -34,6 +34,14 @@ def _texture(u, v, foreground=False):
 
 
 def _scene(case, frame, u, v, sign=0, seam=1):
+    if case == "cut":
+        # Stationary for five frames with a small exposure ramp on both
+        # lenses. Literal duplicate frames fail the fork's export checks.
+        if frame < 10:
+            image = _scene("wide", max(4, frame), u, v, sign, seam)
+            return np.maximum(0, image.astype(np.int16) - 2*max(0, 4-frame)).astype(np.uint8)
+        # Cut from a moving foreground to a distant scene with unequal gains.
+        return _scene("gain", frame - 10, u + 130, v - 80, sign, seam)
     # The physical front/back baseline projects in opposite directions at the
     # two seams. Brightness and vertical offsets stay attached to their lenses.
     disparity = sign * seam * .0165 * FOCAL

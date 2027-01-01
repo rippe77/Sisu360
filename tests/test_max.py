@@ -10,6 +10,8 @@ import numpy as np
 import pytest
 import sisu360 as s
 
+from fixtures_camera import lossless_hevc
+
 
 # Forward, right and down axes in camera coordinates for each printed face.
 # The lower strip is sideways. Order is physical, independent of ray routing.
@@ -55,14 +57,8 @@ def strips(tmp_path_factory):
     if not shutil.which("ffmpeg"):
         pytest.skip("Synthetic EAC test requires FFmpeg")
     encoders = subprocess.check_output(["ffmpeg", "-v", "error", "-encoders"])
-    if b"libx265" in encoders:
-        encoder = ["-c:v", "libx265", "-preset", "ultrafast", "-x265-params",
-                   "lossless=1:pools=2:bframes=0:log-level=error"]
-    elif b"libkvazaar" in encoders:
-        encoder = ["-c:v", "libkvazaar", "-kvazaar-params",
-                   "preset=ultrafast,lossless=1,threads=2,gop=0,transfer=bt709,"
-                   "colorprim=bt709,colormatrix=bt709"]
-    else:
+    encoder = lossless_hevc(encoders)
+    if not encoder:
         pytest.skip("Synthetic EAC test requires libx265 or libkvazaar")
     root = tmp_path_factory.mktemp("strips")
     paths = [root / "upper.mp4", root / "lower.mp4"]

@@ -3,6 +3,18 @@
 import struct
 
 
+def lossless_hevc(encoders):
+    """Keep FFmpeg fixture choices identical across local camera charts."""
+    if b"libx265" in encoders:
+        return ["-c:v", "libx265", "-preset", "ultrafast", "-x265-params",
+                "lossless=1:pools=2:bframes=0:log-level=error"]
+    elif b"libkvazaar" in encoders:
+        return ["-c:v", "libkvazaar", "-kvazaar-params",
+                "preset=ultrafast,lossless=1,threads=2,gop=0,transfer=bt709,"
+                "colorprim=bt709,colormatrix=bt709"]
+    return None
+
+
 def varint(value):
     if value < 0:
         raise ValueError("unsigned varint expected")

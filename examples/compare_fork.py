@@ -70,13 +70,20 @@ def seam_band(args, middle, focal):
 CHANNELS = ("choice", "apart", "y", "cb", "cr")
 
 
-def check_trace(args, info, folder, focal):
+def check_trace(args, info, folder, focal, *, chart_interval=None):
     dual = args.layout == "insta"
     require(info.layout == args.layout and info.proxy == args.proxy and info.backend == args.backend,
             "source selection mismatch")
-    require(info.num > 0 and info.den > 0 and info.motion_step_pts > 0, "missing CFR clock")
+    require(info.num > 0 and info.den > 0, "missing time base")
     tick = Fraction(info.num, info.den)
-    interval = tick * info.motion_step_pts
+    step = info.motion_step_pts
+    if chart_interval is not None:
+        ticks = chart_interval / tick
+        require(step == 0 and args.stabilization == "camera" and ticks.denominator == 1,
+                "expected an exact synthetic camera clock")
+        step = ticks.numerator
+    require(step > 0, "missing CFR clock")
+    interval = tick * step
     require(math.isclose(float(1 / interval), info.fps), "source rate mismatch")
     key = view_key(args)
     expected = {f"pose-{i}-0.json" for i in range(args.frames)}
@@ -121,7 +128,7 @@ def check_trace(args, info, folder, focal):
                     "invalid seam choice")
         else:
             require(readout == 0 and np.all(poses == poses[0]), "invalid MAX centre pose")
-        rows.append((info.start_pts + frame * info.motion_step_pts, rgb, poses, bins))
+        rows.append((info.start_pts + frame * step, rgb, poses, bins))
     return rows
 
 
@@ -143,38 +150,46 @@ def compare(args):
     require(all(16 <= n <= 7680 and n % 2 == 0 for n in (args.width, args.height))
             and 5 <= args.fov <= 145 and all(math.isfinite(v) for v in (args.yaw, args.pitch, args.roll)),
             "invalid dimensions or view")
-    focal = args.width / (2 * math.tan(math.radians(args.fov) / 2))
     original = os.environ["SISU360_ORIGINAL" if dual else "SISU360_MAX"]
     proxy = os.environ["SISU360_PROXY"] if args.proxy else ""
     folder = os.environ["SISU360_TRACE"]
     require(original and folder and (not args.proxy or proxy), "empty fixture variable")
     options = {} if args.stabilization == "camera" else {"orientation": args.orientation}
+    with s.open(original, proxy=proxy, lens="bare" if dual else "auto", motion=True,
+                seam="reframe" if dual else "fixed", backend=args.backend, **options) as src:
+        return compare_sequence(args, src, Path(folder))
+
+
+def compare_sequence(args, src, folder, *, chart_interval=None, observe=None):
+    """Compare identical native instants. Only generated charts supply their own CFR clock."""
+    dual = args.layout == "insta"
+    focal = args.width / (2 * math.tan(math.radians(args.fov) / 2))
     view = s.View(args.width, args.height, yaw=args.yaw, pitch=args.pitch, roll=args.roll,
                   fov=args.fov, bits=16, interpolation=args.interpolation, stabilization=args.stabilization)
     counts, band = np.zeros((2, 65536), dtype=np.int64)
     differences = []
     frames = []
-    with s.open(original, proxy=proxy, lens="bare" if dual else "auto", motion=True,
-                seam="reframe" if dual else "fixed", backend=args.backend, **options) as src:
-        info = src.info
-        rows = check_trace(args, info, Path(folder), focal)
-        for i, (pts, rgb, poses, bins) in enumerate(rows):
-            frame = src.seek_pts(pts) if i == 0 and args.start_frame else src.next()
-            require(frame is not None and frame.pts == pts and frame.time_base == (info.num, info.den),
-                    "source PTS mismatch or premature EOF")
-            angle = worst_angle(frame._poses(view), poses)
-            if dual:
-                differences.append(np.abs(numeric(frame._seam(), (120, 5)) - bins))
-            actual = frame.render(view)
-            require(actual.shape == (args.height, args.width, 3) and actual.dtype == np.uint16,
-                    "invalid rendered frame")
-            reference = np.fromfile(rgb, dtype="<u2").reshape(actual.shape)[..., ::-1]
-            diff = np.abs(actual.astype(np.int32) - reference)
-            counts += np.bincount(diff.ravel(), minlength=65536)
-            if dual:
-                band += np.bincount(diff[seam_band(args, poses[8], focal)].ravel(), minlength=65536)
-            frames.append(dict(output=i, source_frame=args.start_frame + i,
-                               pose_deg=angle, mean_abs=float(diff.mean())))
+    info = src.info
+    rows = check_trace(args, info, folder, focal, chart_interval=chart_interval)
+    for i, (pts, rgb, poses, bins) in enumerate(rows):
+        frame = src.seek_pts(pts) if i == 0 and args.start_frame else src.next()
+        require(frame is not None and frame.pts == pts and frame.time_base == (info.num, info.den),
+                "source PTS mismatch or premature EOF")
+        angle = worst_angle(frame._poses(view), poses)
+        if dual:
+            differences.append(np.abs(numeric(frame._seam(), (120, 5)) - bins))
+        actual = frame.render(view)
+        require(actual.shape == (args.height, args.width, 3) and actual.dtype == np.uint16,
+                "invalid rendered frame")
+        reference = np.fromfile(rgb, dtype="<u2").reshape(actual.shape)[..., ::-1]
+        if observe is not None:
+            observe(actual, reference)
+        diff = np.abs(actual.astype(np.int32) - reference)
+        counts += np.bincount(diff.ravel(), minlength=65536)
+        if dual:
+            band += np.bincount(diff[seam_band(args, poses[8], focal)].ravel(), minlength=65536)
+        frames.append(dict(output=i, source_frame=args.start_frame + i,
+                           pose_deg=angle, mean_abs=float(diff.mean())))
     seam = None
     if dual:
         delta = np.vstack(differences)
@@ -183,7 +198,8 @@ def compare(args):
     return dict(version=s.__version__, pixel_revision=s.pixel_revision, frames=len(frames),
                 layout=args.layout, proxy=args.proxy, start_frame=args.start_frame,
                 width=args.width, height=args.height, yaw=args.yaw, pitch=args.pitch,
-                roll=args.roll, fov=args.fov, orientation=options.get("orientation"),
+                roll=args.roll, fov=args.fov,
+                orientation=None if args.stabilization == "camera" else args.orientation,
                 backend=args.backend, interpolation=args.interpolation,
                 stabilization=args.stabilization, codes=summary(counts), seam_band=summary(band),
                 seam=seam, worst_pose_deg=max(row["pose_deg"] for row in frames), per_frame=frames)

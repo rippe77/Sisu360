@@ -1288,3 +1288,24 @@ Repeating at stride 1 on B's original gave 20 accepted pairs for both solvers. O
 Extend the 12 MAX traces above with six eight-frame windows in the middle or at the end of the same three 5.6K recordings. Use the same rectilinear camera, reference holds and cell interpolation. Pixel revision 5 produced two isolated errors in `world` on both Windows backends. In one window the two dominant absolute ray components differed by about 2.23 × 10⁻⁹. Rounding changed the selected cube face and one pixel differed by 6.739 in 8-bit channel units. In another window the local coordinate .9999779 rounded across the boundary between bilinear and cubic sampling. The worst difference there was 1.163.
 
 Pixel revision 6 keeps the reference MAX pose, aim, ray and EAC projection in double precision until conversion to local float coordinates. A [synthetic regression](../tests/test_max.py) samples 45° ± .0000001° on adjacent faces. Across 144 images per backend at 640 × 360 the worst per-window mean absolute channel error was .000050 on both MSVC CPU and NVDEC/CUDA. Every window's 95th percentile was zero. The single-channel maximum was .01946 and the worst angular difference was .00000023°. These are comparisons with the pinned fork before encoding. The default sampling path and native orientation policy are unchanged.
+
+### Synthetic pre-encoder comparison
+
+The [pinned diagnostic chart](../tests/reference/reframe360-9695556.md#trace-the-moving-seam-chart) uses the same lossless limited-range HEVC file in both decoders. This avoids comparing different RGB-to-YUV conversions. The earlier full-range packed and dual PNG results remain separate. Use the installed Windows pixel revision 6 wheel, FFmpeg 9.1 with libkvazaar, software reference decode, no grading, zero virtual shutter and 640 × 360 at 30 fps. The instrumented executable's SHA-256 was `4ad932045e417caeec139afa700b38668090133ba85887c34873e8a05788be98`.
+
+On CPU at +90° with forward motion, all 15,360 records across ten scenes matched exactly in all five fields. This includes the 119-to-0 angular wrap, the first update, foreground motion and the cut. In each of the ten sequences the nearest-rank p95 absolute channel difference was one 16-bit code. The worst single-channel difference was 45 codes (.175 on a 0–255 scale). Each row compares the two pre-encoder images independently against midpoint truth after rounding to 8 bits.
+
+| Scene | Sisu360 band SSIM | Fork band SSIM |
+|---|---:|---:|
+| Zero | .99717 | .99717 |
+| Far | .99667 | .99667 |
+| Plane | .99551 | .99551 |
+| Near | .98735 | .98735 |
+| Gain | .99674 | .99674 |
+| Tilt | .96291 | .96291 |
+| Layers | .64458 | .64458 |
+| Wide | .44111 | .44111 |
+| Pole | .63089 | .63089 |
+| Cut | .44714 | .44714 |
+
+Both renderers lost the pole in 2 of 21 frames before encoding. They each showed a single run in the other 19, with up to 15 pixels of position error. The midpoint peak was 145.56 against 220. The failure survives removal of the output codec. The low scores on moving foreground and mixed depths remain open even though the fork and port agree.

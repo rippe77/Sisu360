@@ -261,6 +261,12 @@ coverage and reports pole failures separately from similarity. See
 [the fixed control](docs/validation.md#installed-fixed-blend-control) and
 [the local pre-encoder test hook](tests/reference/reframe360-9695556.md).
 
+For a direct comparison of intermediate values, use
+`python examples/trace_seam.py --case all --diagnostic reframe360-diagnostic`.
+This [synthetic test](tests/reference/reframe360-9695556.md#trace-the-moving-seam-chart)
+compares both programs on the same lossless HEVC input. It measures the
+seam decisions and pre-encoder images separately from the scene truth.
+
 Set `SISU360_ORIGINAL` to an approved bare X4 original. With the installed
 Python package and OpenCV, run `python examples/seam_alignment.py --lens bare --frames 12`.
 Use `--start-pts` for an exact native timestamp. To test its matching proxy
