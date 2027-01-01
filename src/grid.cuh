@@ -1,6 +1,7 @@
 // Cell projection adapted from reframe360 stitch.blood and max_eac.blood.
 #pragma once
 #include "project.cuh"
+#include <cfloat>
 
 namespace sisu360::grid {
 inline constexpr int size = 8;
@@ -14,17 +15,19 @@ struct Corner {
     LensPoint lens[2];
     float weight[2];
     Vec colour;
+    bool extended[2];
 };
 
 // The reference mixes the two row matrices before applying the ray.
 // Both the vertical coordinate and the row fraction stay in double.
-S360_HD inline LensPoint lens_corner(const Job& j, Vec64 ray, int k, double apart, bool refine) {
+S360_HD inline LensPoint lens_corner(const Job& j, Vec64 ray, int k, double apart, bool refine,
+                                     bool* extended = nullptr) {
     const auto& lens = j.optics->lens[k];
     const auto& rows = j.optics->pose[k];
     auto project_row = [&](const Mat64& pose) {
         const Vec64 shifted = pose * ray + Vec64{0, 0, apart};
         const Vec64 p = (lens.transform * shifted).unit();
-        return project_aligned(lens, p.x, p.y, p.z);
+        return project_aligned(lens, p.x, p.y, p.z, extended);
     };
     auto point = project_row(rows[8]);
     if (j.rolling && refine) {
@@ -40,17 +43,22 @@ S360_HD inline LensPoint lens_corner(const Job& j, Vec64 ray, int k, double apar
                 {a.a * (1 - t) + b.a * t, a.b * (1 - t) + b.b * t, a.c * (1 - t) + b.c * t});
         }
     }
-    const float u = float(point.u), v = float(point.v);
-    return {u, v, point.visible && finite_coordinate(u) && finite_coordinate(v)};
+    if (!(point.visible && std::abs(point.u) <= FLT_MAX && std::abs(point.v) <= FLT_MAX))
+        return {};
+    return {float(point.u), float(point.v), true};
 }
 
 S360_HD inline void locate(const Job& j, int x, int y, Corner& result) {
     const Vec64 p = direction(j, x, y);
     const auto b = correction(j, j.optics->pose[0][8] * p);
-    result = {{lens_corner(j, p, 0, b.apart, b.front > 0 || b.beside_band),
-               lens_corner(j, p, 1, -b.apart, b.front < 1 || b.beside_band)},
-              {float(b.front), float(1 - b.front)},
-              b.colour};
+    result.extended[0] = result.extended[1] = false;
+    result.lens[0] =
+        lens_corner(j, p, 0, b.apart, b.front > 0 || b.beside_band, &result.extended[0]);
+    result.lens[1] =
+        lens_corner(j, p, 1, -b.apart, b.front < 1 || b.beside_band, &result.extended[1]);
+    result.weight[0] = float(b.front);
+    result.weight[1] = float(1 - b.front);
+    result.colour = b.colour;
 }
 
 S360_HD inline void locate(const Job& j, int x, int y, FacePoint& result) {
@@ -64,15 +72,13 @@ S360_HD inline void corner(const Job& j, int left, int top, int i, Point* points
     locate(j, left + (i % 2) * size, top + (i / 2) * size, points[i]);
 }
 
-template <class T>
-S360_HD inline T mix(T a, T b, float t) {
+template <class T> S360_HD inline T mix(T a, T b, float t) {
     return a + (b - a) * t;
 }
 
 // The fork increments each attribute in single precision along a scanline.
 // Direct lerp can land on the other side of a high-contrast feature.
-template <class T>
-S360_HD inline T step(T a, T b, T c, T d, int x, float down) {
+template <class T> S360_HD inline T step(T a, T b, T c, T d, int x, float down) {
     T value = mix(a, c, down);
     const T advance = (mix(b, d, down) - value) * (1.f / size);
     for (int i = 0; i < x; ++i)
@@ -110,7 +116,7 @@ S360_HD inline bool draw(const Job& j, const Corner* points, int x, int y, uint8
         const auto& q = b.lens[k];
         const auto& r = c.lens[k];
         const auto& t = d.lens[k];
-        // A folded or undefined ray cannot provide a position for interpolation.
+        // A singular or non-finite corner cannot provide an interpolation position.
         if (!(p.visible && q.visible && r.visible && t.visible))
             return write_pixel<false>(j, x, y, out);
         const auto& s = j.surface[k];
@@ -118,7 +124,8 @@ S360_HD inline bool draw(const Job& j, const Corner* points, int x, int y, uint8
         const float row = step(p.v, q.v, r.v, t.v, dx, down);
         if (!finite_coordinate(col) || !finite_coordinate(row))
             return write_pixel<false>(j, x, y, out);
-        if (!inside_lens(col, row, s.height) && !covered(j, x, y))
+        const bool extended = a.extended[k] || b.extended[k] || c.extended[k] || d.extended[k];
+        if ((extended || !inside_lens(col, row, s.height)) && !covered(j, x, y))
             return false;
         const float edge = float(s.height - 8);
         const float u = bounded(col, 2.f, edge);

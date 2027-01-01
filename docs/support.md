@@ -28,9 +28,16 @@ was also checked in later windows. These comparisons do not extend the
 capability list. The [pole and long-run drift tests](validation.md#upstream-control)
 reproduce limitations of the reference. The [X4 cell edge correction](validation.md#x4-cell-edges)
 reduces the largest local differences. At pixel revision 11, [identical decoded
-inputs and output codes](validation.md#reference-filtering-and-colour)
-were checked on 184 frames per backend. These are native-resolution
+inputs and output codes](validation.md#all-four-projections-at-native-size)
+were checked on 616 frames per Windows backend and 184 frames on
+Linux CUDA under WSL2. These are native-resolution
 decodes with one ungraded exposure per view and the same shot history.
+The [optional X4 reduction](validation.md#x4-lens-reduction) at revision 12
+adds 96 input and ProRes output checks per Windows backend. The test
+recordings are 8-bit full-range BT.709. Reducing the lens raster requires
+explicit colour tags. The synthetic checks also exercise 10-bit surfaces.
+The [three additional bare X4 pairs](validation.md#additional-x4-pairs)
+cover a further 160 native-size views per Windows backend.
 The [Linux CPU subset](validation.md#x4-exposure-timing) includes two of
 the X4 pairs and two MAX originals compared with Windows reference traces.
 This covers the same physical host under WSL. Native Linux hardware and

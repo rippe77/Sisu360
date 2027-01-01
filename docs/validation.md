@@ -1446,3 +1446,30 @@ The comparison now checks the index, both centres of exposure, both durations an
 On the first 96 moving views checked with this additional diagnostic, all times matched on the 24 fps original B and its paired LRV. The test covered rectilinear, Panini and fisheye views at native decode size, 16 frames per projection per input with camera heading held. This verifies the clocks used by the fork for these pictures. It does not measure optical lag against physical motion.
 
 The [Linux compilation issue](https://github.com/rippe77/Sisu360/actions/runs/53158924051) at revision 11 was an ambiguous dependent template call when widening IMU axes. With the explicit template disambiguator, Debian 13 GCC 14.2 passed CTest, the separate CMake consumer and 169 focused installed-wheel tests with five skips. In a separate read-only test on the same host, the Linux CPU wheel at `5d7ab51` matched all 96 decoded inputs and all 96 views of the Windows reference on both bit depths. These were the six 16-frame stereographic sweeps on X4 A and B, both LRVs and MAX 1 and 2. That run preceded the added exposure timing check.
+
+### All four projections at native size
+
+The [moving sweep](#exact-pixels-and-source-identity) at revision 11 now covers all four projections on all nine input streams with verified draw buffers. Include the five later rectilinear shots from the [motion check](#reference-motion-precision). This gives 41 shot windows, 616 frames and 190,771,200 pixels per backend and depth. The Windows CPU and CUDA wheels each matched every decoded input, all 49,920 X4 angular records and every RGB48 and BGR8 pixel. The largest composed pose difference was below 8 × 10⁻¹⁴ degrees. CUDA input checks used 1,024 explicit surface downloads. These counts include the original 184 controls. They measure overlapping windows and projections of the same recordings.
+
+On the same machine a Debian 13 container under WSL2 used GCC 14.2 and NVCC 13.1 with the Windows NVIDIA driver. Its CUDA wheel at `692e246` matched all 184 control inputs, all 128 X4 exposure timing records and all 91,238,400 pixels per depth. The run required 304 readbacks for source verification. The container used read-only input mounts and no network. Both installed CMake consumer builds and all nine CUDA CTests passed. The [manual compiler matrix](https://github.com/rippe77/Sisu360/actions/runs/53160258072) at `5d7ab51` passed the CPU jobs and CUDA compilation. GPU runtime checks were local.
+
+### X4 lens reduction
+
+Pixel revision 12 reproduces the software decoder's area filter for tagged, progressive BT.709 X4 material. The decoder still produces the complete picture. Apply the filter to the selected picture in logical front/rear order before taking any seam measurements. A chroma tap can cross the lens join. Scale the factory centre as `(centre + 0.5) / divisor - 0.5`. Share the resulting P010 planes across the views and preserve the original frame and IMU clocks. CUDA uses an FFmpeg hardware frame pool, with no full-picture readback in the rendering path. MAX remains at native size.
+
+Use the [local comparator](../tests/reference/reframe360-9695556.md#compare-the-installed-wheel) with `--match-decode --check-source --check-8bit --check-export`. The P010 digest now covers the exact size seen by the stitcher. Compare input at native size separately. Each row below summarizes eight-frame windows of the moving view, with a sharp virtual shutter, no grading, and the same holds as the [projection sweep](#exact-pixels-and-source-identity). Start A at 0, B at 0 or 96 and C at 0 or 36.
+
+| Material | Output sizes | Lens sizes used | Frames per backend | Pixels per depth |
+|---|---|---|---:|---:|
+| A, B and C originals | 640 × 360, 320 × 180, 160 × 90 | 1920, 960, 480, 240 | 56 | 9,792,000 |
+| Paired LRVs | 160 × 90 | 832, 416, 208 | 40 | 576,000 |
+
+On Windows, all **96 of 96** frames matched on each of MSVC CPU and NVDEC/CUDA. This includes the draw buffers, both exposure clocks, 11,520 angular records, RGB48, rounded BGR8 and decoded ProRes 422 HQ. The CUDA diagnostic explicitly downloaded 152 draw surfaces. The improved coverage test came from a real LRV. A 260° stereographic view at 160 × 90 had 56 differing pixels on both backends, up to 19,598 RGB48 codes. A zero-weight corner past the unified camera model's tangent still contributes its coordinates to the cell. Keep a finite position there and check actual ray coverage independently before sampling. The synthetic regression tests both mirror branches.
+
+The 8-bit full-range software filter has a measurable rounding artifact on x86-64 at extreme reductions. With a uniform black input at 16×, the FFmpeg 9.1 graph produces 10-bit Y = 67 on the upper rows and 64 on the last two. At 128× this becomes 91 and 64. Tests compare all luma and chroma codes in a black patch and a ramp to the actual FFmpeg output. Preserve this behavior only on the opt-in reference path. Require explicit range and BT.709 tags, reject unsupported matrices and reject divisors above 128. No claim is made for different FFmpeg builds or filter settings.
+
+### Additional X4 pairs
+
+Freeze the revision 12 sampling behavior before comparing three additional pairs outside the A–C projection sweep. The opt-in tests used confirmed bare optics and matching companions. D was a second 24 fps pair in world hold. Check the first 16 pictures of all four projections at 640 × 360, 60° initial horizontal FOV. E and F were 30000/1001 fps. Compare eight rectilinear frames in camera heading from the middle of E and the final eight in FPV on F. Use 1920 × 1080 on originals, 960 × 540 on LRVs and reset the seam at each shot start.
+
+Each installed Windows wheel matched all 160 native-size draw buffers, both sensor clocks, 19,200 angular records and all 70,963,200 pixels at each depth. The maximum pose difference was below 1.5 × 10⁻¹³ degrees. The CUDA diagnostic used 240 explicit source surface downloads. These counts are separate from the A–C sweep and from the ProRes comparisons. Repeated use of these windows for regressions makes them controls in future work.

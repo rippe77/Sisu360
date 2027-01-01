@@ -209,6 +209,33 @@ edge sample. A ray outside both lenses still fails the view.
 To isolate the effect of cell interpolation on X4, keep the same seam and
 select `interpolation="cubic"` for direct per-pixel projection.
 
+To match the fork's X4 resolution choice, pass **all** views of the shot
+to `sisu360::reframe_divisor(info.height, views)` in C++ or use the Python
+equivalent below. Set the result on `Options::reframe_divisor` before opening
+the source. Use the same proxy at inspection and open. A single tight view
+can require full detail for the entire shot.
+
+```python
+import sisu360
+
+views = [sisu360.View(640, 360, fov=f, interpolation="reframe") for f in (90, 110, 130)]
+options = dict(lens="bare", seam="reframe")
+info = sisu360.inspect(path, **options)
+divisor = sisu360.reframe_divisor(info.height, views)
+with sisu360.open(path, reframe_divisor=divisor, **options) as source:
+    images = [source.next().render(view) for view in views]
+```
+
+For these views a 3840-pixel lens is filtered to 1920 pixels before seam
+matching. Output stays 640 × 360. The default divisor is 1. Supported
+divisors are powers of two through 128 with each halving leaving a multiple
+of 16. Reduction requires a tagged BT.709 matrix and a known TV or PC
+range. The decoder still reads the full picture. Sisu360 reduces it once
+per synchronized pair on the CPU or directly in device memory on CUDA.
+`Info.width` and `Info.height` retain the selected stream dimensions.
+Include `Info.reframe_divisor` in cache keys and rebuild C++ consumers.
+MAX always uses the original size.
+
 The source measures overlap once per new synchronized picture. The resulting
 frame keeps its correction across views, seeks and close. A fresh seek may
 replay every picture since the start. The source retains up to 128 correction

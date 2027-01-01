@@ -11,6 +11,9 @@ The optical mapping, overlap grid and blend in `src/metadata.cpp`, `src/render.c
 `src/seam_samples.cuh`, `src/reference_sampling.cuh`, `src/project.cuh` and
 `src/grid.cuh` draw on `lens.blood`,
 `seam.blood`, `stitch.blood`, `max_eac.blood` and `view.blood`.
+The shot-wide lens size selection in `src/render.cpp` follows `clip.blood`
+and `view.blood`. The area filter in `src/reduction.cuh` was implemented
+independently against measured FFmpeg output.
 The matching algorithm in `src/seam.cpp`
 and `src/seam.hpp` is translated from `seam.blood` with the temporal update
 from `shot.blood`. The experimental motion solver in

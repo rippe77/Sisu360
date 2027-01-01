@@ -1,4 +1,5 @@
 #include "project.cuh"
+#include "reduction.cuh"
 #include "gpu_profile.hpp"
 #include <algorithm>
 #include <cuda_runtime.h>
@@ -55,6 +56,13 @@ __global__ void project_view(const Job job, uint8_t* data, size_t pitch, unsigne
                          !write_pixel<Supersample>(job, x, y, data + y * pitch + x * 3 * (job.bits / 8));
     if (uncovered && __syncthreads_or(missing) && !threadIdx.x && !threadIdx.y)
         atomicExch(uncovered, 1u);
+}
+
+__global__ void reduce_picture(reference::Reduction source, reference::ReducedPicture target) {
+    const int x = blockIdx.x * blockDim.x + threadIdx.x;
+    const int y = blockIdx.y * blockDim.y + threadIdx.y;
+    if (x < target.width && y < target.height)
+        target.write(source, x, y);
 }
 
 struct Event {
@@ -147,6 +155,18 @@ void launch(const Job& job, void* dst, size_t pitch, cudaStream_t stream,
         throw std::invalid_argument("uncovered ray in lens projection");
 }
 } // namespace
+
+void reduce_cuda(const reference::Reduction& source, const reference::ReducedPicture& target,
+                 CUcontext context, CUstream stream) {
+    CurrentContext current(context);
+    const dim3 block(32, 8);
+    const dim3 blocks((target.width + block.x - 1) / block.x,
+                      (target.height + block.y - 1) / block.y);
+    check_cuda(cudaGetLastError(), "previous CUDA operation");
+    reduce_picture<<<blocks, block, 0, stream>>>(source, target);
+    check_cuda(cudaGetLastError(), "launch X4 reduction");
+    check_cuda(cudaStreamSynchronize(stream), "complete X4 reduction");
+}
 
 void gather_cuda(const Surface& front, const Surface& back, const seam::Spot* grid,
                  seam::Pair* samples, CUcontext context, CUstream input) {

@@ -69,6 +69,14 @@ void check_lifetime(sisu360::Frame frame) {
 
 int main(int argc, char** argv) try {
     if (argc != 2) return 1;
+    sisu360::View shot[] = {{640, 360}, {640, 360}};
+    shot[0].fov = 130;
+    if (sisu360::reframe_divisor(3840, shot) != 2)
+        return 1;
+    shot[1].fov = 50;
+    if (sisu360::reframe_divisor(3840, shot) != 1)
+        return 1;
+    expect_invalid([] { (void)sisu360::reframe_divisor(3840, {}); });
     try {
         sisu360::open("missing-file-for-test.insv");
         return 1;

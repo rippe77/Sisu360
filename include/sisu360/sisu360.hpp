@@ -3,13 +3,14 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
 namespace sisu360 {
 inline constexpr char version[] = "0.1.0";
 // Increment when rendering semantics change, independently of the package version.
-inline constexpr int pixel_revision = 11;
+inline constexpr int pixel_revision = 12;
 struct View {
     int width=1280, height=720;
     double yaw=0, pitch=0, roll=0, fov=90;
@@ -30,6 +31,9 @@ struct Options {
     // Optional shot boundary for the reference seam. Absolute source PTS.
     // Earlier frames remain readable. Seeking to this frame starts fresh.
     std::optional<int64_t> seam_reset_pts = std::nullopt;
+    // Power-of-two X4 reduction applied once per picture before the seam.
+    // Use reframe_divisor() with the whole shot to match the reference.
+    int reframe_divisor = 1;
 };
 struct Info {
     std::string layout, model, color, calibration, backend, fallback, lens;
@@ -49,7 +53,12 @@ struct Info {
     std::string seam = "fixed";
     std::string orientation = "native";
     std::optional<int64_t> seam_reset_pts = std::nullopt;
+    // Width and height describe the selected stream before reduction.
+    int reframe_divisor = 1;
 };
+// Choose one X4 reduction for all views of a shot. Use the actual lens
+// height of the selected original or proxy. MAX stays at native size.
+int reframe_divisor(int lens_height, std::span<const View> views);
 struct Image {
     int width, height, bits;
     size_t stride;

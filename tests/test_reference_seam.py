@@ -296,6 +296,28 @@ def test_zero_weight_corner_outside_sensor(tmp_path, side):
     np.testing.assert_allclose(strip, expected, atol=.6, rtol=0)
 
 
+@pytest.mark.parametrize("mirror", [.5, 2.])
+def test_zero_weight_corner_beyond_tangent(tmp_path, mirror):
+    # The grid point at x=40 is more than 120 degrees from the front
+    # axis. Its zero weight and finite position both enter interpolation.
+    # The rear sensor covers the strip, even past the front tangent.
+    packed(tmp_path, lens(20, mirror), lens(20, mirror))
+    with s.open(tmp_path / "packed.y4m", lens="bare", seam="reframe") as src:
+        frame = src.next()
+    view = s.View(65, 17, yaw=90, fov=260, projection="stereographic",
+                  interpolation="reframe", bits=16)
+    strip = frame.render(view)[8, 32:40, 0]
+    theta = 2*np.arctan(16*np.tan(np.deg2rad(65))/65)
+    assert theta > np.pi/6
+    # Full-range 0 and 200 map to limited 64 and 749. The seam's colour
+    # shift fades from half the difference at x=32 to zero at x=40.
+    t = np.arange(8)/8
+    front = .5*(1-t)
+    shift = (749-64)*front
+    expected = (shift*front + (749-64-shift)*(1-front))*65535/876
+    np.testing.assert_allclose(strip, expected, atol=.6, rtol=0)
+
+
 def test_incomplete_cell_coverage(tmp_path):
     packed(tmp_path, lens(72), lens(72))
     with s.open(tmp_path / "packed.y4m", lens="bare", seam="reframe") as src:

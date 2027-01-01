@@ -370,7 +370,22 @@ void inspect_legacy(Info& info, const std::filesystem::path& path, const Options
     if (p->height == 1472 && av_q2d(s->avg_frame_rate) >= 99)
         info.warnings.emplace_back("X3 3K high frame rate. A lens may lag by one frame.");
 }
+
+// A dynamic FFmpeg pool lets each retained reduced picture outlive its source.
+std::shared_ptr<AVBufferRef> make_reduction_pool(AVBufferRef* device, const Info& info) {
+    auto pool = std::shared_ptr<AVBufferRef>(av_hwframe_ctx_alloc(device),
+                                             [](AVBufferRef* ref) { av_buffer_unref(&ref); });
+    if (!pool)
+        throw std::bad_alloc();
+    auto* config = reinterpret_cast<AVHWFramesContext*>(pool->data);
+    config->format = AV_PIX_FMT_CUDA;
+    config->sw_format = AV_PIX_FMT_P010LE;
+    config->width = info.width / info.reframe_divisor;
+    config->height = info.height / info.reframe_divisor;
+    check(av_hwframe_ctx_init(pool.get()), "create reduced X4 frame pool");
+    return pool;
 }
+} // namespace
 
 struct Source::Impl {
     std::shared_ptr<Metadata> m=std::make_shared<Metadata>();
@@ -385,6 +400,7 @@ struct Source::Impl {
     std::optional<int64_t> previous_seam_pts;
     std::vector<seam::Spot> spots;
     std::vector<seam::Pair> overlap;
+    std::shared_ptr<AVBufferRef> reduction_pool;
     uint64_t updates = 0;
     bool ended=false;
     Impl(const std::filesystem::path& path, const Options& opt, bool headers_only = false) {
@@ -394,6 +410,11 @@ struct Source::Impl {
         require(opt.lens=="auto" || opt.lens=="bare" || opt.lens=="guard" || opt.lens=="nd","unknown lens profile");
         require(opt.seam == "fixed" || opt.seam == "reframe", "unknown seam mode");
         i.seam = opt.seam;
+        const int divisor = opt.reframe_divisor;
+        require(divisor > 0 && divisor <= 128 && (divisor & (divisor - 1)) == 0,
+                "invalid X4 reduction divisor");
+        require(divisor == 1 || i.seam == "reframe", "reduction requires reframe seam");
+        i.reframe_divisor = divisor;
         require(!opt.seam_reset_pts || i.seam == "reframe", "seam reset requires reframe seam");
         i.seam_reset_pts = opt.seam_reset_pts;
         const bool reference = opt.orientation == "reframe";
@@ -408,6 +429,8 @@ struct Source::Impl {
         i.width=s->codecpar->width;
         i.height=s->codecpar->height;
         require(i.width>0 && i.width<=16384 && i.height>0 && i.height<=16384,"invalid dimensions");
+        // The fork halves only sides divisible by 32 on every step.
+        require(divisor == 1 || i.height % (16 * divisor) == 0, "invalid lens reduction divisor");
         i.num=s->time_base.num; i.den=s->time_base.den;
         i.start_pts=start_of(s);
         i.fps=av_q2d(av_guess_frame_rate(tracks[0].format,s,nullptr));
@@ -575,6 +598,11 @@ struct Source::Impl {
             }
         }
         if (headers_only) return;
+        // The fork chooses its FFmpeg conversion graph from probed stream
+        // tags. Do not silently substitute BT.709 for another matrix.
+        if (divisor > 1)
+            require(i.matrix == "bt709" && (i.range == "tv" || i.range == "pc"),
+                    "X4 reduction requires BT.709 matrix and range metadata");
         if (opt.seam == "reframe") {
             spots = seam_spots(*m);
             overlap.resize(seam::count);
@@ -592,8 +620,15 @@ struct Source::Impl {
             if (result<0) i.fallback="CUDA device unavailable";
         }
         i.backend=resident?"cuda":(device?"nvdec":"cpu");
-        try { for(int k=0;k<i.tracks;k++) tracks[k].start(device, resident); }
-        catch (...) { av_buffer_unref(&device); throw; }
+        try {
+            if (resident && divisor > 1)
+                reduction_pool = make_reduction_pool(device, i);
+            for (int k = 0; k < i.tracks; ++k)
+                tracks[k].start(device, resident);
+        } catch (...) {
+            av_buffer_unref(&device);
+            throw;
+        }
         av_buffer_unref(&device);
     }
     using Ticks = std::array<int64_t, 2>;
@@ -640,6 +675,10 @@ struct Source::Impl {
     }
 
     void correct(FrameData& data) {
+        // Leave unobserved decoder lookahead untouched. A checkpoint holds
+        // only the seam state, so its picture also needs reducing on a seek.
+        if (m->info.reframe_divisor > 1)
+            reduce_x4(data, reduction_pool.get());
         const auto reset = m->info.seam_reset_pts;
         auto known = checkpoints.find(data.pts);
         if (known == checkpoints.end()) {

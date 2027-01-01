@@ -3,10 +3,12 @@
 #include "max.hpp"
 #include "output.hpp"
 #include "grid.cuh"
+#include "reduction.cuh"
 #include <algorithm>
 #include <limits>
 #include <numbers>
 #include <optional>
+#include <utility>
 extern "C" {
 #include <libavutil/pixdesc.h>
 }
@@ -81,6 +83,35 @@ void validate_target(const View& v, void* dst, size_t stride, size_t bytes) {
             "short target");
 }
 
+int projection_index(const View& v) {
+    constexpr std::string_view names[] = {"rectilinear", "stereographic", "panini", "fisheye"};
+    constexpr int limit[] = {145, 340, 175, 220};
+    for (int i = 0; i < 4; ++i) {
+        if (v.projection == names[i]) {
+            require(v.fov >= 5 && v.fov <= limit[i], "FOV outside projection limits");
+            return i;
+        }
+    }
+    throw std::invalid_argument("unknown projection");
+}
+
+// The reference chooses one size for the whole shot, from the highest
+// central pixel density. The vertical extent does not enter the decision.
+double reference_focal(const View& v, int projection) {
+    const double half = (v.fov * pi64 / 180) * .5;
+    const double w = v.width * .5;
+    switch (projection) {
+    case 0:
+        return w / std::tan(half);
+    case 1:
+        return w / (2 * std::tan(half * .5));
+    case 2:
+        return w / (2 * std::sin(half) / (1 + std::cos(half)));
+    default:
+        return w / half;
+    }
+}
+
 double wrapped_degrees(double degrees) {
     // Both representations of a half turn and both signed zeros must
     // produce the same rotation, even for 16-bit output at the seam.
@@ -127,23 +158,12 @@ PreparedView::PreparedView(const FrameData& data, const View& v, bool uncorrecte
     j.bits = v.bits;
     j.width = v.width;
     j.height = v.height;
-    if (v.projection == "rectilinear")
-        j.projection = 0;
-    else if (v.projection == "stereographic")
-        j.projection = 1;
-    else if (v.projection == "panini")
-        j.projection = 2;
-    else if (v.projection == "fisheye")
-        j.projection = 3;
-    else
-        throw std::invalid_argument("unknown projection");
-    constexpr int limit[] = {145, 340, 175, 220};
-    require(v.fov >= 5 && v.fov <= limit[j.projection], "FOV outside projection limits");
+    j.projection = projection_index(v);
     float half = float(v.fov) * rad / 2;
     j.scale = (j.projection == 3 ? half : tanf(j.projection == 0 ? half : half / 2)) / v.width;
     j.layout = info.layout == "insta" ? 1 : info.layout == "max_eac" ? 2 : 0;
     if (j.cells) {
-        require(j.layout == 2 || (data.corrections && info.height >= 10),
+        require(j.layout == 2 || (data.corrections && info.height / info.reframe_divisor >= 10),
                 "reframe interpolation requires MAX EAC or a reframe seam");
         const double half_angle = v.fov * pi64 / 360;
         const bool wide = j.projection == 1 || j.projection == 2;
@@ -201,7 +221,9 @@ PreparedView::PreparedView(const FrameData& data, const View& v, bool uncorrecte
         if (optics)
             optics->lens[k] = data.meta->sampling_lens[k];
         auto& f = *data.pic[k % info.tracks];
-        require(f.width == info.width && f.height == info.height, "source dimensions changed");
+        require(f.width == info.width / info.reframe_divisor &&
+                    f.height == info.height / info.reframe_divisor,
+                "source dimensions changed");
         require((f.format == AV_PIX_FMT_CUDA) == (data.pic[0]->format == AV_PIX_FMT_CUDA),
                 "inconsistent frame storage");
         j.surface[k] = decoded_surface(f);
@@ -277,11 +299,92 @@ const AVCUDADeviceContext& cuda_source(const FrameData& data) {
 #endif
 } // namespace
 
+int reframe_divisor(int lens_height, std::span<const View> views) {
+    require(lens_height > 0 && lens_height <= 16384 && lens_height % 2 == 0,
+            "invalid X4 lens height");
+    require(!views.empty(), "shot must contain a view");
+    double finest = 0;
+    for (const auto& view : views) {
+        row_size(view);
+        const double focal = reference_focal(view, projection_index(view));
+        finest = std::max(finest, focal * pi64 / 180);
+    }
+    const double needed = finest * 200 * 1.5;
+    int side = lens_height;
+    while (side % 32 == 0 && side / 2 >= needed)
+        side /= 2;
+    const int divisor = lens_height / side;
+    require(divisor <= 128, "unsupported X4 reduction divisor");
+    return divisor;
+}
+
+// Reduce only synchronized pictures in logical front/rear order. Keep
+// both inputs alive until the last footprint across their join is read.
+void reduce_x4(FrameData& data, AVBufferRef* pool) {
+    const auto& info = data.meta->info;
+    reference::Reduction source{{}, info.reframe_divisor};
+    for (int k = 0; k < info.tracks; ++k) {
+        const auto& f = *data.pic[k];
+        require(f.width == info.width && f.height == info.height, "source dimensions changed");
+        require((f.format == AV_PIX_FMT_CUDA) == bool(pool), "inconsistent X4 reduction storage");
+        auto& s = source.input[k];
+        s = decoded_surface(f);
+        require(f.colorspace == AVCOL_SPC_BT709 &&
+                    (f.color_range == AVCOL_RANGE_MPEG || f.color_range == AVCOL_RANGE_JPEG) &&
+                    s.full == (info.range == "pc"),
+                "X4 reduction requires consistent BT.709 matrix and range");
+        require(s.chroma_y == .5f && (s.chroma_x == 0 || s.chroma_x == .5f),
+                "unsupported X4 reduction chroma location");
+        const auto& front = source.input[0];
+        require(s.depth == front.depth && s.chroma_x == front.chroma_x && s.full == front.full,
+                "reference reduction requires matching lens formats");
+    }
+    Picture result[2];
+    for (int k = 0; k < info.tracks; ++k) {
+        result[k] = picture();
+        AVFrame& out = *result[k];
+        if (pool) {
+            check(av_hwframe_get_buffer(pool, &out, 0), "allocate reduced X4 device frame");
+        } else {
+            out.width = info.width / info.reframe_divisor;
+            out.height = info.height / info.reframe_divisor;
+            out.format = AV_PIX_FMT_P010LE;
+            check(av_frame_get_buffer(&out, 32), "allocate reduced X4 frame");
+        }
+        const AVFrame& in = *data.pic[k];
+        out.pts = in.pts;
+        out.duration = in.duration;
+        out.color_range = AVCOL_RANGE_MPEG;
+        out.colorspace = AVCOL_SPC_BT709;
+        out.chroma_location = AVCHROMA_LOC_LEFT;
+        const reference::ReducedPicture dst{{out.data[0], out.data[1]},
+                                            {out.linesize[0], out.linesize[1]},
+                                            out.width,
+                                            out.height,
+                                            k * out.width};
+#ifdef SISU360_CUDA
+        if (pool) {
+            const auto& device = cuda_source(data);
+            reduce_cuda(source, dst, device.cuda_ctx, device.stream);
+            continue;
+        }
+#endif
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) if (dst.width * dst.height >= 64000)
+#endif
+        for (int y = 0; y < dst.height; ++y)
+            for (int x = 0; x < dst.width; ++x)
+                dst.write(source, x, y);
+    }
+    for (int k = 0; k < info.tracks; ++k)
+        data.pic[k] = std::move(result[k]);
+}
+
 std::vector<seam::Spot> seam_spots(const Metadata& m) {
-    const int side = m.info.height;
-    const auto index = [side](float coordinate) {
+    const int side = m.info.height / m.info.reframe_divisor;
+    const auto index = [side](double coordinate) {
         require(std::isfinite(coordinate), "invalid seam sample coordinate");
-        return int(std::clamp(coordinate + .5f, 0.f, float(side - 1)));
+        return int(float(std::clamp(coordinate, 0., double(side - 1))) + .5f);
     };
     std::vector<seam::Spot> grid(seam::count);
     for (int c = 0; c < seam_steps * seam::columns; ++c) {
@@ -298,8 +401,8 @@ std::vector<seam::Spot> seam_spots(const Metadata& m) {
                 const auto point = project_aligned(lens, ray.x, ray.y, ray.z);
                 require(point.visible, "lens cannot project seam strip");
                 const int start = m.info.tracks == 1 ? k * side : 0;
-                spot.x[k] = static_cast<uint16_t>(start + index(float(point.u)));
-                spot.y[k] = static_cast<uint16_t>(index(float(point.v)));
+                spot.x[k] = static_cast<uint16_t>(start + index(point.u));
+                spot.y[k] = static_cast<uint16_t>(index(point.v));
             }
         }
     }
@@ -313,7 +416,9 @@ void sample_overlap(const FrameData& data, std::span<const seam::Spot> grid,
     Surface input[2];
     for (int k = 0; k < 2; ++k) {
         const auto& pic = *data.pic[k % info.tracks];
-        require(pic.width == info.width && pic.height == info.height, "source dimensions changed");
+        require(pic.width == info.width / info.reframe_divisor &&
+                    pic.height == info.height / info.reframe_divisor,
+                "source dimensions changed");
         require((pic.format == AV_PIX_FMT_CUDA) == (info.backend == "cuda"),
                 "inconsistent overlap storage");
         input[k] = decoded_surface(pic);

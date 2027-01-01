@@ -118,11 +118,16 @@ template <typename T> struct ProjectedPoint {
 using LensPoint = ProjectedPoint<float>;
 template <typename T, typename Rotation>
 S360_HD inline ProjectedPoint<T> project_aligned(const LensModel<T, Rotation>& l, T px, T py,
-                                                 T pz) {
+                                                 T pz, bool* extended = nullptr) {
     // On the unit sphere the unified camera model needs a positive denominator
     // and increasing radius. Beyond the tangent, a rear ray folds back in.
-    if (!(pz + l.mirror > 0 && 1 + l.mirror * pz > 0))
-        return {};
+    if (!(pz + l.mirror > 0 && 1 + l.mirror * pz > 0)) {
+        // A cell may need this finite control point even at zero weight.
+        // It cannot establish physical coverage of the requested pixel.
+        if (!extended || pz + l.mirror == 0)
+            return {};
+        *extended = true;
+    }
     T x, y;
     if constexpr (std::is_same_v<T, double>) {
         const T inv = 1 / (pz + l.mirror);

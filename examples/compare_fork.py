@@ -151,8 +151,9 @@ def check_trace(args, info, folder, aims, *, chart_interval=None):
         require(row["source_rate_num"] > 0 and row["source_rate_den"] > 0
                 and interval == Fraction(row["source_rate_den"], row["source_rate_num"]),
                 "reference rate mismatch")
-        require(row["source_lens_px"] == row["decode_px"] == info.height
-                and (dual or info.height == 1344), "reference decode size mismatch, require full native resolution")
+        require(row["source_lens_px"] == info.height
+                and row["decode_px"] * info.reframe_divisor == info.height
+                and (dual or info.height == 1344), "reference decode size mismatch")
         sensor = numeric(row["sensor_s"], (2,))
         exposure = numeric(row["exposure_s"], (2,))
         readout = numeric(row["readout_s"], ())
@@ -484,6 +485,8 @@ def compare(args):
     require(not args.continuous_seam or (dual and args.start_frame > 0),
             "continuous seam control requires a later dual-lens window")
     require(dual or not args.proxy, "MAX proxy comparison is unavailable")
+    match_decode = getattr(args, "match_decode", False)
+    require(dual or not match_decode, "--match-decode requires X4")
     require(not getattr(args, "check_export", False) or args.diagnostic, "--check-export requires --diagnostic")
     require(all(16 <= n <= 7680 and n % 2 == 0 for n in (args.width, args.height))
             and args.width * args.height * args.frames * 6 <= 512 * 1024**2,
@@ -493,14 +496,20 @@ def compare(args):
     proxy = os.environ["SISU360_PROXY"] if args.proxy else ""
     require(original and (not args.proxy or proxy), "empty fixture variable")
     options = {} if args.stabilization == "camera" else {"orientation": args.orientation}
-    if dual and args.start_frame and not args.continuous_seam:
-        # A fresh shot has no preceding seam estimates. Keep the original IMU
-        # clock and reset the recursive colour and displacement filter only.
+    reset = dual and args.start_frame and not args.continuous_seam
+    if reset or match_decode:
         info = s.inspect(original, proxy=proxy, lens="bare", motion=True, **options)
         check_window(args, info)
-        options["seam_reset_pts"] = info.start_pts + args.start_frame * info.motion_step_pts
+        if match_decode:
+            views = [s.View(args.width, args.height, fov=aim.fov, projection=args.projection)
+                     for aim in aims]
+            options["reframe_divisor"] = s.reframe_divisor(info.height, views)
+        if reset:
+            # Keep the original IMU clock and reset the recursive seam filter only.
+            options["seam_reset_pts"] = info.start_pts + args.start_frame * info.motion_step_pts
     with s.open(original, proxy=proxy, lens="bare" if dual else "auto", motion=True,
                 seam="reframe" if dual else "fixed", backend=args.backend, **options) as src:
+        require(src.info.reframe_divisor == options.get("reframe_divisor", 1), "unexpected decode divisor")
         if "seam_reset_pts" in options:
             require(src.info.seam_reset_pts == src.info.start_pts + args.start_frame * src.info.motion_step_pts,
                     "shot reset PTS mismatch")
@@ -606,6 +615,7 @@ def compare_sequence(args, src, folder, aims, *, chart_interval=None, observe=No
                 verified_inputs=len(digests), verified_x4_timings=checked_times,
                 diagnostic_downloads=len(digests)*info.tracks if digests and args.backend == "cuda" else 0,
                 seam_history=history, pixels=pixels, bgr8=bgr8_report,
+                reframe_divisor=info.reframe_divisor,
                 layout=args.layout, proxy=args.proxy, start_frame=args.start_frame,
                 width=args.width, height=args.height, yaw=args.yaw, pitch=args.pitch,
                 roll=args.roll, fov=args.fov, projection=args.projection, end_view=args.end_view,
@@ -623,7 +633,9 @@ def main():
     parser.add_argument("--check-export", action="store_true",
                         help="compare decoded ProRes pixels from a live --diagnostic run with FFmpeg 9.1")
     parser.add_argument("--check-source", action="store_true",
-                        help="verify decoded P010LE inputs, including full diagnostic downloads on CUDA")
+                        help="check the P010LE draw buffers after any reduction, with diagnostic downloads on CUDA")
+    parser.add_argument("--match-decode", action="store_true",
+                        help="choose the X4 lens resolution from all requested views as in the fork")
     parser.add_argument("--start-frame", type=int, default=0)
     parser.add_argument("--continuous-seam", action="store_true",
                         help="negative control for later X4 shots, warm the seam from source start")

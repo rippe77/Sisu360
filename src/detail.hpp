@@ -47,6 +47,7 @@ struct FrameAccess {
     static const FrameData& get(const Frame& frame) { return frame.data(); }
 };
 Surface decoded_surface(const AVFrame&);
+void reduce_x4(FrameData&, AVBufferRef* pool);
 std::vector<seam::Spot> seam_spots(const Metadata&);
 void sample_overlap(const FrameData&, std::span<const seam::Spot>, std::span<seam::Pair>);
 }

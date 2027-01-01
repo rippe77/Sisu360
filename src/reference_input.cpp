@@ -44,13 +44,14 @@ bool matches_source(const Frame& frame, std::string_view expected) {
             check(av_frame_copy_props(host[i].get(), pic), "copy diagnostic properties");
             pic = host[i].get();
         }
-        require(pic->width == info.width && pic->height == info.height,
+        require(pic->width == info.width / info.reframe_divisor &&
+                    pic->height == info.height / info.reframe_divisor,
                 "source dimensions changed");
         inputs[i] = decoded_surface(*pic);
     }
-    std::vector<uint8_t> line(size_t(info.width) * 2);
+    std::vector<uint8_t> line(size_t(inputs[0].width) * 2);
     for (bool uv : {false, true}) {
-        const int height = info.height / (uv ? 2 : 1);
+        const int height = inputs[0].height / (uv ? 2 : 1);
         // MAX is stacked vertically. Dual-track X4 is joined horizontally
         // in front/rear order. Packed proxies are already in that order.
         if (info.layout == "max_eac") {

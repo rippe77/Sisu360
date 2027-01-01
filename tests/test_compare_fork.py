@@ -56,6 +56,7 @@ def trace(tmp_path, monkeypatch, capsys):
     def open_source(path, **options):
         source.path, source.options = path, options
         info.seam_reset_pts = options.get("seam_reset_pts")
+        info.reframe_divisor = options.get("reframe_divisor", 1)
         iterator = iter(frames)
         source.next = lambda: next(iterator, None)
         source.seek_pts = lambda pts: next(iterator)
@@ -98,6 +99,20 @@ def test_matched_rgb_poses_and_seam(trace):
     assert trace.src.options["seam"] == "reframe" and "orientation" not in trace.src.options
     assert [r["source_frame"] for r in row["per_frame"]] == [0, 1]
     assert row["interpolation"] == "reframe" and row["orientation"] is None
+
+
+def test_reduced_x4_decode_needs_explicit_matching_scale(trace):
+    for row in trace.rows:
+        row["decode_px"] = 208
+    trace.run(error="decode size")
+    report = trace.run("--match-decode")
+    assert report["reframe_divisor"] == trace.src.options["reframe_divisor"] == 4
+    assert report["pixels"] == dict(total=1024, exact=1024)
+    trace.rows[1]["decode_px"] = 416
+    trace.run("--match-decode", error="decode size")
+    trace.rows[1]["source_lens_px"] = 1664
+    trace.run("--match-decode", error="decode size")
+    trace.run("--match-decode", "--layout", "max_eac", error="requires X4")
 
 
 @pytest.mark.parametrize("field,side", [("sensor_s", 0), ("sensor_s", 1),

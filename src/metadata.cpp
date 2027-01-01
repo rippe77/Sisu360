@@ -133,8 +133,8 @@ template <typename T> std::vector<T> numbers(std::string_view s) {
 }
 
 template <typename T, typename Rotation>
-void calibrated_lens(LensModel<T, Rotation>& lens, const T* data, bool compact, int height,
-                     T side, int k) {
+void calibrated_lens(LensModel<T, Rotation>& lens, const T* data, bool compact, int height, T side,
+                     int k, int divisor) {
     T a[27]{};
     if (compact) {
         std::copy_n(data, 14, a);
@@ -146,12 +146,13 @@ void calibrated_lens(LensModel<T, Rotation>& lens, const T* data, bool compact, 
     }
     const T width = a[24] / 2, rows = a[25];
     require(width > 0 && rows > 0 && side > 0 && a[1] > 0 && a[2] > 0, "invalid lens geometry");
-    const T scale = height / side;
+    const T scale = (height / divisor) / side;
+    const T centre_shift = (T(1) / divisor - 1) / 2;
     lens.mirror = a[0];
     lens.fx = a[1] * scale;
     lens.fy = a[2] * scale;
-    lens.cx = ((a[3] >= width ? a[3] - width : a[3]) - (width - side) / 2) * scale;
-    lens.cy = (a[4] - (rows - side) / 2) * scale;
+    lens.cx = ((a[3] >= width ? a[3] - width : a[3]) - (width - side) / 2) * scale + centre_shift;
+    lens.cy = (a[4] - (rows - side) / 2) * scale + centre_shift;
     std::copy_n(a + 11, 13, lens.d);
     if constexpr (std::is_same_v<T, float>) {
         lens.transform = rz((90 - a[7]) * rad) * rx(a[5] * rad) * ry(a[6] * rad) * ry(k * pi);
@@ -334,12 +335,12 @@ bool insta(Metadata& m,const std::filesystem::path& path,const Options& opt) {
     const int stride = compact ? 19 : 27;
     for (int k = 0; k < 2; ++k)
         calibrated_lens(m.lens[k], nums.data() + 1 + k * stride, compact, i.height,
-                        float(window.number[3]), k);
+                        float(window.number[3]), k, i.reframe_divisor);
     if (opt.seam == "reframe") {
         const auto precise = numbers<double>(coefficients);
         for (int k = 0; k < 2; ++k)
-            calibrated_lens(m.sampling_lens[k], precise.data() + 1 + k * stride, compact,
-                            i.height, double(window.number[3]), k);
+            calibrated_lens(m.sampling_lens[k], precise.data() + 1 + k * stride, compact, i.height,
+                            double(window.number[3]), k, i.reframe_divisor);
     }
     return true;
 }
