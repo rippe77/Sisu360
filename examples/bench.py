@@ -129,7 +129,7 @@ def demux_reads(src, opened, warmed=None):
     return dict(open=opened, warmup=ready - opened, timed=total - ready, total=total)
 
 
-def retained_seeks(args, requests, outputs, *, ordered=False):
+def retained_seeks(args, requests, outputs, *, ordered=False, mark=None):
     warmup = args.warmup if ordered else 0
     warmup_decoded = 0
     times = []
@@ -140,6 +140,8 @@ def retained_seeks(args, requests, outputs, *, ordered=False):
         initial = getattr(src, "demux_bytes", None)
         warmed = None
         for i, (target, expected) in enumerate(requests):
+            if mark and i == warmup:
+                mark("ordered_seeks" if ordered else "retained_seeks")
             actual = []
             timing = sample(src, views_at(args, i), target,
                             gpu_samples if i >= warmup else None, outputs, actual, exact=ordered)
@@ -151,6 +153,8 @@ def retained_seeks(args, requests, outputs, *, ordered=False):
                     warmed = getattr(src, "demux_bytes", None)
             else:
                 times.append(timing)
+        if mark:
+            mark()
         decoded = src.decoded
         downloads = getattr(src, "downloads", None)
         reads = demux_reads(src, initial, warmed)
@@ -164,7 +168,7 @@ def retained_seeks(args, requests, outputs, *, ordered=False):
                 **gpu_summary(gpu_samples))
 
 
-def cold_seeks(args, duration, outputs=None):
+def cold_seeks(args, duration, outputs=None, *, mark=None):
     if not math.isfinite(duration) or duration <= 0:
         raise ValueError("random seeks require known source duration")
     rng = random.Random(args.seek_seed)
@@ -175,6 +179,8 @@ def cold_seeks(args, duration, outputs=None):
     decoded = 0
     downloads = 0
     reads = None
+    if mark:
+        mark("cold_seeks")
     for i, target in enumerate(targets):
         views = views_at(args, i)
         start = clock()
@@ -194,17 +200,20 @@ def cold_seeks(args, duration, outputs=None):
                 downloads = None
             else:
                 downloads += transferred
+    if mark:
+        mark()
     opened, sought, rendered, render_decodes = np.array(times).T
     result = dict(count=len(times), seed=args.seek_seed, decoded=decoded, demux_bytes=reads,
                   decoded_frame_downloads=downloads, render_decodes=int(render_decodes.sum()),
                   open=summarize(opened), seek=summarize(sought), render=summarize(rendered),
                   total=summarize(opened + sought + rendered), **gpu_summary(gpu_samples))
     if signatures is not None:
-        result["retained"] = retained_seeks(args, zip(targets, signatures, strict=True), outputs)
+        result["retained"] = retained_seeks(args, zip(targets, signatures, strict=True), outputs,
+                                            mark=mark)
     return result
 
 
-def benchmark(args):
+def benchmark(args, *, mark=None):
     signatures = [] if args.compare_stride else None
     start = clock()
     with open_source(args) as src:
@@ -227,6 +236,8 @@ def benchmark(args):
             warmup_decoded = src.decoded
             warmed = getattr(src, "demux_bytes", None)
         for i in range(args.warmup + args.frames):
+            if mark and i == args.warmup:
+                mark("retained_frame" if retained is not None else "sequential")
             # Prepare the request before timing either fixed or moving views.
             seek_first = i == 0 and args.warmup and retained is None
             timing = sample(src, views_at(args, i), 0 if seek_first else None,
@@ -245,6 +256,8 @@ def benchmark(args):
                 times.append(timing)
         if not times:
             raise ValueError("no frames to measure after warmup")
+        if mark:
+            mark()
         decoded = src.decoded
         downloads = getattr(src, "downloads", None)
         reads = demux_reads(src, initial, warmed)
@@ -254,9 +267,9 @@ def benchmark(args):
     if signatures is not None:
         # Replay the actual absolute PTS, including warmup and nonuniform intervals.
         requests = ((record[0], record) for record in signatures)
-        ordered = retained_seeks(args, requests, outputs, ordered=True)
+        ordered = retained_seeks(args, requests, outputs, ordered=True, mark=mark)
         ordered["stride"] = args.compare_stride
-    seeks = cold_seeks(args, info.duration, outputs) if args.seek_seed is not None else None
+    seeks = cold_seeks(args, info.duration, outputs, mark=mark) if args.seek_seed is not None else None
     peak = peak_rss_bytes()
     decode, render, render_decodes = np.array(times).T
     total = summarize(decode + render)
@@ -285,10 +298,10 @@ def benchmark(args):
     )
 
 
-def run_diagnostic(action, args, *extra):
+def run_diagnostic(action, args, *extra, track_passes=False):
     if args.host_load:
         from host_load import measure
-        return measure(action, args, *extra)
+        return measure(action, args, *extra, track_passes=track_passes)
     return action(args, *extra)
 
 
@@ -350,7 +363,7 @@ def main():
     args.yaw = [0, 90, 180, -90] if args.analysis else [90 * i for i in range(args.views)]
     args.pitch, args.fov = (-5, 110) if args.analysis else (0, 90)
     try:
-        result = run_diagnostic(benchmark, args)
+        result = run_diagnostic(benchmark, args, track_passes=True)
     except (ValueError, RuntimeError) as error:
         p.error(str(error))
     if args.json:

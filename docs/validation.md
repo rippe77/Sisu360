@@ -996,3 +996,20 @@ The independent synthetic slanted lines and moving dots in `tests/test_seam.py` 
 [Manual CI at f765716](https://github.com/rippe77/Sisu360/actions/runs/53127148194) passed on Windows with MSVC and clang-cl and on Linux with GCC and Clang. The primary compiler jobs also built the CUDA code. The optional GPU runtime job was skipped.
 
 On the local NVIDIA GPU, an offline Debian 13 container under WSL2 ran the same revision with GCC 14.2, NVCC 13.1, FFmpeg 9.1 and OpenCV 5.1. Limit the container to two CPUs and 3 GiB of RAM. Both installed C++ consumers and the dependency check passed. All seven CTests passed with `SISU360_GPU_TESTS=ON`, including the existing-context test. The installed Python package passed the synthetic sphere and 310 tests with 13 skips using `SISU360_TEST_CUDA=1` and `SISU360_TEST_NVENC=1`. No local recordings were included in this Linux check.
+
+## Load during individual access passes
+
+Use the Windows CUDA wheel from the [four-ray check](#cross-platform-checks-for-the-four-ray-mode) with bilinear camera views on the same approved 30000/1001 bare X4. Run `examples/bench.py` with `--backend cuda --lens bare --analysis --width 640 --warmup 30 --frames 300 --reuse-output --host-load --seek-seed 43 --compare-seeks --seeks 30 --json` on the original, then repeat with the matching LRV. Each request delivers four 640 × 360 BGR8 images. Reopening retains OS caches. Both passes of 30 random seeks checked identical timestamps and pixels per input.
+
+| Input | Pass | p95 ms per set | CPU outside process % | Samples | Peak GPU % |
+|---|---|---:|---:|---:|---:|
+| Original | Sequential | 12.09 | 24.02 | 5 | 26 |
+| Original | Reopened | 472.32 | 34.31 | 17 | 41 |
+| Original | Retained | 247.27 | 21.52 | 6 | 23 |
+| LRV | Sequential | 1.29 | 22.30 | 2 | 34 |
+| LRV | Reopened | 215.44 | 17.18 | 6 | 34 |
+| LRV | Retained | 28.69 | 28.67 | 3 | 10 |
+
+The original averaged 30.58% outside the process over the entire run and the LRV averaged 20.05%. The two passes on the original with random access differed by nearly 13 percentage points. The LRV sequential interval lasted only 0.31 seconds. Treat it as a short sample. Background work included concurrent development on the host. Aggregate counters cannot attribute a spike to a specific VM. Keep this single run as a monitoring check. Use repeated comparisons under matched load for performance decisions.
+
+Sequential runs decoded 660 and 330 pictures including warmup. Each random pass decoded 694 and 347 respectively. No rendering step triggered a decode or full-picture download. All boundary samples contributed to the overall extrema. The earlier diagnostic missed a 30% GPU reading on the LRV when polling alone saw at most 13%. Tests now check that the full report includes the samples at pass boundaries.

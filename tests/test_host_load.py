@@ -84,6 +84,32 @@ def test_load_is_optional(command):
     check_report(result["host_load"])
 
 
+@pytest.mark.parametrize("warmup", [0, 1])
+def test_load_per_pass(command, warmup):
+    pytest.importorskip("psutil")
+    result = stats(command, "--host-load", "--warmup", str(warmup), "--frames", "2",
+                   "--compare-stride", "2", "--seek-seed", "43", "--seeks", "3", "--compare-seeks")
+    load = result["host_load"]
+    passes = load["passes"]
+    assert set(passes) == {"sequential", "ordered_seeks", "cold_seeks", "retained_seeks"}
+    assert sum(item["elapsed_s"] for item in passes.values()) <= load["elapsed_s"]
+    assert sum(item["samples"] for item in passes.values()) + 2 <= load["samples"]
+    for item in passes.values():
+        check_report(item)
+        assert item["min_available_bytes"] >= load["min_available_bytes"]
+        if item["gpu0_peak_pct"] is not None:
+            assert item["gpu0_peak_pct"] <= load["gpu0_peak_pct"]
+    assert result["ordered_seeks"]["matched"] == 2 and result["seeks"]["retained"]["matched"] == 3
+
+
+def test_retained_load(command):
+    pytest.importorskip("psutil")
+    result = stats(command, "--host-load", "--retain-first", "--frames", "7")
+    assert set(result["host_load"]["passes"]) == {"retained_frame"}
+    check_report(result["host_load"]["passes"]["retained_frame"])
+    assert result["decoded"] == 1
+
+
 def check_report(load):
     assert load["elapsed_s"] > 0 and load["samples"] >= 2
     assert load["process_cpu_s"] >= 0 and load["min_available_bytes"] >= 0

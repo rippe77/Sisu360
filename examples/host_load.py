@@ -1,7 +1,7 @@
 """Optional aggregate load samples for the development benchmarks."""
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 from time import perf_counter, process_time
 
 
@@ -80,7 +80,7 @@ def gpu_reader():
             nv.nvmlShutdown()
 
 
-def measure(action, *args):
+def measure(action, *args, track_passes=False):
     """Sample the whole diagnostic. Process CPU time covers the parent only."""
     try:
         import psutil
@@ -99,22 +99,39 @@ def measure(action, *args):
                           gpu() if gpu else None)
 
         stop = Event()
+        lock = Lock()
         samples = [snapshot()]
+        boundaries = []
+
+        def record():
+            # Keep pass boundaries and periodic samples in one time order.
+            with lock:
+                samples.append(snapshot())
+                return len(samples) - 1
+
+        def mark(name=None):
+            boundaries.append((name, record()))
 
         def poll():
             while not stop.wait(1):
                 # A transient OS counter failure must not print a thread
                 # traceback with local paths or interrupt a running encoder.
                 with suppress(OSError, RuntimeError, psutil.Error):
-                    samples.append(snapshot())
+                    record()
 
         worker = Thread(target=poll)
         worker.start()
         try:
-            result = action(*args)
+            result = action(*args, mark=mark) if track_passes else action(*args)
         finally:
             stop.set()
             worker.join()
         samples.append(snapshot())
     result["host_load"] = summarize(samples)
+    if boundaries:
+        passes = {}
+        for (name, start), (_, end) in zip(boundaries, boundaries[1:]):
+            if name is not None:
+                passes[name] = summarize(samples[start:end + 1])
+        result["host_load"]["passes"] = passes
     return result

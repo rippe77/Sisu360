@@ -253,6 +253,15 @@ The `host_load` block covers the full diagnostic including setup, warmup
 and any seek passes. For video it ends after verification, before reference
 comparison. It contains aggregate counters only.
 
+For `bench.py`, use `host_load.passes` to check the load during each
+measurement. It reports either `sequential` or `retained_frame` and any
+`ordered_seeks`, `cold_seeks` and `retained_seeks`. Each pass starts after
+warmup and any one-time open. Cold seeks include reopening each source.
+Pass durations include bookkeeping and any signature checks between requests.
+Boundary samples contribute to the full report and sit outside individual
+request timers. Compare the same pass across runs. Background load can vary
+between a short playback test and a longer series of seeks.
+
 - `process_cpu_s` counts CPU seconds across the Python process and its native
   threads. `system_cpu_pct` is the busy fraction across all logical CPUs.
   `outside_process_cpu_pct` subtracts the process CPU time from system busy
