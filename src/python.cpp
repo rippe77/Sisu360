@@ -53,6 +53,17 @@ py::array render(const Frame& frame, View view) {
     return render_image(view, [&](auto... target) { frame.render_into(view, target...); });
 }
 
+py::array lens_samples(const Frame& frame, View view) {
+    row_size(view);
+    py::array_t<float> pair({2, view.height, view.width, 3});
+    std::span<float> output(pair.mutable_data(), static_cast<size_t>(pair.size()));
+    {
+        py::gil_scoped_release release;
+        sample_lenses(frame, view, output);
+    }
+    return pair;
+}
+
 void write_output(const View& view, py::array& out, auto project) {
     const auto stride = row_size(view);
     const bool type_ok = view.bits == 8 ? py::isinstance<py::array_t<uint8_t>>(out)
@@ -128,6 +139,8 @@ PYBIND11_MODULE(_sisu360,m) {
         .def_property_readonly("seconds",&Frame::seconds)
         .def_property_readonly("time_base",[](const Frame& f){return py::make_tuple(f.info().num,f.info().den);})
         .def("render",&render)
+        .def("_lens_samples", &lens_samples, "view"_a,
+             "Unblended front and rear BGR float samples. Missing rays are NaN.")
         .def("render_into", &render_into, "view"_a, "out"_a.noconvert(),
              "Write to an exclusive, writable, owning, C-contiguous HxWx3 NumPy array. "
              "Use native uint8 or uint16 matching the view. This operation holds the GIL. "

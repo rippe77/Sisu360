@@ -191,6 +191,28 @@ Set `View.stabilization` in C++ or pass `stabilization=` to the Python view cons
 
 Use `python examples/imu_drift.py --lens bare --frames 21 --stride 6` on a local stationary scene with distant features to estimate residual motion. Set `SISU360_ORIGINAL` and optionally `SISU360_PROXY` with `--proxy`. OpenCV and NumPy are required. The report measures rotation relative to the first render. Inspect the accepted fraction and endpoint agreement before interpreting it.
 
+### Measuring X4 seam alignment
+
+Set `SISU360_ORIGINAL` to an approved bare X4 original. With the installed
+Python package and OpenCV, run `python examples/seam_alignment.py --lens bare --frames 12`.
+Use `--start-pts` for an exact native timestamp. To test its matching proxy
+set `SISU360_PROXY` and add `--proxy`. The default path decodes on CPU.
+`--backend nvdec` downloads decoded frames for the same host diagnostic.
+
+The tool compares the two unblended optical projections at yaw −90° and +90°.
+Units are pixels at 1920 × 1080 with a rectilinear 90° horizontal field of
+view. Report match count alongside displacement. Repetitive patterns, low
+contrast or large shifts can leave no reliable measurement. A missing value
+is JSON `null`. A gap in both lenses aborts the check.
+
+For an offline experiment, estimate the median front-to-rear shifts on a
+separate training clip. Supply `--left-shift DX DY` and/or `--right-shift DX DY`
+on held-out clips. Positive directions are right and down. The relative shift
+is limited to four pixels. Compare the same accepted patch locations before
+and after, the total matches and the grayscale disagreement in the blend.
+The adjustment only affects this diagnostic. Depth, scene motion and lens
+timing can also cause disparity. See the [validation notes](docs/validation.md#front-and-rear-alignment).
+
 ### Reusable NumPy output
 
 Use `frame.render_into(view, out)` when the caller can reuse host memory.

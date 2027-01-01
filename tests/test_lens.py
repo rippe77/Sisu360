@@ -33,7 +33,8 @@ def packed(tmp_path, front, rear):
 def test_normalized_seam(tmp_path, side, front, rear):
     frame = packed(tmp_path, lens(front), lens(rear))
     w, h = 321, 71
-    image = frame.render(s.View(w, h, yaw=90 * side, fov=20, bits=16))
+    view = s.View(w, h, yaw=90 * side, fov=20, bits=16)
+    image = frame.render(view)
     # Invert the horizontal view at each seam for two stereographic sensors.
     v, u = np.indices((h, w))
     u = np.tan(np.radians(10)) * (2 * u + 1 - w) / w
@@ -46,12 +47,33 @@ def test_normalized_seam(tmp_path, side, front, rear):
         return (col >= 0) & (col < 128) & (row >= 0) & (row < 128)
 
     a, b = valid(front, 1), valid(rear, -1)
+    samples = frame._lens_samples(view)
+    assert samples.shape == (2, h, w, 3) and samples.dtype == np.float32
+    for channel, mask, code in zip(samples, (a, b), (0, 200), strict=True):
+        np.testing.assert_array_equal(np.isfinite(channel).all(axis=2), mask)
+        assert np.isnan(channel[~mask]).all()
+        np.testing.assert_allclose(channel[mask] * 255, code, atol=1e-4)
     weight = (0.5 + z / .05).clip(0, 1)
     wa = np.where(a, np.where(b, weight, 1), 0)
     wb = np.where(b, np.where(a, 1 - weight, 1), 0)
     assert np.all(wa + wb > 0)
     expected = 200 * 257 * wb / (wa + wb)
     np.testing.assert_allclose(image[..., 0], np.rint(expected), atol=1, rtol=0)
+
+
+def test_unblended_inputs(tmp_path):
+    frame = packed(tmp_path, lens(71), lens(71))
+    assert np.isnan(frame._lens_samples(s.View(1, 1, yaw=90))).all()
+    with pytest.raises(ValueError, match="single"):
+        frame._lens_samples(s.View(8, 8, interpolation="bilinear_2x2"))
+    with pytest.raises(ValueError, match="size"):
+        frame._lens_samples(s.View(-1, 4))
+    from sphere import sphere
+    path = tmp_path / "sphere.y4m"
+    sphere(path)
+    with s.open(path, layout="equirect") as source:
+        with pytest.raises(ValueError, match="dual"):
+            source.next()._lens_samples(s.View(4, 4))
 
 
 @pytest.mark.parametrize("mirror", [.5, 1, 2])
@@ -106,6 +128,10 @@ def test_concurrent_cuda_coverage(tmp_path):
     with s.open(path, lens="bare", backend="cuda") as gpu:
         held = gpu.next()
         assert gpu.downloads == 0
+        with pytest.raises(ValueError, match="host"):
+            held._lens_samples(s.View(4, 4))
+        assert gpu.downloads == 0
+    assert host._lens_samples(s.View(4, 4)).shape == (2, 4, 4, 3)
     views = [s.View(101, 57, yaw=180, bits=depth) for depth in (8, 16)]
     expected = host.render_views(views)
 

@@ -3,6 +3,7 @@
 #include "max.hpp"
 #include "output.hpp"
 #include "project.cuh"
+#include <limits>
 extern "C" {
 #include <libavutil/pixdesc.h>
 }
@@ -204,11 +205,39 @@ void Frame::render_into(const View& v, void* dst, size_t stride, size_t bytes) c
         render_cpu<false>(j, dst, stride);
 }
 
-#ifdef SISU360_CUDA
 struct FrameAccess {
     static const FrameData& get(const Frame& frame) { return frame.data(); }
 };
 
+void sample_lenses(const Frame& frame, const View& view, std::span<float> samples) {
+    const auto& input = FrameAccess::get(frame);
+    require(input.meta->info.layout == "insta", "dual lenses required");
+    require(input.pic[0]->format != AV_PIX_FMT_CUDA, "host picture required");
+    row_size(view);
+    const size_t count = size_t(view.width) * view.height * 3;
+    require(samples.size() == 2 * count, "incorrect lens sample count");
+    const Job j = prepare(input, view);
+    require(!j.supersample, "lens diagnostic requires single-ray sampling");
+    constexpr float missing = std::numeric_limits<float>::quiet_NaN();
+    for (int y = 0; y < j.height; ++y) {
+        const float v = float(2 * y + 1 - j.height) * j.scale;
+        for (int x = 0; x < j.width; ++x) {
+            const float u = float(2 * x + 1 - j.width) * j.scale;
+            const Vec direction = j.view * ray(j, u, v);
+            for (int k = 0; k < 2; ++k) {
+                Vec color;
+                if (!lens_pixel(j, direction, k, color))
+                    color = {missing, missing, missing};
+                const size_t i = k * count + 3 * (y * j.width + x);
+                samples[i] = color.x;
+                samples[i + 1] = color.y;
+                samples[i + 2] = color.z;
+            }
+        }
+    }
+}
+
+#ifdef SISU360_CUDA
 void GpuProfile::render(const Frame& frame, const View& v, void* dst, size_t stride,
                         size_t bytes) {
     validate_target(v, dst, stride, bytes);

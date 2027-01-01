@@ -1,8 +1,12 @@
 #pragma once
 #include "sisu360/sisu360.hpp"
+#include <span>
 #include <stdexcept>
 
 namespace sisu360 {
+// Internal diagnostic for comparing the two optical projections before blending.
+void sample_lenses(const Frame&, const View&, std::span<float> samples);
+
 // Validate dimensions before either the native or Python caller allocates storage.
 inline size_t row_size(const View& v) {
     if (v.width <= 0 || v.width > 16384 || v.height <= 0 || v.height > 16384 ||
