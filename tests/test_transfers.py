@@ -4,7 +4,7 @@ import sqlite3
 
 import pytest
 
-from check_transfers import check_trace
+from check_transfers import check_trace, peak_device_bytes
 
 
 @pytest.mark.parametrize("mode,projection,sizes", [
@@ -33,3 +33,49 @@ def test_transfer_counts(mode, projection, sizes):
         db.execute("INSERT INTO CUPTI_ACTIVITY_KIND_KERNEL VALUES(10)")
         with pytest.raises(ValueError, match="projection"):
             check_trace(db, mode)
+
+
+def memory_trace(db):
+    db.executescript("""
+        CREATE TABLE ENUM_CUDA_MEM_KIND(id, name);
+        INSERT INTO ENUM_CUDA_MEM_KIND VALUES(7, 'CUDA_MEMOPR_MEMORY_KIND_DEVICE'),
+            (8, 'CUDA_MEMOPR_MEMORY_KIND_ARRAY'), (9, 'CUDA_MEMOPR_MEMORY_KIND_PINNED');
+        CREATE TABLE ENUM_CUDA_DEV_MEM_EVENT_OPER(id, name);
+        INSERT INTO ENUM_CUDA_DEV_MEM_EVENT_OPER VALUES(1, 'CUDA_DEV_MEM_EVENT_OPR_ALLOCATION'),
+            (2, 'CUDA_DEV_MEM_EVENT_OPR_DEALLOCATION');
+        CREATE TABLE CUDA_GPU_MEMORY_USAGE_EVENTS(
+            start, globalPid, deviceId, contextId, address, bytes, memKind, memoryOperationType
+        );
+        INSERT INTO CUDA_GPU_MEMORY_USAGE_EVENTS VALUES
+            (1, 21, 0, 3, 5, 8000, 9, 1),
+            (2, 21, 0, 3, 5, 80, 7, 1),
+            (4, 21, 0, 3, 5, 80, 7, 2),
+            (3, 21, 0, 3, 5, 40, 8, 1),
+            (5, 21, 0, 3, 5, 40, 8, 2),
+            (6, 21, 0, 3, 5, 100, 7, 1),
+            (7, 21, 0, 3, 5, 100, 7, 2);
+    """)
+
+
+def test_device_peak_tracks_overlaps_and_reuse():
+    with closing(sqlite3.connect(":memory:")) as db:
+        memory_trace(db)
+        assert peak_device_bytes(db) == 120
+
+
+@pytest.mark.parametrize("change", [
+    "DELETE FROM CUDA_GPU_MEMORY_USAGE_EVENTS",
+    "DELETE FROM CUDA_GPU_MEMORY_USAGE_EVENTS WHERE start = 2",
+    "DELETE FROM CUDA_GPU_MEMORY_USAGE_EVENTS WHERE start = 7",
+    "UPDATE CUDA_GPU_MEMORY_USAGE_EVENTS SET bytes = 7 WHERE start = 4",
+    "UPDATE CUDA_GPU_MEMORY_USAGE_EVENTS SET deviceId = 1 WHERE start = 4",
+    "UPDATE CUDA_GPU_MEMORY_USAGE_EVENTS SET memoryOperationType = 3 WHERE start = 6",
+    "UPDATE CUDA_GPU_MEMORY_USAGE_EVENTS SET memKind = 7 WHERE start IN (3, 5)",
+    "DELETE FROM ENUM_CUDA_MEM_KIND WHERE id = 8",
+])
+def test_bad_memory_trace(change):
+    with closing(sqlite3.connect(":memory:")) as db:
+        memory_trace(db)
+        db.execute(change)
+        with pytest.raises(ValueError):
+            peak_device_bytes(db)

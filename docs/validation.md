@@ -20,7 +20,7 @@ Using the installed Linux library from the `ae08d82` code, trace a short externa
 | CUDA to host | 172,800 bytes | 131,072 + 65,536 bytes |
 | CUDA to device | 0 bytes | 131,072 + 65,536 bytes |
 
-Each transfer size above occurred 12 times. Both CUDA modes ran 12 projection kernels. NVDEC still performed device-side conversion and copies. The trace establishes the host boundary for this fixture only. Investigate device-side layout conversion before claiming zero-copy decoding. Windows transfer tracing and GPU peak allocation remain open.
+Each transfer size above occurred 12 times. Both CUDA modes ran 12 projection kernels. NVDEC still performed device-side conversion and copies. The trace establishes the host boundary for this fixture only. Investigate device-side layout conversion before claiming zero-copy decoding. Windows transfer tracing remains open. See the [later Linux allocation trace](#peak-live-cuda-allocations).
 
 ## Matched reference diagnostic
 
@@ -459,3 +459,15 @@ python tests/check_transfers.py "$traces"
 The check reads SQLite exports in read-only mode. On this Linux driver and profiler the device-output mode executed 12 projection kernels and no D2H copies. Host-output CUDA executed 12 projections and downloaded 12 × 172,800 bytes. NVDEC with CPU projection downloaded the 131,072-byte and 65,536-byte planes 12 times each. These agree with the [original transfer trace](#gpu-ownership-and-transfers). The test isolates a stitched input. A native dual-fisheye projection has an additional four-byte lens coverage check. Keep traces local. The three workloads also ran on Windows, where transfer counts were not independently profiled.
 
 On a CPU wheel without an NVIDIA device, set `SISU360_TEST_NO_DRIVER=1` and run `python -m pytest -q tests/test_driverless.py`. The driverless Debian 13 container verified CPU output, explicit fallback reporting and matching pixels for `auto`, device creation failure for mandatory NVDEC and an explicit build error for mandatory CUDA. This does not make the CUDA binary loadable without its driver.
+
+## Peak live CUDA allocations
+
+With `4e97c9c` on Debian 13 under WSL2, add `--cuda-memory-usage=true` to each Nsight profile command above. Export each SQLite database and run `python tests/check_transfers.py --memory "$traces"`. Use fresh traces covering the entire process on a single GPU. The optional check reconstructs simultaneous live allocations in event order, matching each device pointer or array handle to its release in the same process, context and memory kind. It rejects missing events, double allocations, unbalanced releases and incomplete lifetimes that can be detected this way.
+
+| Synthetic 512 × 256 source | Peak live device and array bytes | Full decoded frame downloads |
+|---|---:|---:|
+| NVDEC to CPU | 2,555,904 | 12 |
+| CUDA to host | 2,728,704 | 0 |
+| CUDA to device | 2,728,704 | 0 |
+
+The difference is exactly one packed 320 × 180 BGR8 output. The host path allocated and released the output 12 times at a reused address. The device path held one allocation throughout. These counts cover CUDA device and array events reported by Nsight. Driver internals, static allocations, unused pool reservations, unreported decoder storage and host memory are outside the total. Measure timing separately with tracing disabled.
