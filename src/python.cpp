@@ -132,7 +132,7 @@ PYBIND11_MODULE(_sisu360,m) {
         FIELD(den) FIELD(start_pts) FIELD(fps) FIELD(duration)
         FIELD(firmware) FIELD(mode) FIELD(calibration_id) FIELD(capabilities) FIELD(warnings)
         FIELD(primaries) FIELD(transfer) FIELD(matrix) FIELD(range) FIELD(source_bits)
-        FIELD(stream_probes) FIELD(motion_frames) FIELD(motion_step_pts);
+        FIELD(stream_probes) FIELD(motion_frames) FIELD(motion_step_pts) FIELD(lens_explicit);
 #undef FIELD
     py::class_<Frame>(m,"Frame")
         .def_property_readonly("pts",&Frame::pts)

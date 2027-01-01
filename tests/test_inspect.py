@@ -109,6 +109,25 @@ def test_bad_companion(pair):
                 action(original, proxy=proxy)
 
 
+def test_ambiguous_x4_lens_flags(pair):
+    original, proxy = pair
+    for path in pair:
+        append_camera(path, {68: 6, 104: 3})
+    for companion in ("", proxy):
+        inferred = s.inspect(original, proxy=companion)
+        explicit = s.inspect(original, proxy=companion, lens="bare")
+        assert inferred.lens == explicit.lens == "bare"
+        assert not inferred.lens_explicit and explicit.lens_explicit
+        assert any("inferred" in warning for warning in inferred.warnings)
+        assert not any("inferred" in warning for warning in explicit.warnings)
+        # The same optical mapping must retain the same calibration identity.
+        assert inferred.calibration_id == explicit.calibration_id
+    with s.open(original) as src:
+        assert not src.info.lens_explicit
+    with s.open(original, lens="bare") as src:
+        assert src.info.lens_explicit
+
+
 def test_mismatched_optics(pair):
     original, proxy = pair
     append_camera(original)

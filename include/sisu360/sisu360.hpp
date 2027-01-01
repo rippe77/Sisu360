@@ -36,6 +36,8 @@ struct Info {
     // Validated sensor coverage from start_pts, independent of picture integrity.
     // Both are zero until motion is requested and its timeline passes validation.
     int64_t motion_frames=0, motion_step_pts=0;
+    // The operator selected this Insta360 profile. Flags alone cannot verify optics.
+    bool lens_explicit = false;
 };
 struct Image {
     int width, height, bits;

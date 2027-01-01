@@ -269,11 +269,15 @@ bool insta(Metadata& m,const std::filesystem::path& path,const Options& opt) {
                          (detected >= 4 && detected <= 8);
     const bool bare = i.model == "Insta360 X4" && setting == 6 && detected == 3;
     i.lens = bare ? "bare" : covered ? "covered" : "unknown";
-    if (opt.lens != "auto") {
+    i.lens_explicit = opt.lens != "auto";
+    if (i.lens_explicit) {
         const char* selected = opt.lens == "bare" ? "bare" : "covered";
         if (i.lens != selected)
             i.warnings.emplace_back("Lens override differs from the camera accessory flags.");
         i.lens = selected;
+    } else if (bare) {
+        i.warnings.emplace_back(
+            "Bare lens inferred from ambiguous X4 flags. Confirm the physical lens profile.");
     }
     // A lens count, two complete coefficient sets, and an optional trailing
     // factory flag. A corrupt long form must never shift or replace coefficients.
