@@ -6,7 +6,7 @@
 #include <span>
 
 namespace sisu360::seam {
-inline constexpr int steps = 120, columns = 4, rows = 71, choices = 40;
+inline constexpr int steps = seam_steps, columns = 4, rows = 71, choices = 40;
 inline constexpr int count = steps * columns * rows;
 inline constexpr double row_height = .0024;
 
@@ -16,6 +16,9 @@ struct Levels {
 };
 struct Pair {
     Levels front, back;
+};
+struct Spot {
+    std::uint16_t x[2], y[2];
 };
 struct Bin {
     double apart; // radians, back minus front

@@ -27,17 +27,23 @@ struct Mat {
 inline Mat ry(float t) { return {{cosf(t),0,-sinf(t)},{0,1,0},{sinf(t),0,cosf(t)}}; }
 inline Mat rx(float t) { return {{1,0,0},{0,cosf(t),sinf(t)},{0,-sinf(t),cosf(t)}}; }
 inline Mat rz(float t) { return {{cosf(t),sinf(t),0},{-sinf(t),cosf(t),0},{0,0,1}}; }
-struct Lens {
-    Mat transform;
-    float mirror,fx,fy,cx,cy,d[13];
+template <typename Scalar, typename Rotation> struct LensModel {
+    Rotation transform;
+    Scalar mirror,fx,fy,cx,cy,d[13];
 };
+using Lens = LensModel<float, Mat>;
 struct Surface {
     const unsigned char* planes[3]{};
     int pitch[3]{}, width=0,height=0,depth=8;
-    bool packed=false, full=false, cubic=false;
+    bool packed=false, full=false, cubic=false, reference_levels=false;
     float kr=.2126f,kb=.0722f;
     // Chroma origin relative to the first luma sample, in luma pixels.
     float chroma_x=.5f, chroma_y=.5f;
+};
+inline constexpr int seam_steps = 120;
+struct SeamShift {
+    float apart;
+    Vec colour;
 };
 struct Job {
     Surface surface[2];
@@ -46,6 +52,7 @@ struct Job {
     float scale=1;
     Mat view;
     Mat pose[2][17];
-    bool rolling=false, supersample=false;
+    bool rolling=false, supersample=false, adaptive=false;
+    SeamShift shifts[seam_steps];
 };
 }

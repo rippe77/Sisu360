@@ -1171,3 +1171,24 @@ The [local sequence driver](../examples/compare_seam.py) reproduced all 112 fram
 | Pole | .76009 | .75931 | .63083 |
 
 The fixed raw pole disappeared in 3/21 frames and the deployed ProRes pole in 2/21. Neither had double runs. Maximum position error when visible was 16.5 and 15 pixels respectively. The higher mean in the fixed control conceals a lost object. Both fail that case.
+
+### X4 seam port against the pinned fork
+
+Windows x64, MSVC 19.44 Release, FFmpeg 9.1, installed CPU and NVCC 12.8 packages. The [local diagnostic](../tests/reference/reframe360-9695556.md) was built from `9695556`. The unmodified build passed the same 120 Blood tests. A five-frame synthetic export matched byte for byte with tracing enabled. The deployed binary remains a separate comparison.
+
+For each real input use the first eight consecutive source frames, one view at source rate, the camera hold, yaw +90°, pitch and roll 0°, rectilinear 50° horizontal FOV, 640 × 360, bare lens, zero virtual shutter, no grading, no audio, CPU reference decoder. Check the source index and exact relative PTS. Use `clip-export` for originals and `shot-preview` for LRVs. The former silently resolved an LRV to its original in an initial attempt. That run was excluded. Check the diagnostic's `decode_px` against the actual 3840 or 832 pixel lens height. Both streams use full-range BT.709 8-bit 4:2:0.
+
+Compare RGB48 before encoding to Sisu360 BGR16 after channel reversal. Divide absolute channel differences by 257 for an 8-bit scale. Each row covers eight frames. Band MAE uses columns 296–343 over the full height. The last column is the worst individual channel difference over all eight frames. The Sisu360 candidate uses cubic luma and the ported seam with direct per-pixel rays.
+
+| X4 take and rate | Input | Fixed CPU MAE | Port CPU MAE | Port CPU band MAE | Port CPU maximum |
+|---|---|---:|---:|---:|---:|
+| A, 30000/1001 | Original | 2.037 | .10465 | .22360 | 4.75 |
+| A, 30000/1001 | LRV | 1.199 | .04895 | .11288 | 2.68 |
+| B, 24/1 | Original | 6.947 | .07111 | .15255 | 3.20 |
+| B, 24/1 | LRV | 4.517 | .04147 | .09336 | 1.98 |
+| C, 30000/1001 | Original | 12.675 | .10890 | .23746 | 31.49 |
+| C, 30000/1001 | LRV | 7.859 | .04536 | .12041 | 25.05 |
+
+Across all 5,760 angular measurements per backend the discrete choices, refined displacements and all three filtered color differences matched the diagnostic exactly after JSON parsing. The first implementation used float projection for the overlap grid. On take A it matched all choices but differed on 88 displacements. Keeping the original coefficients and grid arithmetic in double until the final float coordinate resolved the mismatch. Independent 8-bit and 10-bit ramps confirmed the conversion to left-aligned limited-range P010 samples. The synthetic grid test checks crop, rotation, chroma pairing and all 13 distortion terms, including optional nonzero coefficient 15. Physical evidence for a nonzero fifth radial term remains open.
+
+Device-resident NVDEC and CUDA projection also made eight measurements per input, with zero full-frame downloads. Mean errors against the same CPU reference differed from the CPU values by at most .00001 after rounding. The largest CUDA difference was 31.52. The overlap gather currently uploads 34,080 coordinate pairs and downloads 34,080 YCbCr pairs per new measurement. The test compares the numeric contents, not transfer speed. The worst local errors require an isolated comparison of reference cell interpolation and direct rays. These are short reproduction checks, not a quality or replacement decision.

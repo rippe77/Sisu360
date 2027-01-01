@@ -1,5 +1,6 @@
 #include "sisu360/sisu360.hpp"
 #include "output.hpp"
+#include "math.hpp"
 #ifdef SISU360_CUDA
 #include "gpu_profile.hpp"
 #endif
@@ -30,6 +31,7 @@ class PythonSource {
     Info info() { return call(&Source::info); }
     uint64_t decoded() { return call(&Source::decoded); }
     uint64_t downloads() { return call(&Source::downloads); }
+    uint64_t seam_updates() { return call(&Source::seam_updates); }
     uint64_t demux_bytes() { return call(&Source::demux_bytes); }
     std::optional<Frame> next() { return call(&Source::next); }
     std::optional<Frame> seek(double seconds) { return call(&Source::seek, seconds); }
@@ -132,7 +134,8 @@ PYBIND11_MODULE(_sisu360,m) {
         FIELD(den) FIELD(start_pts) FIELD(fps) FIELD(duration)
         FIELD(firmware) FIELD(mode) FIELD(calibration_id) FIELD(capabilities) FIELD(warnings)
         FIELD(primaries) FIELD(transfer) FIELD(matrix) FIELD(range) FIELD(source_bits)
-        FIELD(stream_probes) FIELD(motion_frames) FIELD(motion_step_pts) FIELD(lens_explicit);
+        FIELD(stream_probes) FIELD(motion_frames) FIELD(motion_step_pts) FIELD(lens_explicit)
+        FIELD(seam);
 #undef FIELD
     py::class_<Frame>(m,"Frame")
         .def_property_readonly("pts",&Frame::pts)
@@ -141,6 +144,11 @@ PYBIND11_MODULE(_sisu360,m) {
         .def("render",&render)
         .def("_lens_samples", &lens_samples, "view"_a,
              "Unblended front and rear BGR float samples. Missing rays are NaN.")
+        .def("_seam", [](const Frame& frame) {
+            py::array_t<double> bins({seam_steps, 5});
+            seam_values(frame, {bins.mutable_data(), seam_steps * 5});
+            return bins;
+        }, "Diagnostic copy of discrete choices, radians and P010 offsets in azimuth order.")
         .def("render_into", &render_into, "view"_a, "out"_a.noconvert(),
              "Write to an exclusive, writable, owning, C-contiguous HxWx3 NumPy array. "
              "Use native uint8 or uint16 matching the view. This operation holds the GIL. "
@@ -157,6 +165,7 @@ PYBIND11_MODULE(_sisu360,m) {
         .def_property_readonly("info", &PythonSource::info)
         .def_property_readonly("decoded", &PythonSource::decoded)
         .def_property_readonly("downloads", &PythonSource::downloads)
+        .def_property_readonly("seam_updates", &PythonSource::seam_updates)
         .def_property_readonly("demux_bytes", &PythonSource::demux_bytes)
         .def("next", &PythonSource::next)
         .def("seek", &PythonSource::seek)
@@ -166,13 +175,16 @@ PYBIND11_MODULE(_sisu360,m) {
              py::return_value_policy::reference_internal)
         .def("__exit__", [](PythonSource& s, py::args) { s.close(); });
     m.def("inspect",[](std::filesystem::path path, std::string layout, std::string backend,
-                       std::string lens, std::filesystem::path proxy, bool motion) {
+                       std::string lens, std::filesystem::path proxy, bool motion, std::string seam) {
         py::gil_scoped_release release;
-        return sisu360::inspect(path, {layout, backend, lens, proxy, motion});
+        return sisu360::inspect(path, {layout, backend, lens, proxy, motion, seam});
     }, "path"_a, "layout"_a="auto", "backend"_a="cpu", "lens"_a="auto", "proxy"_a="",
-       "motion"_a=false);
-    m.def("open",[](std::filesystem::path path,std::string layout,std::string backend,std::string lens,std::filesystem::path proxy, bool motion){
+       "motion"_a=false, "seam"_a="fixed");
+    m.def("open", [](std::filesystem::path path, std::string layout, std::string backend,
+                     std::string lens, std::filesystem::path proxy, bool motion, std::string seam) {
         py::gil_scoped_release release;
-        return std::make_unique<PythonSource>(sisu360::open(path, {layout, backend, lens, proxy, motion}));
-    },"path"_a,"layout"_a="auto","backend"_a="cpu","lens"_a="auto","proxy"_a="", "motion"_a=false);
+        return std::make_unique<PythonSource>(
+            sisu360::open(path, {layout, backend, lens, proxy, motion, seam}));
+    }, "path"_a, "layout"_a="auto", "backend"_a="cpu", "lens"_a="auto", "proxy"_a="",
+       "motion"_a=false, "seam"_a="fixed");
 }

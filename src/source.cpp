@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <array>
 #include <future>
+#include <iterator>
 #include <limits>
+#include <map>
 #include <utility>
 extern "C" {
 #include <libavutil/pixdesc.h>
@@ -377,12 +379,20 @@ struct Source::Impl {
     // Enforce a limit before advancing either decoder. Retained frames own
     // their surfaces independently and can still be rendered after close.
     std::array<std::weak_ptr<const FrameData>, 8> resident_frames;
+    using Snapshot = std::shared_ptr<const seam::Result>;
+    std::map<int64_t, Snapshot> checkpoints;
+    Snapshot previous_seam;
+    std::vector<seam::Spot> spots;
+    std::vector<seam::Pair> overlap;
+    uint64_t updates = 0;
     bool ended=false;
     Impl(const std::filesystem::path& path, const Options& opt, bool headers_only = false) {
         Info& i=m->info;
         const bool resident = opt.backend == "cuda";
         require(opt.backend=="cpu" || opt.backend=="auto" || opt.backend=="nvdec" || resident,"unknown backend");
         require(opt.lens=="auto" || opt.lens=="bare" || opt.lens=="guard" || opt.lens=="nd","unknown lens profile");
+        require(opt.seam == "fixed" || opt.seam == "reframe", "unknown seam mode");
+        i.seam = opt.seam;
         i.proxy=!opt.proxy.empty();
         i.tracks=tracks[0].inspect(i.proxy?opt.proxy:path,0,headers_only);
         i.stream_probes = tracks[0].probed;
@@ -402,6 +412,7 @@ struct Source::Impl {
         const X4Rate rate{s->avg_frame_rate.num, s->avg_frame_rate.den};
         if (insta(*m,path,opt)) {
             if (i.model == "Insta360 X3") {
+                require(opt.seam == "fixed", "reference seam requires X4");
                 require(headers_only, "X3 is inspection-only");
                 require(!opt.motion, "unverified motion profile");
                 inspect_legacy(i, path, opt, tracks[0]);
@@ -452,6 +463,11 @@ struct Source::Impl {
             }
         }
         require(opt.layout=="auto" || opt.layout==i.layout,"layout mismatch");
+        if (opt.seam == "reframe") {
+            require(i.layout == "insta" && i.model == "Insta360 X4" && opt.lens == "bare",
+                    "reference seam requires explicit bare X4 profile");
+            i.warnings.emplace_back("Experimental reference seam. Seeks may replay earlier pictures.");
+        }
         if (i.tracks==2) {
             tracks[1].inspect(path,1,headers_only);
             i.stream_probes += tracks[1].probed;
@@ -534,6 +550,10 @@ struct Source::Impl {
                 i.warnings.emplace_back("Experimental common shutter. No separate rear exposure table.");
         }
         if (headers_only) return;
+        if (opt.seam == "reframe") {
+            spots = seam_spots(*m);
+            overlap.resize(seam::count);
+        }
         AVBufferRef* device=nullptr;
         if (resident) {
 #ifdef SISU360_CUDA
@@ -551,36 +571,30 @@ struct Source::Impl {
         catch (...) { av_buffer_unref(&device); throw; }
         av_buffer_unref(&device);
     }
-    std::optional<Frame> read(std::optional<int64_t> target = {}) {
-        if (!target && ended) return {};
-        auto slot = resident_frames.end();
-        if (m->info.backend == "cuda") {
-            slot = std::find_if(resident_frames.begin(), resident_frames.end(),
-                                [](const auto& frame) { return frame.expired(); });
-            if (slot == resident_frames.end())
-                throw std::runtime_error("CUDA retained frame limit reached");
-        }
-        ended = true; // An error must never leave a partially advanced pair usable.
+    using Ticks = std::array<int64_t, 2>;
+    std::optional<Ticks> seek_ticks(int64_t target) const {
         const auto base = tracks[0].stream->time_base;
-        std::array<int64_t, 2> ticks{};
-        if (target) {
-            for (auto& track : tracks) track.pending.reset();
-            if (*target < m->info.start_pts) return {};
-            if (m->max_motion && *target >= m->max_motion->end_pts()) return {};
-            for (int k = 0; k < m->info.tracks; ++k) {
-                const auto* stream = tracks[k].stream;
-                ticks[k] = av_rescale_q_rnd(*target, base, stream->time_base, AV_ROUND_DOWN);
-                const auto end = end_of(stream);
-                if (ticks[k] < start_of(stream) || (end && ticks[k] >= *end)) return {};
-            }
+        Ticks ticks{};
+        if (target < m->info.start_pts) return {};
+        if (m->max_motion && target >= m->max_motion->end_pts()) return {};
+        for (int k = 0; k < m->info.tracks; ++k) {
+            const auto* stream = tracks[k].stream;
+            ticks[k] = av_rescale_q_rnd(target, base, stream->time_base, AV_ROUND_DOWN);
+            const auto end = end_of(stream);
+            if (ticks[k] < start_of(stream) || (end && ticks[k] >= *end)) return {};
         }
+        return ticks;
+    }
+
+    std::shared_ptr<FrameData> read_pair(std::optional<Ticks> target = {}) {
+        const auto base = tracks[0].stream->time_base;
         auto d=std::make_shared<FrameData>();
         d->meta=m;
         // Each track owns its demuxer, decoder, lookahead and counters. Bound the
         // overlap to this request. The future joins the other decoder even if
         // the first one throws, so no work can outlive read() or race a new seek.
         const auto read_track = [&](int k) {
-            auto frame = target ? tracks[k].select(ticks[k]) : tracks[k].next();
+            auto frame = target ? tracks[k].select((*target)[k]) : tracks[k].next();
             if (!frame) tracks[k].check_eof();
             return frame;
         };
@@ -597,6 +611,81 @@ struct Source::Impl {
                     "lens timestamp mismatch");
             if (m->front) std::swap(d->pic[0], d->pic[1]);
         }
+        return d;
+    }
+
+    void correct(FrameData& data) {
+        auto known = checkpoints.find(data.pts);
+        if (known == checkpoints.end()) {
+            sample_overlap(data, spots, overlap);
+            auto result = std::make_shared<const seam::Result>(
+                seam::compare(overlap, previous_seam.get(), m->info.fps));
+            known = checkpoints.emplace(data.pts, std::move(result)).first;
+            ++updates;
+        }
+        previous_seam = data.corrections = known->second;
+        // Retain only correction data, never decoder surfaces. Dropping a
+        // checkpoint can cost replay time but cannot change a frame's pixels.
+        if (checkpoints.size() > 128)
+            checkpoints.erase(checkpoints.begin());
+    }
+
+    std::shared_ptr<FrameData> replay(int64_t target, const Ticks& ticks) {
+        auto after = checkpoints.upper_bound(target);
+        const auto anchor =
+            after == checkpoints.begin() ? m->info.start_pts : std::prev(after)->first;
+        const auto start = seek_ticks(anchor);
+        require(start.has_value(), "invalid seam checkpoint");
+        auto current = read_pair(start);
+        if (!current) return {};
+        require(current->pts == anchor, "missing seam checkpoint frame");
+        previous_seam.reset();
+        correct(*current);
+        while (current->pts < target) {
+            auto following = read_pair();
+            if (!following || following->pts > target) {
+                // Return the frame covering this tick. Put any lookahead back
+                // into demux order, without observing it in the seam filter.
+                for (int k = 0; k < m->info.tracks; ++k) {
+                    const int lens = m->info.tracks == 2 ? k ^ m->front : 0;
+                    const auto& pic = *current->pic[lens];
+                    if (following) {
+                        require(!pic.duration || ticks[k] < add_ticks(pic.pts, pic.duration),
+                                "gap in video timestamps");
+                        tracks[k].pending = std::move(following->pic[lens]);
+                    } else if (!end_of(tracks[k].stream)) {
+                        require(pic.duration > 0, "unknown final frame duration");
+                        if (ticks[k] >= add_ticks(pic.pts, pic.duration)) return {};
+                    }
+                }
+                break;
+            }
+            current = std::move(following);
+            correct(*current);
+        }
+        return current;
+    }
+
+    std::optional<Frame> read(std::optional<int64_t> target = {}) {
+        if (!target && ended) return {};
+        auto slot = resident_frames.end();
+        if (m->info.backend == "cuda") {
+            slot = std::find_if(resident_frames.begin(), resident_frames.end(),
+                                [](const auto& frame) { return frame.expired(); });
+            if (slot == resident_frames.end())
+                throw std::runtime_error("CUDA retained frame limit reached");
+        }
+        ended = true; // An error must never leave a partially advanced pair usable.
+        std::optional<Ticks> ticks;
+        if (target) {
+            for (auto& track : tracks) track.pending.reset();
+            ticks = seek_ticks(*target);
+            if (!ticks) return {};
+        }
+        const bool rebuilding = target && !spots.empty();
+        auto d = rebuilding ? replay(*target, *ticks) : read_pair(ticks);
+        if (!d) return {};
+        if (!rebuilding && !spots.empty()) correct(*d);
         if (slot != resident_frames.end()) *slot = d;
         if (m->max_motion) {
             m->max_motion->index(d->pts); // Validate the decoded frame clock.
@@ -631,6 +720,10 @@ uint64_t Source::decoded() const {
 uint64_t Source::downloads() const {
     info();
     return impl_->tracks[0].downloads + impl_->tracks[1].downloads;
+}
+uint64_t Source::seam_updates() const {
+    info();
+    return impl_->updates;
 }
 uint64_t Source::demux_bytes() const {
     info();

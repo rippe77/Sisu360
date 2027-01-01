@@ -1,4 +1,5 @@
 #include "seam.hpp"
+#include "seam_samples.cuh"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -90,6 +91,54 @@ void correlation() {
     close(mismatch(samples, 0, 3), 1);
 }
 
+void sample_levels() {
+    // Independent sum and first moment of the FFmpeg 9.1 full-range
+    // BT.709 ramps after scale=out_range=tv,format=p010le, no resize.
+    for (int n : {256, 1024}) {
+        for (bool chroma : {false, true}) {
+            long long sum = 0, moment = 0;
+            for (int i = 0; i < n; ++i) {
+                const int code = i * (1024 / n);
+                check(limited10(code, false, chroma) == code, "limited input changed");
+                const int value = limited10(code, true, chroma);
+                sum += value;
+                moment += value * i;
+            }
+            if (n == 256) {
+                check(sum == (chroma ? 130745 : 128185), "8-bit levels");
+                check(moment == (chroma ? 21567318 : 21132337), "8-bit ramp");
+            } else {
+                check(sum == (chroma ? 524304 : 514054), "10-bit levels");
+                check(moment == (chroma ? 346550629 : 339559617), "10-bit ramp");
+            }
+        }
+    }
+    // Nearest chroma uses the pair belonging to the rounded luma location.
+    // Include a padded plane in both planar and interleaved 10-bit storage.
+    std::uint16_t luma[32]{}, uv[16]{}, cb[8]{}, cr[8]{};
+    luma[3 * 8 + 5] = 721;
+    cb[4 + 2] = 501;
+    cr[4 + 2] = 866;
+    Surface s{};
+    s.depth = 10;
+    s.planes[0] = reinterpret_cast<const unsigned char*>(luma);
+    s.planes[1] = reinterpret_cast<const unsigned char*>(cb);
+    s.planes[2] = reinterpret_cast<const unsigned char*>(cr);
+    s.pitch[0] = 16;
+    s.pitch[1] = s.pitch[2] = 8;
+    const auto planar = nearest(s, 5, 3);
+    check(planar.y == 721 * 64 && planar.cb == 501 * 64 && planar.cr == 866 * 64, "planar");
+    s.packed = true;
+    luma[3 * 8 + 5] *= 64;
+    uv[8 + 4] = 501 * 64;
+    uv[8 + 5] = 866 * 64;
+    s.planes[1] = reinterpret_cast<const unsigned char*>(uv);
+    s.planes[2] = nullptr;
+    s.pitch[1] = 16;
+    const auto packed = nearest(s, 5, 3);
+    check(packed.y == planar.y && packed.cb == planar.cb && packed.cr == planar.cr, "P010");
+}
+
 void path() {
     Costs costs{};
     for (auto& column : costs) {
@@ -151,6 +200,7 @@ int main() try {
     matching();
     weak_texture();
     correlation();
+    sample_levels();
     path();
     history();
     std::cout << "synthetic seam matching passed\n";

@@ -1,0 +1,222 @@
+"""The experimental seam belongs to a source picture, independent of the view."""
+
+from concurrent.futures import ThreadPoolExecutor
+import os
+import subprocess
+
+import numpy as np
+import pytest
+import sisu360 as s
+
+from fixtures_camera import append_camera
+from fixtures_h264 import fixture_encoder
+import seam_scene as scene
+from sphere import sphere
+from test_time import encode, inspect_frames
+
+
+def calibrated(path, order=1):
+    lens = [1, 48, 48, 64, 64, 0, 0, 90] + [0] * 8 + [256, 128, 0]
+    return append_camera(path, {54: "_".join(map(str, [2] + lens * 2)), 80: order}, side=128)
+
+
+def clip(tmp_path, count=18):
+    # The geometry is constant. A step change in the two lens levels exposes
+    # the complete temporal history on either side of the centre pixel.
+    path = tmp_path / "history.y4m"
+    side, fps = 128, 24
+    with path.open("wb") as file:
+        file.write(b"YUV4MPEG2 W256 H128 F24:1 Ip A1:1 C420mpeg2 XCOLORRANGE=LIMITED\n")
+        for i in range(count):
+            y = [80, 160] if i < 2 else [160, 80] if i < 12 else [96, 128]
+            row = bytes([y[0]]) * side + bytes([y[1]]) * side
+            file.write(b"FRAME\n" + row * side + bytes([128]) * side**2)
+    return calibrated(path), fps
+
+
+def test_history_and_retention(tmp_path):
+    path, fps = clip(tmp_path)
+    view = s.View(81, 11, yaw=90, fov=40, bits=16)
+    options = dict(lens="bare", seam="reframe")
+    assert s.inspect(path, **options).seam == "reframe"
+    with s.open(path, **options) as src:
+        frames = [src.next() for _ in range(18)]
+        assert src.decoded == 18
+        expected = [frame.render(view) for frame in frames]
+        assert src.decoded == 18
+        assert src.seam_updates == 18
+        first = frames[0]._seam()
+        assert first.shape == (120, 5)
+        np.testing.assert_array_equal(first[:, 0], 3)
+        np.testing.assert_array_equal(first[:, 2], -80 * 256)
+        np.testing.assert_allclose(frames[2]._seam()[:, 2], (-80 + 160/6) * 256, atol=.002)
+        first.fill(0)
+        np.testing.assert_array_equal(frames[0]._seam()[:, 2], -80 * 256)
+        assert src.info.seam == "reframe"
+        # All first-frame brightness corrections are equal. A new picture,
+        # including one with identical content, contributes exactly once.
+        np.testing.assert_array_equal(expected[0], expected[1])
+        assert np.all(np.diff([int(image[5, 35, 0]) for image in expected[2:12]]) < 0)
+        for i in [3, 10, 4, 4, 2, 0, 16, 5]:
+            frame = src.seek_pts(i)
+            assert frame.pts == i
+            np.testing.assert_array_equal(frame.render(view), expected[i])
+            np.testing.assert_array_equal(src.seek((i + .5)/fps).render(view), expected[i])
+            np.testing.assert_array_equal(src.next().render(view), expected[i+1])
+        assert src.seam_updates == 18
+        # The trailer is outside the Y4M video. A failed read must not leave
+        # either a half-updated seam or a partially usable picture.
+        assert src.seek_pts(17).pts == 17
+        with pytest.raises(RuntimeError):
+            src.next()
+        assert src.next() is None
+        np.testing.assert_array_equal(src.seek_pts(10).render(view), expected[10])
+    with s.open(path, **options) as fresh:
+        np.testing.assert_array_equal(fresh.seek_pts(15).render(view), expected[15])
+    views = [s.View(128, 96, yaw=yaw) for yaw in (0, 90, 180, -90)]
+    saved = frames[2].render_views(views)
+    with ThreadPoolExecutor(4) as pool:
+        for k, image in enumerate(pool.map(frames[2].render, list(reversed(views)) * 2)):
+            np.testing.assert_array_equal(image, saved[3 - k % 4])
+    np.testing.assert_array_equal(frames[2].render(view), expected[2])
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_corrected_plane(tmp_path, side):
+    path = scene.write_y4m(tmp_path / "near.y4m", "near", seam=side, frames=[4])
+    view = s.View(640, 360, yaw=90 * side, fov=50, interpolation="cubic")
+    with s.open(path, lens="bare", seam="reframe") as src:
+        frame = src.next()
+        result = frame.render(view)
+    assert scene.band_ssim(scene.ideal("near", 4), result[..., 0]) > .97
+    # A corrected view should leave the unblended diagnostic available.
+    with s.open(path, lens="bare") as src:
+        fixed = src.next()
+    np.testing.assert_array_equal(fixed._lens_samples(view), frame._lens_samples(view))
+
+
+def test_seam_rejections(tmp_path):
+    path, _ = clip(tmp_path)
+    other = tmp_path / "sphere.y4m"
+    sphere(other)
+    for action in (s.open, s.inspect):
+        with pytest.raises(ValueError, match="seam"):
+            action(path, lens="bare", seam="unknown")
+        with pytest.raises(ValueError, match="explicit"):
+            action(path, seam="reframe")
+        with pytest.raises(ValueError, match="seam"):
+            action(other, layout="equirect", seam="reframe", lens="bare")
+    with s.open(path) as src:
+        assert src.info.seam == "fixed"
+        with pytest.raises(ValueError, match="no reference seam"):
+            src.next()._seam()
+        assert src.seam_updates == 0
+
+
+@pytest.mark.parametrize("fifth_radial", [0., .008])
+def test_factory_grid_and_chroma(tmp_path, fifth_radial):
+    # Flat luma forces zero disparity. The two independent chroma ramps
+    # reveal which UV pair the solver read for each 2x2 luma block.
+    path = tmp_path / "geometry.y4m"
+    y, x = np.indices((64, 128))
+    cb = (20 + (31*x + 7*y) % 211).astype(np.uint8)
+    cr = (24 + (3*x + 13*y) % 205).astype(np.uint8)
+    path.write_bytes(b"YUV4MPEG2 W256 H128 F24:1 Ip A1:1 C420mpeg2 XCOLORRANGE=LIMITED\nFRAME\n"
+                     + bytes([128]) * 256*128 + cb.tobytes() + cr.tobytes())
+    d = [.015, -.002, .004, .001, fifth_radial, .007, -.006, .002, .003,
+         -.003, .002, .005, -.004]
+    front = [1.01, 124, 126, 202.32, 196.87, .3, -.7, 89.2, 0, 0, 0, *d, 800, 390, 0]
+    rear = [1.04, 127, 123, 598.67, 193.27, -.5, .2, 91.2, 0, 0, 0, *d, 800, 390, 0]
+    append_camera(path, {54: None, 111: "_".join(map(str, [2, *front, *rear]))}, side=360)
+
+    angle = ((np.arange(480) + .5)/4 - .5) * np.pi/60
+    elevation = np.arange(-14, 15)[:, None] * .0024
+    a = np.cos(elevation) * np.cos(angle)
+    b = np.cos(elevation) * np.sin(angle)
+    c = np.sin(elevation)
+    difference = np.zeros((2, 120))
+    for k, lens in enumerate((front, rear)):
+        pitch, yaw, roll = np.radians([lens[5], lens[6] + 180*k, 90 - lens[7]])
+        u, v, w = np.cos(yaw)*a + np.sin(yaw)*c, b, np.cos(yaw)*c - np.sin(yaw)*a
+        v, w = np.cos(pitch)*v - np.sin(pitch)*w, np.sin(pitch)*v + np.cos(pitch)*w
+        u, v = np.cos(roll)*u - np.sin(roll)*v, np.sin(roll)*u + np.cos(roll)*v
+        u, v = u / (w + lens[0]), v / (w + lens[0])
+        r = u*u + v*v
+        factor = 1 + sum(coef*r**(i+1) for i, coef in enumerate(d[:5]))
+        tx, ty = d[5] + d[7]*r, d[6] + d[8]*r
+        pu = factor*u + (r + 2*u*u)*tx + 2*u*v*ty + d[9]*r + d[11]*r*r
+        pv = factor*v + (r + 2*v*v)*ty + 2*u*v*tx + d[10]*r + d[12]*r*r
+        px = (pu*lens[1] + lens[3] % 400 - 20) * 128/360
+        py = (pv*lens[2] + lens[4] - 15) * 128/360
+        ix, iy = [(q.astype(np.float32) + .5).clip(0, 127).astype(int)//2 for q in (px, py)]
+        for i, plane in enumerate((cb, cr)):
+            values = plane[iy, ix + k*64].reshape(29, 120, 4)
+            difference[i] += (1-2*k) * values.mean(axis=(0, 2)) * 256
+    expected = sum(np.roll(difference, j, axis=1)*(4-abs(j))/16 for j in range(-3, 4))
+    with s.open(path, lens="bare", seam="reframe") as src:
+        bins = src.next()._seam()
+    np.testing.assert_array_equal(bins[:, 0], 3)
+    np.testing.assert_allclose(bins[:, 3:], expected.T, atol=.002)
+
+
+def test_eviction(tmp_path):
+    path, _ = clip(tmp_path, count=134)
+    with s.open(path, lens="bare", seam="reframe") as src:
+        early = src.seek_pts(2)
+        expected = early._seam()
+        last = src.seek_pts(133)._seam()
+        assert src.seam_updates == 134
+        np.testing.assert_array_equal(src.seek_pts(2)._seam(), expected)
+        assert src.seam_updates > 134
+        np.testing.assert_array_equal(src.seek_pts(133)._seam(), last)
+    np.testing.assert_array_equal(early._seam(), expected)
+
+
+def test_variable_rate_lookahead(tmp_path):
+    path = encode(tmp_path / "input", "clock.mp4", "-f", "lavfi", "-i",
+                  "testsrc2=s=256x128:r=25:d=1", "-vf", r"select=not(eq(mod(n\,4)\,2))",
+                  "-fps_mode", "vfr", "-c:v", "mpeg4", "-bf", 2, "-g", 6,
+                  "-video_track_timescale", 1000)
+    pts = [row["pts"] for row in inspect_frames(path)["frames"]]
+    assert len(set(np.diff(pts))) > 1
+    calibrated(path)
+    options = dict(lens="bare", seam="reframe")
+    with s.open(path, **options) as stream:
+        expected = [stream.next()._seam() for _ in pts]
+    with s.open(path, **options) as src:
+        for i in (9, 2, 12, 0, 8, 1, 9):
+            held = src.seek_pts(pts[i+1]-1)
+            assert held.pts == pts[i]
+            np.testing.assert_array_equal(held._seam(), expected[i])
+            following = src.next()
+            assert following.pts == pts[i+1]
+            np.testing.assert_array_equal(following._seam(), expected[i+1])
+
+
+@pytest.mark.skipif(os.getenv("SISU360_TEST_CUDA") != "1", reason="optional NVDEC and CUDA")
+def test_cuda_overlap(tmp_path):
+    path = tmp_path / "overlap.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i",
+                    "testsrc2=s=256x128:r=25", "-frames:v", "6", "-c:v", fixture_encoder(),
+                    "-pix_fmt", "yuv420p", "-video_track_timescale", "1000", path], check=True)
+    calibrated(path)
+    options = dict(lens="bare", seam="reframe")
+    views = [s.View(160, 90, yaw=yaw, interpolation=mode, bits=depth)
+             for yaw in (-90, 90) for mode in ("bilinear", "cubic", "bilinear_2x2")
+             for depth in (8, 16)]
+    with (s.open(path, backend="nvdec", **options) as host,
+          s.open(path, backend="cuda", **options) as device):
+        for tick in (80, 40, 199, 0, 200):
+            a, b = host.seek_pts(tick), device.seek_pts(tick)
+            assert a.pts == b.pts == tick//40*40
+            np.testing.assert_array_equal(a._seam(), b._seam())
+            for view in views:
+                expected, actual = a.render(view), b.render(view)
+                assert expected.dtype == actual.dtype
+                delta = np.abs(expected.astype(np.int32) - actual)
+                assert delta.max() <= (1 if expected.dtype == np.uint8 else 257)
+                assert np.percentile(delta, 99) <= 1
+        assert host.seam_updates == device.seam_updates == 6
+        assert device.downloads == 0
+        assert host.downloads == host.decoded
+    np.testing.assert_array_equal(a._seam(), b._seam())

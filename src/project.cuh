@@ -1,6 +1,7 @@
 // Projection conventions adapted from reframe360.
 #pragma once
 #include "math.hpp"
+#include "seam_samples.cuh"
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -15,6 +16,8 @@ namespace sisu360 {
 void project_cuda(const Job&, CUcontext, CUstream, const DeviceTarget&);
 struct GpuProfile;
 void project_cuda_to_host(const Job&, CUcontext, CUstream, void*, size_t, GpuProfile* = nullptr);
+void gather_cuda(const Surface&, const Surface&, const seam::Spot*, seam::Pair*, CUcontext,
+                 CUstream);
 #endif
 
 // The CPU and GPU kernels evaluate the same output pixel from the original planes.
@@ -62,15 +65,12 @@ S360_HD inline float sample(const Surface& s, int ch, float u, float v, int offs
     int a = ix < 0 ? width - 1 : ix, b = ix + 1 == width ? (wrap ? 0 : ix) : ix + 1;
     const bool cubic_luma = s.cubic && ch == 0;
     auto row = [&](int r) {
-        auto p = s.planes[plane] + ptrdiff_t(r) * s.pitch[plane];
         auto at = [&](int col) -> float {
             int k = col + offset / div;
             if (s.packed && ch)
                 k = 2 * k + ch - 1;
-            return s.depth == 8
-                       ? p[k]
-                       : float(reinterpret_cast<const uint16_t*>(p)[k] >> (s.packed ? 6 : 0)) *
-                             .25f;
+            const int code = level10(s, plane, r, k);
+            return (s.reference_levels ? limited10(code, s.full, ch != 0) : code) * .25f;
         };
         if (cubic_luma) {
             // a and b already wrap or clamp inside this lens or face.
@@ -94,14 +94,21 @@ S360_HD inline bool finite_coordinate(float value) {
 #endif
 }
 
-S360_HD inline Vec pixel(const Surface& s, float u, float v, int offset, int w, bool wrap = false) {
+S360_HD inline Vec pixel(const Surface& s, float u, float v, int offset, int w, bool wrap = false,
+                         Vec shift = {}) {
     if (!finite_coordinate(u) || !finite_coordinate(v))
         return {};
     float y = sample(s, 0, u, v, offset, w, wrap);
     float cb = sample(s, 1, u, v, offset, w, wrap) - 128;
     float cr = sample(s, 2, u, v, offset, w, wrap) - 128;
-    float chroma = s.full ? (s.depth == 10 ? 255.75f : 255.f) : 224.f;
-    y = s.full ? y / chroma : (y - 16) / 219;
+    if (s.reference_levels) {
+        y += shift.x / 256;
+        cb += shift.y / 256;
+        cr += shift.z / 256;
+    }
+    const bool full = s.full && !s.reference_levels;
+    float chroma = full ? (s.depth == 10 ? 255.75f : 255.f) : 224.f;
+    y = full ? y / chroma : (y - 16) / 219;
     float b = y + 2 * (1 - s.kb) * cb / chroma, r = y + 2 * (1 - s.kr) * cr / chroma;
     return {b, (y - s.kb * b - s.kr * r) / (1 - s.kr - s.kb), r};
 }
@@ -109,25 +116,35 @@ struct LensPoint {
     float u, v;
     bool visible;
 };
-S360_HD inline LensPoint project_lens(const Lens& l, Vec direction) {
-    Vec p = l.transform * direction;
+template <typename T, typename Rotation>
+S360_HD inline LensPoint project_aligned(const LensModel<T, Rotation>& l, T px, T py, T pz) {
     // On the unit sphere the unified camera model needs a positive denominator
     // and increasing radius. Beyond the tangent, a rear ray folds back in.
-    if (!(p.z + l.mirror > 0 && 1 + l.mirror * p.z > 0))
+    if (!(pz + l.mirror > 0 && 1 + l.mirror * pz > 0))
         return {};
-    float x = p.x / (p.z + l.mirror), y = p.y / (p.z + l.mirror), r = x * x + y * y;
+    T x = px / (pz + l.mirror), y = py / (pz + l.mirror), r = x * x + y * y;
     auto d = l.d;
-    float radial = 1 + r * (d[0] + r * (d[1] + r * (d[2] + r * (d[3] + r * d[4]))));
-    float tx = d[5] + d[7] * r, ty = d[6] + d[8] * r;
-    float u = x * radial + (r + 2 * x * x) * tx + 2 * x * y * ty + r * (d[9] + r * d[11]);
-    float v = y * radial + (r + 2 * y * y) * ty + 2 * x * y * tx + r * (d[10] + r * d[12]);
-    return {l.cx + l.fx * u, l.cy + l.fy * v, true};
+    T radial = 1 + r * (d[0] + r * (d[1] + r * (d[2] + r * (d[3] + r * d[4]))));
+    T tx = d[5] + d[7] * r, ty = d[6] + d[8] * r;
+    T u = x * radial + (r + 2 * x * x) * tx + 2 * x * y * ty + r * (d[9] + r * d[11]);
+    T v = y * radial + (r + 2 * y * y) * ty + 2 * x * y * tx + r * (d[10] + r * d[12]);
+    return {float(l.cx + l.fx * u), float(l.cy + l.fy * v), true};
 }
-S360_HD inline bool lens_pixel(const Job& j, Vec direction, int k, Vec& color) {
+S360_HD inline LensPoint project_lens(const Lens& l, Vec direction) {
+    const Vec p = l.transform * direction;
+    return project_aligned(l, p.x, p.y, p.z);
+}
+S360_HD inline bool lens_pixel(const Job& j, Vec direction, int k, Vec& color,
+                              SeamShift shift = {}) {
     const auto& s = j.surface[k];
     const auto& lens = j.lens[k];
     const auto& poses = j.pose[k];
-    auto point = project_lens(lens, j.rolling ? poses[8] * direction : direction);
+    auto shifted = [&](Vec p) {
+        p.z += shift.apart;
+        return p.unit();
+    };
+    const Vec middle = j.rolling ? poses[8] * direction : direction;
+    auto point = project_lens(lens, shift.apart ? shifted(middle) : middle);
     if (j.rolling) {
         // The sensor row determines the exposure time, which in turn moves that row.
         // Start from the middle and refine twice, independently for each lens.
@@ -138,7 +155,7 @@ S360_HD inline bool lens_pixel(const Job& j, Vec direction, int k, Vec& color) {
             const int a = row < 16 ? int(row) : 15;
             const Vec first = poses[a] * direction;
             const Vec second = poses[a + 1] * direction;
-            point = project_lens(lens, (first + (second - first) * (row - a)).unit());
+            point = project_lens(lens, shifted(first + (second - first) * (row - a)));
         }
     }
     // Test the final sensor position in lens-local coordinates, before any
@@ -146,7 +163,47 @@ S360_HD inline bool lens_pixel(const Job& j, Vec direction, int k, Vec& color) {
     if (!(point.visible && point.u >= 0 && point.u < s.height && point.v >= 0 &&
           point.v < s.height))
         return false;
-    color = pixel(s, point.u, point.v, s.width == s.height ? 0 : k * s.height, s.height);
+    color = pixel(s, point.u, point.v, s.width == s.height ? 0 : k * s.height, s.height, false,
+                  shift.colour);
+    return true;
+}
+
+S360_HD inline float smooth_step(float value) {
+    const float t = bounded(value, 0.f, 1.f);
+    return t * t * (3.f - 2.f * t);
+}
+
+// Exact-ray version of reframe360 LensPair.corner and Seam.at. Preserve the
+// existing coverage rule when calibration leaves only one usable sensor.
+S360_HD inline bool corrected_pixel(const Job& j, Vec p, Vec& color) {
+    const Vec middle = j.rolling ? j.pose[0][8] * p : p;
+    const float angle = asinf(bounded(middle.z, -1.f, 1.f));
+    constexpr float half_width = .0349f, fade = .4363f;
+    const float front = smooth_step((angle + half_width) / (2 * half_width));
+    const float scale = .5f * (1.f - smooth_step(fabsf(angle) / fade));
+    const int primary = angle < 0.f;
+    SeamShift shift{};
+    if (scale > 0) {
+        const float turn = atan2f(middle.y, middle.x) / (2 * pi);
+        const float index = (turn < 0 ? 1 + turn : turn) * seam_steps;
+        const int i = int(index);
+        const float t = index - i;
+        const auto& a = j.shifts[i % seam_steps];
+        const auto& b = j.shifts[(i + 1) % seam_steps];
+        const float factor = primary ? scale : -scale;
+        shift.apart = (a.apart + (b.apart - a.apart) * t) * factor;
+        shift.colour = (a.colour + (b.colour - a.colour) * t) * factor;
+    }
+    const bool valid = lens_pixel(j, p, primary, color, shift);
+    if (valid && fabsf(angle) >= half_width)
+        return true;
+    Vec other;
+    if (!lens_pixel(j, p, !primary, other, {-shift.apart, shift.colour * -1.f}))
+        return valid;
+    if (!valid)
+        color = other;
+    else
+        color = primary ? other * front + color * (1 - front) : color * front + other * (1 - front);
     return true;
 }
 S360_HD inline Vec eac(const Job& j, Vec p) {
@@ -193,6 +250,8 @@ S360_HD inline bool project(const Job& j, Vec p, Vec& color) {
                   (.5f + asinf(bounded(p.y, -1.f, 1.f)) / pi) * s.height - .5f, 0, s.width, true);
         return true;
     }
+    if (j.adaptive)
+        return corrected_pixel(j, p, color);
     constexpr float seam = .025f;
     const float z = j.rolling ? (j.pose[0][8] * p).z : p.z;
     const bool rear = z < 0;

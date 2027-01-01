@@ -185,6 +185,24 @@ For native Insta360 video, only the bare X4 profile can render. `inspect` can re
 
 X4 flags 68 = 6 and 104 = 3 can be ambiguous. Automatic selection preserves the existing bare mapping and reports a warning. `Info.lens_explicit` distinguishes a caller selection from metadata inference. Confirm the physical optics before passing `lens="bare"` for a quality comparison. An override cannot bypass proxy validation. Rebuild C++ clients after changes to `Info`.
 
+For the experimental reframe360 seam set `options.lens = "bare"` and
+`options.seam = "reframe"` in C++ or use
+`sisu360.open(path, lens="bare", seam="reframe")`. Use cubic interpolation
+for reference comparisons. The default `"fixed"` retains the previous
+blend. Include `Info.seam`, interpolation and `pixel_revision` in cache keys.
+This option targets standard X4 footage with the BT.709 matrix. It requires a
+confirmed lens profile. Original MAX uses the in-camera EAC stitch.
+
+The source measures overlap once per new synchronized picture. The resulting
+frame keeps its correction across views, seeks and close. A fresh seek may
+replay every picture since the start. The source retains up to 128 correction
+snapshots, with no decoded images in that cache. `Source.seam_updates()`
+in C++ or `source.seam_updates` in Python counts measurements including replay.
+The current CUDA implementation uploads 272,640 bytes of coordinates and
+downloads 408,960 bytes of overlap samples per measurement. It performs no
+additional full-frame download. Correction values travel as kernel arguments.
+These are architectural limits. Interactive seek latency remains unqualified.
+
 Keep the default camera-relative mode for ordinary opens. For a confirmed bare X4 standard original at 30000/1001 or exactly 24 fps, request motion loading with `Options::motion = true` or `sisu360.open(path, lens="bare", motion=True)`. A matching LRV uses the original's IMU and exposure tables. The solver runs once at open. Invalid sensor ranges, incomplete coverage and mismatched clocks raise errors. A retained frame shares the immutable trajectory.
 
 Set `View.stabilization` in C++ or pass `stabilization=` to the Python view constructor. `camera` uses camera coordinates without rolling correction. `world` levels against estimated gravity with zero yaw at the first exposed frame. `camera_heading` follows a smoothed horizontal heading. `fpv` removes high-frequency rotation using the raw gyro and retains banking. The latter three modes compensate sensor readout. They currently share the same conservative gravity and initial-heading requirements. Use `--stabilization` in the benchmark and comparison tools to select a matching mode.
@@ -196,7 +214,8 @@ Use `python examples/imu_drift.py --lens bare --frames 21 --stride 6` on a local
 ### Measuring X4 seam alignment
 
 To reproduce the synthetic chart from a checkout, install the CPU package and run
-`python examples/compare_seam.py --case all`. Add `--yaw -90 --direction -1`
+`python examples/compare_seam.py --case all`. Add `--seam reframe` to test
+the adaptive seam. Use `--yaw -90 --direction -1`
 for a reversed crossing at the other seam. Set `--reference` to a local
 reframe360 executable for paired ProRes HQ comparisons. This optional step
 needs FFmpeg and FFprobe on PATH or in `FFMPEG` and `FFPROBE`. The driver

@@ -3,7 +3,9 @@
 #include "max.hpp"
 #include "output.hpp"
 #include "project.cuh"
+#include <algorithm>
 #include <limits>
+#include <numbers>
 extern "C" {
 #include <libavutil/pixdesc.h>
 }
@@ -87,7 +89,7 @@ float radians(double degrees) {
     return static_cast<float>(wrapped == 180. ? -180. : wrapped) * rad;
 }
 
-Job prepare(const FrameData& data, const View& v) {
+Job prepare(const FrameData& data, const View& v, bool uncorrected = false) {
     const auto& info = data.meta->info;
     require(std::isfinite(v.yaw) && std::isfinite(v.pitch) && std::isfinite(v.roll),
             "invalid angle");
@@ -133,6 +135,13 @@ Job prepare(const FrameData& data, const View& v) {
             j.rolling = true;
         }
     }
+    j.adaptive = data.corrections && !uncorrected;
+    if (j.adaptive) {
+        for (int i = 0; i < seam_steps; ++i) {
+            const auto& bin = (*data.corrections)[i];
+            j.shifts[i] = {float(bin.apart), bin.colour};
+        }
+    }
     for (int k = 0; k < 2; k++) {
         j.lens[k] = data.meta->lens[k];
         auto& f = *data.pic[k % info.tracks];
@@ -141,6 +150,11 @@ Job prepare(const FrameData& data, const View& v) {
                 "inconsistent frame storage");
         j.surface[k] = surface(f);
         j.surface[k].cubic = v.interpolation == "cubic";
+        if (j.adaptive) {
+            j.surface[k].reference_levels = true;
+            j.surface[k].chroma_x = 0;
+            j.surface[k].chroma_y = .5f;
+        }
     }
     return j;
 }
@@ -182,6 +196,63 @@ const AVCUDADeviceContext& cuda_source(const FrameData& data) {
 #endif
 } // namespace
 
+std::vector<seam::Spot> seam_spots(const Metadata& m) {
+    const int side = m.info.height;
+    const auto index = [side](float coordinate) {
+        require(std::isfinite(coordinate), "invalid seam sample coordinate");
+        return int(std::clamp(coordinate + .5f, 0.f, float(side - 1)));
+    };
+    std::vector<seam::Spot> grid(seam::count);
+    for (int c = 0; c < seam_steps * seam::columns; ++c) {
+        const double angle = 2 * std::numbers::pi * ((c + .5) / seam::columns - .5) / seam_steps;
+        for (int r = 0; r < seam::rows; ++r) {
+            const double elevation = (r - seam::rows / 2) * seam::row_height;
+            const double x = std::cos(elevation) * std::cos(angle);
+            const double y = std::cos(elevation) * std::sin(angle);
+            const double z = std::sin(elevation);
+            auto& spot = grid[c * seam::rows + r];
+            for (int k = 0; k < 2; ++k) {
+                const auto& lens = m.sampling_lens[k];
+                const auto dot = [&](int row) {
+                    const auto* v = lens.transform.data() + row * 3;
+                    return v[0] * x + v[1] * y + v[2] * z;
+                };
+                const auto point = project_aligned(lens, dot(0), dot(1), dot(2));
+                require(point.visible, "lens cannot project seam strip");
+                const int start = m.info.tracks == 1 ? k * side : 0;
+                spot.x[k] = static_cast<uint16_t>(start + index(point.u));
+                spot.y[k] = static_cast<uint16_t>(index(point.v));
+            }
+        }
+    }
+    return grid;
+}
+
+void sample_overlap(const FrameData& data, std::span<const seam::Spot> grid,
+                    std::span<seam::Pair> output) {
+    const auto& info = data.meta->info;
+    require(grid.size() == seam::count && output.size() == grid.size(), "invalid overlap grid");
+    Surface input[2];
+    for (int k = 0; k < 2; ++k) {
+        const auto& pic = *data.pic[k % info.tracks];
+        require(pic.width == info.width && pic.height == info.height, "source dimensions changed");
+        require((pic.format == AV_PIX_FMT_CUDA) == (info.backend == "cuda"),
+                "inconsistent overlap storage");
+        input[k] = surface(pic);
+        require(input[k].kr == .2126f && input[k].kb == .0722f,
+                "reference seam requires BT.709 matrix");
+    }
+#ifdef SISU360_CUDA
+    if (info.backend == "cuda") {
+        const auto& device = cuda_source(data);
+        gather_cuda(input[0], input[1], grid.data(), output.data(), device.cuda_ctx, device.stream);
+        return;
+    }
+#endif
+    for (size_t i = 0; i < grid.size(); ++i)
+        output[i] = seam::gather(input[0], input[1], grid[i]);
+}
+
 Image Frame::render(const View& v) const {
     Image im{v.width, v.height, v.bits, row_size(v), {}};
     im.pixels.resize(im.stride * im.height);
@@ -209,6 +280,19 @@ struct FrameAccess {
     static const FrameData& get(const Frame& frame) { return frame.data(); }
 };
 
+void seam_values(const Frame& frame, std::span<double> values) {
+    const auto& data = FrameAccess::get(frame);
+    require(data.corrections && values.size() == seam_steps * 5, "no reference seam");
+    for (const auto& bin : *data.corrections) {
+        values[0] = bin.choice;
+        values[1] = bin.apart;
+        values[2] = bin.colour.x;
+        values[3] = bin.colour.y;
+        values[4] = bin.colour.z;
+        values = values.subspan(5);
+    }
+}
+
 void sample_lenses(const Frame& frame, const View& view, std::span<float> samples) {
     const auto& input = FrameAccess::get(frame);
     require(input.meta->info.layout == "insta", "dual lenses required");
@@ -216,7 +300,7 @@ void sample_lenses(const Frame& frame, const View& view, std::span<float> sample
     row_size(view);
     const size_t count = size_t(view.width) * view.height * 3;
     require(samples.size() == 2 * count, "incorrect lens sample count");
-    const Job j = prepare(input, view);
+    const Job j = prepare(input, view, true);
     require(!j.supersample, "lens diagnostic requires single-ray sampling");
     constexpr float missing = std::numeric_limits<float>::quiet_NaN();
     for (int y = 0; y < j.height; ++y) {

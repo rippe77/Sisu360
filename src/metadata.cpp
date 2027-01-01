@@ -8,7 +8,9 @@
 #include <fstream>
 #include <initializer_list>
 #include <map>
+#include <numbers>
 #include <span>
+#include <type_traits>
 extern "C" {
 #include <libavutil/sha.h>
 }
@@ -112,13 +114,13 @@ std::vector<uint8_t> header(const std::filesystem::path& path, bool* old = nullp
     std::ifstream in(path, std::ios::binary | std::ios::ate);
     return header(in, nullptr, old);
 }
-std::vector<float> numbers(std::string_view s) {
-    std::vector<float> result;
+template <typename T> std::vector<T> numbers(std::string_view s) {
+    std::vector<T> result;
     require(!s.empty() && s.back() != '_', "empty calibration field");
     while(!s.empty()) {
         auto end=s.find('_');
         auto part=s.substr(0,end);
-        float x;
+        T x;
         auto r=std::from_chars(part.data(),part.data()+part.size(),x);
         require(r.ec == std::errc{} && r.ptr == part.data() + part.size() && std::isfinite(x),
                 "invalid calibration number");
@@ -128,6 +130,42 @@ std::vector<float> numbers(std::string_view s) {
         s.remove_prefix(end+1);
     }
     return result;
+}
+
+template <typename T, typename Rotation>
+void calibrated_lens(LensModel<T, Rotation>& lens, const T* data, bool compact, int height,
+                     T side, int k) {
+    T a[27]{};
+    if (compact) {
+        std::copy_n(data, 14, a);
+        a[16] = data[15];
+        a[17] = data[14];
+        std::copy_n(data + 16, 3, a + 24);
+    } else {
+        std::copy_n(data, 27, a);
+    }
+    const T width = a[24] / 2, rows = a[25];
+    require(width > 0 && rows > 0 && side > 0 && a[1] > 0 && a[2] > 0, "invalid lens geometry");
+    const T scale = height / side;
+    lens.mirror = a[0];
+    lens.fx = a[1] * scale;
+    lens.fy = a[2] * scale;
+    lens.cx = ((a[3] >= width ? a[3] - width : a[3]) - (width - side) / 2) * scale;
+    lens.cy = (a[4] - (rows - side) / 2) * scale;
+    std::copy_n(a + 11, 13, lens.d);
+    if constexpr (std::is_same_v<T, float>) {
+        lens.transform = rz((90 - a[7]) * rad) * rx(a[5] * rad) * ry(a[6] * rad) * ry(k * pi);
+    } else {
+        // The same Rz Rx Ry product in double precision for the sampling grid.
+        constexpr double degree = std::numbers::pi / 180;
+        const double x = a[5] * degree, y = a[6] * degree + k * std::numbers::pi;
+        const double z = (90 - a[7]) * degree;
+        const double sx = std::sin(x), sy = std::sin(y), sz = std::sin(z);
+        const double cx = std::cos(x), cy = std::cos(y), cz = std::cos(z);
+        lens.transform = {cz * cy - sz * sx * sy, -sz * cx, cz * sy + sz * sx * cy,
+                          sz * cy + cz * sx * sy, cz * cx, sz * sy - cz * sx * cy,
+                          -cx * sy, sx, cx * cy};
+    }
 }
 
 // Use only the original's optical inputs. A scaled LRV shares their identity.
@@ -282,7 +320,8 @@ bool insta(Metadata& m,const std::filesystem::path& path,const Options& opt) {
     // A lens count, two complete coefficient sets, and an optional trailing
     // factory flag. A corrupt long form must never shift or replace coefficients.
     const bool compact = !f.text.contains(111);
-    const auto nums = numbers(f.text[compact ? 54 : 111]);
+    const auto& coefficients = f.text[compact ? 54 : 111];
+    const auto nums = numbers<float>(coefficients);
     const size_t count = compact ? 39 : 55;
     require((nums.size() == count || nums.size() == count + 1) && nums[0] == 2,
             "missing dual-lens factory calibration");
@@ -292,21 +331,15 @@ bool insta(Metadata& m,const std::filesystem::path& path,const Options& opt) {
     require(window.number[3] > 0 && window.number[3] <= 65536, "missing or invalid sensor crop");
     i.calibration_id = calibration_id(f.text[compact ? 54 : 111], w, m.front,
                                       opt.lens == "auto" ? i.lens : opt.lens);
-    for(int k=0;k<2;k++) {
-        float a[27]{};
-        auto q=nums.data()+1+k*(compact?19:27);
-        if(compact) {
-            std::copy_n(q,14,a); a[16]=q[15];a[17]=q[14];std::copy_n(q+16,3,a+24);
-        } else std::copy_n(q,27,a);
-        float cw=a[24]/2,ch=a[25], side=window.number[3]?float(window.number[3]):ch;
-        require(cw>0 && ch>0 && side>0 && a[1]>0 && a[2]>0,"invalid lens geometry");
-        float scale=i.height/side;
-        auto& l=m.lens[k];
-        l.mirror=a[0];l.fx=a[1]*scale;l.fy=a[2]*scale;
-        l.cx=((a[3]>=cw?a[3]-cw:a[3])-(cw-side)/2)*scale;
-        l.cy=(a[4]-(ch-side)/2)*scale;
-        l.transform=rz((90-a[7])*rad)*rx(a[5]*rad)*ry(a[6]*rad)*ry(k*pi);
-        std::copy_n(a+11,13,l.d);
+    const int stride = compact ? 19 : 27;
+    for (int k = 0; k < 2; ++k)
+        calibrated_lens(m.lens[k], nums.data() + 1 + k * stride, compact, i.height,
+                        float(window.number[3]), k);
+    if (opt.seam == "reframe") {
+        const auto precise = numbers<double>(coefficients);
+        for (int k = 0; k < 2; ++k)
+            calibrated_lens(m.sampling_lens[k], precise.data() + 1 + k * stride, compact,
+                            i.height, double(window.number[3]), k);
     }
     return true;
 }

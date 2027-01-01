@@ -29,6 +29,16 @@ class CurrentContext {
     }
 };
 
+// Keep by-value kernel parameters within the portable 4 KiB launch budget.
+static_assert(sizeof(Job) + 2 * sizeof(void*) + sizeof(size_t) <= 4096);
+
+__global__ void gather_overlap(Surface front, Surface back, const seam::Spot* spots,
+                               seam::Pair* output) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < seam::count)
+        output[i] = seam::gather(front, back, spots[i]);
+}
+
 template <bool Supersample>
 __global__ void project_view(const Job job, uint8_t* data, size_t pitch, unsigned* uncovered) {
     int x = blockIdx.x * blockDim.x + threadIdx.x;
@@ -106,6 +116,31 @@ void launch(const Job& job, void* dst, size_t pitch, cudaStream_t stream,
         throw std::invalid_argument("uncovered ray in lens projection");
 }
 } // namespace
+
+void gather_cuda(const Surface& front, const Surface& back, const seam::Spot* grid,
+                 seam::Pair* samples, CUcontext context, CUstream input) {
+    CurrentContext current(context);
+    constexpr size_t upload = seam::count * sizeof(seam::Spot);
+    constexpr size_t download = seam::count * sizeof(seam::Pair);
+    static_assert(upload == 272640 && download == 408960);
+    seam::Spot* spots = nullptr;
+    check_cuda(cudaMalloc(&spots, upload + download), "allocate seam samples");
+    const std::unique_ptr<void, decltype(&cudaFree)> buffer(spots, cudaFree);
+    auto* pairs = reinterpret_cast<seam::Pair*>(spots + seam::count);
+    check_cuda(cudaMemcpyAsync(spots, grid, upload, cudaMemcpyHostToDevice, input),
+               "upload seam grid");
+    constexpr int block = 256;
+    gather_overlap<<<(seam::count + block - 1) / block, block, 0, input>>>(front, back, spots, pairs);
+    const auto launched = cudaGetLastError();
+    const auto copied = launched == cudaSuccess
+                            ? cudaMemcpyAsync(samples, pairs, download, cudaMemcpyDeviceToHost, input)
+                            : launched;
+    // Both host buffers and decoded surfaces must remain alive through all
+    // queued operations, including an error after a successful grid upload.
+    check_cuda(cudaStreamSynchronize(input), "complete seam measurement");
+    check_cuda(launched, "launch seam measurement");
+    check_cuda(copied, "download seam samples");
+}
 
 void project_cuda(const Job& job, CUcontext context, CUstream input, const DeviceTarget& target) {
     CurrentContext current(context);

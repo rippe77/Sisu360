@@ -9,7 +9,7 @@
 namespace sisu360 {
 inline constexpr char version[] = "0.1.0";
 // Increment when rendering semantics change, independently of the package version.
-inline constexpr int pixel_revision = 4;
+inline constexpr int pixel_revision = 5;
 struct View {
     int width=1280, height=720;
     double yaw=0, pitch=0, roll=0, fov=90;
@@ -22,6 +22,8 @@ struct Options {
     std::string layout="auto", backend="cpu", lens="auto";
     std::filesystem::path proxy;
     bool motion = false;
+    // Experimental "reframe" matching requires a confirmed bare X4.
+    std::string seam = "fixed";
 };
 struct Info {
     std::string layout, model, color, calibration, backend, fallback, lens;
@@ -38,6 +40,7 @@ struct Info {
     int64_t motion_frames=0, motion_step_pts=0;
     // The operator selected this Insta360 profile. Flags alone cannot verify optics.
     bool lens_explicit = false;
+    std::string seam = "fixed";
 };
 struct Image {
     int width, height, bits;
@@ -74,6 +77,9 @@ public:
     uint64_t decoded() const;
     // Number of successful explicit transfers of decoded hardware frames to host.
     uint64_t downloads() const;
+    // Successful overlap measurements, including replay. On CUDA each
+    // measurement transfers a bounded sample grid, never a full picture.
+    uint64_t seam_updates() const;
     // Cumulative FFmpeg AVIO input bytes including probes, rereads and proxy validation.
     // Excludes separate metadata readers and does not measure physical disk traffic.
     uint64_t demux_bytes() const;

@@ -6,6 +6,7 @@
 namespace sisu360 {
 // Internal diagnostic for comparing the two optical projections before blending.
 void sample_lenses(const Frame&, const View&, std::span<float> samples);
+void seam_values(const Frame&, std::span<double> values);
 
 // Validate dimensions before either the native or Python caller allocates storage.
 inline size_t row_size(const View& v) {
