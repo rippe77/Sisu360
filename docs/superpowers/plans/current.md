@@ -1,10 +1,37 @@
 # Sisu360 worklist
 
-The target is a drop-in rendering candidate for SisuCutAI that matches the
-MAX-capable reframe360 fork at `9695556` and is clearly faster on the same
-workload. See the [execution plan](2026-12-31-sisu360.md), the
+The target is an installed, in-process camera library for SisuCutAI and
+other consumers. SisuCutAI can adapt to Sisu360's Python API. The MAX-capable
+reframe360 fork at `9695556` remains the reference for image quality and
+timing. Require a clear speedup for each equivalent workflow proposed for
+replacement. See the [execution plan](2026-12-31-sisu360.md), the
 [January 1 review](../../review-2027-01-01.md) and the separate
 [validation log](../../validation.md).
+
+## Next milestones
+
+1. [ ] **Python capture with in-memory BGR output.** Implement the
+   [capture interface](2026-12-31-sisu360.md#task-4a--in-process-python-capture-and-cuda-opencv)
+   over the installed C++20 engine. Expose one grab and several virtual
+   views of the same PTS, plus buffer reuse on the host. First verify
+   SisuCutAI's four analysis views, then interactive preview. Time the
+   two workflows from request to usable images, separately from export.
+   Qualify both platforms and the supported input configurations before
+   routing them through the consumer's integration branch.
+2. [ ] **Build and verify optional CUDA OpenCV.** Build OpenCV 5.1 with
+   Python bindings and the CUDA modules on Windows and Linux in isolated
+   development environments. Verify four views from one decoded X4 instant
+   directly into reusable `GpuMat` targets. Compare exact BGR8 pixels to
+   host delivery and trace the capture and OpenCV operation to verify zero
+   full-image transfers to or from the host. Then expose `read_cuda()` as
+   a convenience for callers who need an owning GPU image.
+3. [ ] **Qualify in-process export separately.** Verify video-only
+   output with `cv2.VideoWriter` and test OpenCV `cudacodec` for
+   GPU-resident NVENC input. Qualify full SisuCutAI export with exact shot
+   timing, virtual shutter, color metadata, original audio and muxing. Use
+   in-process FFmpeg when those controls require it. Compare the same full
+   delivery workflow against the pinned fork. The [GPU YUV candidate](../../improvement-candidates.md#gpu-resident-yuv-output-for-video)
+   describes the input layout experiment.
 
 ## What closes C6 for the first reference rendering preset
 
@@ -30,7 +57,7 @@ workload. See the [execution plan](2026-12-31-sisu360.md), the
   qualifying the whole matrix. Validate I-Log as a separate reference
   rendering configuration. Plan consumer adoption once Sisu360 is ready.
 
-## Ready to work
+## Reference and performance backlog
 
 1. [ ] **Protect the reference in synthetic CI.** Generate small golden
    vectors from the pinned fork with documented synthetic inputs and
@@ -68,9 +95,10 @@ workload. See the [execution plan](2026-12-31-sisu360.md), the
      beyond a damaged picture.
    - [ ] Measure forward Source access on X4 and VFR inputs before
      extending the shortcut to seam reconstruction and floor selection.
-3. [ ] **Separate measured costs on the exact presets.** Extend the
-   [first preview timing](../../validation.md#first-matched-timing-of-the-reference-preview-path)
-   to analysis views, fine stills, moving preview and original-only export.
+3. [ ] **Separate measured costs on the exact presets.** Measure direct
+   analysis views and interactive preview first. Extend the diagnostic
+   [preview timing](../../validation.md#first-matched-timing-of-the-reference-preview-path)
+   to fine stills and longer encoded preview and original-only export.
    Count probes, seeks, decoded pictures, seam work, CUDA allocations,
    transfers and waits. The current 1× preview already reads consecutive
    frames. Measure the effect of decoder reuse on retimed forward reading
@@ -154,9 +182,9 @@ workload. See the [execution plan](2026-12-31-sisu360.md), the
   forward in presentation order. Keep the existing seek correctness.
   Revisit sparse checkpoints and backwards scrubbing if a workload calls
   for them after reference parity.
-- Focus on Sisu360's standalone renderer, installation and the quality
-  and performance gates for the reference path. Plan the SisuCutAI adapter,
-  configuration and rollout once Sisu360 is ready. Keep the established
+- Qualify each in-process capability in the standalone library first.
+  Add it to the opt-in SisuCutAI adapter when its quality and performance
+  gates pass. Keep the established
   native projector for existing generic inputs and as a diagnostic control.
   Focus camera-specific production qualification on the reference port.
   Schedule separate experiments with the native camera algorithms when
