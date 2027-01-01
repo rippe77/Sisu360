@@ -5,14 +5,26 @@
 
 namespace sisu360 {
 
+// Preserve the fork's double precision from unpacking through the pose rows.
+struct ReferenceMotionSample {
+    double seconds;
+    Vec64 gyro, accel;
+};
+
+struct ReferenceMaxFrame {
+    MotionQuaternion camera, image; // CORI and IORI before inversion.
+    Vec64 down;                     // Unit GRAV in the camera body.
+};
+
 // Comparison solver for already validated X4 and original MAX observations.
 // Use the fork's default 1.2 s heading smoothing and zero manual trim.
 class ReferenceOrientation {
   public:
+    ReferenceOrientation(std::span<const ReferenceMotionSample> samples, double first_exposure_s);
+    ReferenceOrientation(std::span<const ReferenceMaxFrame> frames, double fps,
+                         std::span<const Vec64> rates);
+    // Synthetic X4 controls share the native solver's inputs.
     ReferenceOrientation(std::span<const MotionSample> samples, double first_exposure_s);
-    // MAX inputs are already CORI^-1 IORI^-1 and CORI^-1(-GRAV).
-    ReferenceOrientation(std::span<const MotionQuaternion> rotations, std::span<const Vec> up,
-                         double frame_s, std::span<const Vec> rates = {});
     std::size_t size() const { return times_.size(); }
     Mat frame_pose(std::size_t frame, Hold hold) const {
         return world_to_camera(times_.at(frame), hold);
@@ -24,6 +36,8 @@ class ReferenceOrientation {
     Mat world_to_camera(double seconds, Hold hold = Hold::world) const;
     Mat pose_at(double center_s, double normalized_row, double readout_s,
                 Hold hold = Hold::world) const;
+    Mat64 pose_at64(double center_s, double normalized_row, double readout_s,
+                    Hold hold = Hold::world) const;
 
   private:
     std::vector<double> times_;
@@ -31,6 +45,8 @@ class ReferenceOrientation {
     double heading_ = 0;
     std::vector<double> followed_;
 
+    template <class Sample>
+    void solve_x4(std::span<const Sample> samples, double first_exposure_s);
     void follow(double first_exposure_s, bool max_camera);
     MotionQuaternion camera_rotation(double seconds, Hold hold) const;
 };

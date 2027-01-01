@@ -8,6 +8,7 @@
 #include <cstring>
 #include <limits>
 #include <string_view>
+#include <type_traits>
 
 namespace sisu360 {
 namespace {
@@ -56,27 +57,33 @@ struct Channel {
         return (n < 32768 ? n : n - 65536) / scale;
     }
 
-    MotionQuaternion inverse_rotation(size_t i, bool image) const {
+    template <bool reference> MotionQuaternion rotation(size_t i, bool image) const {
         const double w = component(i, 0), x = component(i, 1);
         const double y = component(i, 2), z = component(i, 3);
-        const double n2 = w * w + x * x + y * y + z * z;
+        const double n2 = reference ? x * x + y * y + z * z + w * w
+                                    : w * w + x * x + y * y + z * z;
         require(std::abs(n2 - 1) <= .02, "invalid MAX quaternion");
         const double n = std::sqrt(n2);
+        // The native path consumes inverse rotations. The fork composes them
+        // after establishing the initial basis and normalizes by multiplication.
+        const double k = 1 / n;
+        const auto q = reference ? MotionQuaternion{w * k, x * k, y * k, z * k}
+                                 : MotionQuaternion{w / n, -x / n, -y / n, -z / n};
         // IORI is an optional in-camera roll of at most 20 degrees.
-        if (image && std::abs(w / n) < .99999)
-            require(std::abs(x / n) <= .0001 && std::abs(y / n) <= .0001 &&
-                        std::abs(w / n) >= std::cos(10.005 * rad),
+        if (image && std::abs(q.w) < .99999)
+            require(std::abs(q.x) <= .0001 && std::abs(q.y) <= .0001 &&
+                        std::abs(q.w) >= std::cos(reference ? 10.005 * pi64 / 180 : 10.005 * rad),
                     "unsupported MAX image rotation");
-        return {w / n, -x / n, -y / n, -z / n};
+        return q;
     }
 
-    Vec vector(size_t i) const {
-        return {float(component(i, 0)), float(component(i, 1)), float(component(i, 2))};
+    template <class T> Vector3<T> vector(size_t i) const {
+        return {T(component(i, 0)), T(component(i, 1)), T(component(i, 2))};
     }
 
-    Vec down(size_t i) const {
-        const Vec v = vector(i);
-        require(std::abs(std::sqrt(v.dot(v)) - 1) <= .02f, "invalid MAX gravity");
+    template <class T> Vector3<T> down(size_t i) const {
+        const auto v = vector<T>(i);
+        require(std::abs(std::sqrt(v.dot(v)) - 1) <= T(.02), "invalid MAX gravity");
         return v.unit();
     }
 };
@@ -190,16 +197,24 @@ Sensors sensors(Bytes bytes, bool motion) {
 
 // Keep at most one raw packet while waiting for the next STMP to establish
 // its sample interval. The output holds one angular velocity per video frame.
-struct GyroClock {
-    std::vector<Vec> pending, rates;
+template <class T> struct GyroClock {
+    std::vector<Vector3<T>> pending, rates;
     std::optional<std::uint64_t> total;
     std::uint64_t stamp = 0;
+    double fps;
     double base_s = 0, step_s = 1. / 800;
+
+    explicit GyroClock(double rate) : fps(rate) {}
 
     void sample(size_t frames, double frame_s, double until_s) {
         size_t row = 0;
-        while (rates.size() < frames && double(rates.size()) * frame_s < until_s) {
-            const double t = double(rates.size()) * frame_s;
+        while (rates.size() < frames) {
+            // A one-ULP difference can select the previous gyro sample at
+            // an exact boundary. Use the same clock as the selected solver.
+            const double index = double(rates.size());
+            const double t = std::is_same_v<T, double> ? index / fps : index * frame_s;
+            if (t >= until_s)
+                break;
             while (row + 1 < pending.size() && base_s + double(row + 1) * step_s <= t)
                 ++row;
             rates.push_back(pending[row]);
@@ -228,23 +243,25 @@ struct GyroClock {
         total = c.total;
         base_s = next;
         pending.resize(c.count());
+        const auto basis = axes.as<T>();
         for (size_t i = 0; i < c.count(); ++i)
-            pending[i] = axes * c.vector(i);
+            pending[i] = basis * c.vector<T>(i);
     }
 
-    std::span<const Vec> finish(size_t frames, double frame_s) {
+    std::span<const Vector3<T>> finish(size_t frames, double frame_s) {
         if (pending.empty())
             return {};
         const double last = base_s + double(pending.size() - 1) * step_s;
         require(last + frame_s >= double(frames - 1) * frame_s, "incomplete MAX gyro coverage");
         sample(frames, frame_s, std::numeric_limits<double>::infinity());
-        return std::span<const Vec>(rates).first(frames);
+        return std::span<const Vector3<T>>(rates).first(frames);
     }
 };
 
 // CORI/GRAV and optional IORI must describe the same rows within each packet
 // for this profile. A counter may start midway through a recording chapter.
-struct Timeline {
+template <class T> struct Timeline {
+    static constexpr bool reference = std::is_same_v<T, double>;
     struct Boundary {
         size_t poses, exposures;
         double shutter_error_us;
@@ -252,7 +269,8 @@ struct Timeline {
     std::int64_t ticks;
     std::vector<MotionQuaternion> attitudes;
     std::vector<Vec> carried_up;
-    GyroClock gyro;
+    std::vector<ReferenceMaxFrame> precise;
+    GyroClock<T> gyro;
     std::vector<Boundary> packets;
     std::optional<std::uint64_t> origins[4];
     std::uint64_t start_us = 0;
@@ -261,16 +279,22 @@ struct Timeline {
     double period_s;
 
     Timeline(const AVStream& video, std::int64_t count)
-        : frames(size_t(count)), period_s(1 / av_q2d(video.avg_frame_rate)) {
+        : gyro(av_q2d(video.avg_frame_rate)), frames(size_t(count)), period_s(1 / gyro.fps) {
         require(count > 0 && count <= 300000, "invalid MAX motion frame count");
         const auto period = av_inv_q(video.avg_frame_rate);
         ticks = av_rescale_q(1, period, video.time_base);
         require(ticks > 0 && ticks <= std::numeric_limits<std::int64_t>::max() / count &&
                     av_compare_ts(1, period, ticks, video.time_base) == 0,
                 "nonintegral MAX frame clock");
-        attitudes.reserve(frames);
-        carried_up.reserve(frames);
+        if constexpr (reference)
+            precise.reserve(frames);
+        else {
+            attitudes.reserve(frames);
+            carried_up.reserve(frames);
+        }
     }
+
+    size_t pose_count() const { return reference ? precise.size() : attitudes.size(); }
 
     double error_us(const Channel& c, size_t offset, int index) {
         const size_t end = offset + c.count();
@@ -295,7 +319,7 @@ struct Timeline {
             image = s.image.count() != 0;
             shutter = s.shutter.count() != 0;
         }
-        const size_t count = s.camera.count(), at = attitudes.size();
+        const size_t count = s.camera.count(), at = pose_count();
         if (!packets.empty())
             require(bool(s.gyro.count()) == !gyro.pending.empty(), "missing MAX gyro packet");
         if (s.gyro.count())
@@ -316,10 +340,14 @@ struct Timeline {
             require(seconds > 0 && seconds <= 1, "invalid MAX exposure");
         }
         for (size_t i = 0; i < count; ++i) {
-            const auto body = s.camera.inverse_rotation(i, false);
-            const auto roll = image ? s.image.inverse_rotation(i, true) : MotionQuaternion{};
-            carried_up.push_back(body.matrix() * (s.gravity.down(i) * -1.f));
-            attitudes.push_back(body * roll);
+            const auto body = s.camera.rotation<reference>(i, false);
+            const auto roll = image ? s.image.rotation<reference>(i, true) : MotionQuaternion{};
+            if constexpr (reference) {
+                precise.push_back({body, roll, s.gravity.down<double>(i)});
+            } else {
+                carried_up.push_back(body.matrix() * (s.gravity.down<float>(i) * -1.f));
+                attitudes.push_back(body * roll);
+            }
         }
         packets.push_back({at + count, exposures + s.shutter.count(), error});
     }
@@ -354,21 +382,27 @@ struct Timeline {
                 tail ? error <= 13000 && run <= 5 && late * 2 < n &&
                            (!last || (count + 1 == frames && run == 1 && error <= 2000))
                      : !last && error <= 10000 && run <= 2 && late <= std::max<size_t>(1, n / 10) &&
-                           origins[3] && count == attitudes.size();
+                           origins[3] && count == pose_count();
             require(i > 0 && supported, "shifted MAX exposure clock");
         }
     }
 
-    std::shared_ptr<const MaxMotion> finish(bool reference) {
-        const size_t count = attitudes.size();
+    std::shared_ptr<const MaxMotion> finish() {
+        const size_t count = pose_count();
         require(!packets.empty() && count + 1 >= frames, "incomplete MAX attitude");
         check_shutter(count + 1 == frames);
         const size_t usable = std::min(frames, count);
-        attitudes.resize(usable);
-        carried_up.resize(usable);
         const auto rates = gyro.finish(usable, period_s);
-        return std::make_shared<MaxMotion>(MaxMotion{
-            ticks, !rates.empty(), make_orientation(reference, attitudes, carried_up, period_s, rates)});
+        if constexpr (reference) {
+            precise.resize(usable);
+            return std::make_shared<MaxMotion>(
+                MaxMotion{ticks, !rates.empty(), ReferenceOrientation(precise, gyro.fps, rates)});
+        } else {
+            attitudes.resize(usable);
+            carried_up.resize(usable);
+            return std::make_shared<MaxMotion>(MaxMotion{
+                ticks, !rates.empty(), OrientationTrack(attitudes, carried_up, period_s, rates)});
+        }
     }
 };
 
@@ -405,8 +439,9 @@ std::size_t MaxMotion::index(std::int64_t pts) const {
     return size_t(pts / ticks);
 }
 
-std::shared_ptr<const MaxMotion> validate_max(AVFormatContext& input, const AVStream& upper,
-                                             const AVStream& lower, bool motion, bool reference) {
+template <class T>
+static std::shared_ptr<const MaxMotion> read_max(AVFormatContext& input, const AVStream& upper,
+                                                 const AVStream& lower, bool motion) {
     check_strip(upper, false);
     check_strip(lower, true);
     require(upper.codecpar->color_range == lower.codecpar->color_range &&
@@ -428,7 +463,7 @@ std::shared_ptr<const MaxMotion> validate_max(AVFormatContext& input, const AVSt
     std::unique_ptr<AVPacket, decltype(release)> packet(av_packet_alloc());
     if (!packet)
         throw std::bad_alloc();
-    std::optional<Timeline> timeline;
+    std::optional<Timeline<T>> timeline;
     std::vector<AVDiscard> flags;
     if (motion) {
         timeline.emplace(upper, std::min(upper.nb_frames, lower.nb_frames));
@@ -472,6 +507,12 @@ std::shared_ptr<const MaxMotion> validate_max(AVFormatContext& input, const AVSt
             "incomplete GPMF track");
     for (size_t j = 0; j < flags.size(); ++j)
         input.streams[j]->discard = flags[j];
-    return timeline->finish(reference);
+    return timeline->finish();
+}
+
+std::shared_ptr<const MaxMotion> validate_max(AVFormatContext& input, const AVStream& upper,
+                                             const AVStream& lower, bool motion, bool reference) {
+    return reference ? read_max<double>(input, upper, lower, motion)
+                     : read_max<float>(input, upper, lower, motion);
 }
 }

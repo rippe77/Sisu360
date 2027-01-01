@@ -40,7 +40,7 @@ struct DVec {
     DVec normalized() const { return *this * (1 / std::max(length(), 1.e-12)); }
 };
 
-DVec widen(Vec v) {
+template <class T> DVec widen(Vector3<T> v) {
     return {v.x, v.y, v.z};
 }
 
@@ -163,7 +163,8 @@ std::vector<double> smooth(size_t count, double spread, Edge edge, Value value) 
     return out;
 }
 
-void integrate(std::span<const MotionSample> samples, DVec bias, std::span<Q> rotations) {
+template <class Sample>
+void integrate(std::span<const Sample> samples, DVec bias, std::span<Q> rotations) {
     rotations[0] = Q{};
     for (size_t i = 1; i < samples.size(); ++i) {
         const auto& a = samples[i - 1];
@@ -324,6 +325,16 @@ double nearest_turn(double angle, double reference) {
 
 ReferenceOrientation::ReferenceOrientation(std::span<const MotionSample> samples,
                                            double first_exposure_s) {
+    solve_x4(samples, first_exposure_s);
+}
+
+ReferenceOrientation::ReferenceOrientation(std::span<const ReferenceMotionSample> samples,
+                                           double first_exposure_s) {
+    solve_x4(samples, first_exposure_s);
+}
+
+template <class Sample>
+void ReferenceOrientation::solve_x4(std::span<const Sample> samples, double first_exposure_s) {
     check(samples.size() >= 2, "insufficient motion samples");
     times_.reserve(samples.size());
     for (size_t i = 0; i < samples.size(); ++i) {
@@ -357,30 +368,29 @@ ReferenceOrientation::ReferenceOrientation(std::span<const MotionSample> samples
     follow(first_exposure_s, false);
 }
 
-ReferenceOrientation::ReferenceOrientation(std::span<const MotionQuaternion> rotations,
-                                           std::span<const Vec> up, double frame_s,
-                                           std::span<const Vec> rates) {
-    check(!up.empty() && rotations.size() == up.size() && frame_s > 0 && frame_s <= gravity_step,
+ReferenceOrientation::ReferenceOrientation(std::span<const ReferenceMaxFrame> frames, double fps,
+                                           std::span<const Vec64> rates) {
+    check(!frames.empty() && std::isfinite(fps) && fps >= 1 / gravity_step,
           "invalid frame attitude clock");
-    check(rates.empty() || rates.size() == up.size(), "invalid MAX gyro sample count");
-    times_.reserve(rotations.size());
-    world_.reserve(rotations.size());
+    check(rates.empty() || rates.size() == frames.size(), "invalid MAX gyro sample count");
+    times_.reserve(frames.size());
+    world_.reserve(frames.size());
 
-    // Restore the reference's first-frame leveling before smoothing the
-    // residual tilt. IORI has already canceled out of the carried gravity.
-    const auto settle = to_up(widen(up.front()));
-    const auto basis = matrix(settle);
-    const double fps = 1 / frame_s;
-    check(std::isfinite(fps), "invalid MAX frame rate");
-    for (size_t i = 0; i < rotations.size(); ++i) {
-        check(std::isfinite(up[i].dot(up[i])) && up[i].dot(up[i]) > 0, "invalid MAX gravity");
+    // Keep the fork's product order. CORI^-1 and IORI^-1 carry image rays
+    // to the initial frame. Gravity enters slow_steps in stored-image axes.
+    const auto& first = frames.front();
+    const auto settle = to_up(matrix(inverse(first.camera)).apply(widen(first.down) * -1));
+    for (size_t i = 0; i < frames.size(); ++i) {
+        const auto& f = frames[i];
+        check(std::isfinite(f.down.dot(f.down)) && f.down.dot(f.down) > 0, "invalid MAX gravity");
         check(rates.empty() || std::isfinite(rates[i].dot(rates[i])), "invalid MAX gyro rate");
         times_.push_back(double(i) / fps);
-        world_.push_back(normalized(after(settle, rotations[i])));
+        world_.push_back(normalized(after(after(settle, inverse(f.camera)), inverse(f.image))));
     }
     fpv_ = fpv_residual(times_, world_);
-    const auto observe = [&](size_t i, const Rows&) {
-        return std::pair{basis.apply(widen(up[i])), rates.empty() ? DVec{} : widen(rates[i])};
+    const auto observe = [&](size_t i, const Rows& axes) {
+        const auto force = matrix(frames[i].image).apply(widen(frames[i].down) * -1);
+        return std::pair{axes.apply(force), rates.empty() ? DVec{} : widen(rates[i])};
     };
     level(world_, times_, slow_steps(times_, world_, observe));
     follow(times_.front(), true);
@@ -451,8 +461,13 @@ Mat ReferenceOrientation::world_to_camera(double seconds, Hold hold) const {
 
 Mat ReferenceOrientation::pose_at(double center_s, double normalized_row, double readout_s,
                                   Hold hold) const {
+    return pose_at64(center_s, normalized_row, readout_s, hold).as<float>();
+}
+
+Mat64 ReferenceOrientation::pose_at64(double center_s, double normalized_row, double readout_s,
+                                      Hold hold) const {
     check(normalized_row >= 0 && normalized_row <= 1 && readout_s >= 0,
           "invalid sensor row or duration");
-    return world_to_camera(center_s + (normalized_row - .5) * readout_s, hold);
+    return camera_rotation(center_s + (normalized_row - .5) * readout_s, hold).matrix64().inv();
 }
 } // namespace sisu360

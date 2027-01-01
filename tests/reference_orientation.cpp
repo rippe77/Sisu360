@@ -192,14 +192,17 @@ void corner() {
     }
 }
 
-// Simulate carried GRAV and precomposed CORI/IORI as supplied by the MAX reader.
+// Simulate an upright world, reporting down in the moving camera body.
+ReferenceMaxFrame max_frame(MotionQuaternion camera) {
+    return {camera, {}, camera.matrix64() * Vec64{0, 1, 0}};
+}
+
 void max_gravity() {
     const double tilt = 20 * degree;
-    const Vec tilted = rz(float(tilt)) * up;
-    const std::vector<MotionQuaternion> rotations(5);
-    const std::vector<Vec> carried{up, up, up, tilted, tilted};
-    const std::vector<Vec> rates{{}, {}, {}, {0, 1.22f, 0}, {0, 1.22f, 0}};
-    const ReferenceOrientation track(rotations, carried, .04, rates);
+    std::vector<ReferenceMaxFrame> frames(5, max_frame({}));
+    frames[3].down = frames[4].down = {-std::sin(tilt), std::cos(tilt), 0};
+    const std::vector<Vec64> rates{{}, {}, {}, {0, 1.22, 0}, {0, 1.22, 0}};
+    const ReferenceOrientation track(frames, 25, rates);
     // Two buckets at 25 Hz. Gyro rates affect the relative gravity confidence,
     // with an in-bounds Gaussian at the edge and no second integration.
     const double weight = std::exp(-4 - .5 / (150. * 150.));
@@ -207,16 +210,14 @@ void max_gravity() {
     const auto world = track.frame_pose(0, Hold::world);
     within(angle(world.a, rz(float(correction)).a), .00001, "MAX gyro gravity weight");
 
-    const std::vector<Vec> inverted{{0, 1, 0}};
-    const std::vector<MotionQuaternion> single{{}};
-    const ReferenceOrientation upside_down(single, inverted, .04);
-    within(angle(upside_down.camera_to_world(0) * up, inverted[0]), .00001, "MAX antipode");
+    const ReferenceMaxFrame inverted[] = {{{}, {}, {0, -1, 0}}};
+    const ReferenceOrientation upside_down(inverted, 25, {});
+    within(angle(upside_down.camera_to_world(0) * up, {0, 1, 0}), .00001, "MAX antipode");
 }
 
 void max_follow() {
     constexpr double dt = 1. / 30;
-    std::vector<MotionQuaternion> rotations;
-    std::vector<Vec> carried;
+    std::vector<ReferenceMaxFrame> frames;
     // Alternating quaternion signs, wrap, and a vertical start. At the pole the
     // camera's right axis still defines a heading. The ten-second interval
     // gives the default 1.2 s Gaussian full support in the middle.
@@ -227,11 +228,10 @@ void max_follow() {
         const double a = std::cos(half), b = std::sin(half);
         const double sign = i % 2 ? -1 : 1;
         const double c = sign * std::cos(.5 * pitch), d = sign * std::sin(.5 * pitch);
-        rotations.push_back({a * c, a * d, b * c, -b * d});
-        carried.push_back(up);
+        frames.push_back(max_frame({a * c, -a * d, -b * c, b * d}));
     }
-    const ReferenceOrientation track(rotations, carried, dt);
-    if (track.size() != rotations.size())
+    const ReferenceOrientation track(frames, 30, {});
+    if (track.size() != frames.size())
         throw std::runtime_error("MAX frame count");
     for (int i = 0; i <= 300; ++i) {
         const double time = i * dt;
@@ -246,8 +246,7 @@ void max_follow() {
 
 void fpv() {
     std::vector<MotionSample> samples;
-    std::vector<MotionQuaternion> rotations;
-    std::vector<Vec> carried;
+    std::vector<ReferenceMaxFrame> observations;
     const double frequency = 12 * std::numbers::pi, amplitude = 6 * degree;
     for (int i = 0; i <= 800; ++i) {
         const double t = i / 200.;
@@ -256,11 +255,11 @@ void fpv() {
         if (i % 8 == 0) {
             const double roll = 25 * degree + amplitude * std::sin(frequency * t);
             const double sign = i % 16 ? -1 : 1;
-            rotations.push_back({sign * std::cos(.5 * roll), 0, 0, sign * std::sin(.5 * roll)});
-            carried.push_back(up);
+            observations.push_back(max_frame({sign * std::cos(.5 * roll), 0, 0,
+                                              -sign * std::sin(.5 * roll)}));
         }
     }
-    const ReferenceOrientation x4(samples, .01), frames(rotations, carried, .04);
+    const ReferenceOrientation x4(samples, .01), frames(observations, 25, {});
     for (int i = 25; i <= 75; ++i) {
         const double t = i * .04;
         const float roll = float(25 * degree + amplitude * std::sin(frequency * t));
@@ -280,9 +279,12 @@ void invalid() {
     reject([&] { ReferenceOrientation(samples, .02); });
     samples[1].seconds = .05;
     reject([&] { ReferenceOrientation(samples, 0); });
-    const MotionQuaternion bad[] = {{0, 0, 0, 0}};
-    const Vec carried[] = {up};
-    reject([&] { ReferenceOrientation(bad, carried, .04); });
+    const ReferenceMaxFrame bad[] = {{{0, 0, 0, 0}, {}, {0, 1, 0}}};
+    reject([&] { ReferenceOrientation(bad, 25, {}); });
+    const ReferenceMaxFrame valid[] = {max_frame({})};
+    const Vec64 rates[2]{};
+    reject([&] { ReferenceOrientation(valid, 25, rates); });
+    reject([&] { ReferenceOrientation(valid, 0, {}); });
 }
 } // namespace
 

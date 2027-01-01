@@ -502,7 +502,9 @@ struct Source::Impl {
                 i.motion_step_pts = m->max_motion->ticks;
                 i.warnings.emplace_back("Experimental MAX stabilization. Sensor alignment unverified.");
                 if (!m->max_motion->gyro_weighted)
-                    i.warnings.emplace_back("No MAX gyro data. Gravity is weighted uniformly.");
+                    i.warnings.emplace_back(reference
+                        ? "No MAX gyro data. Reference stabilization assumes zero rotation rate."
+                        : "No MAX gyro data. Gravity is weighted uniformly.");
                 if (m->max_motion->frames() <
                     size_t(std::min(s->nb_frames, tracks[1].stream->nb_frames))) {
                     i.duration = m->max_motion->end_pts() * double(i.num) / i.den;

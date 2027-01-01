@@ -1,12 +1,12 @@
 #include "motion.hpp"
 #include "detail.hpp"
 #include <cstring>
-#include <numbers>
 #include <algorithm>
 #include <bit>
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <sstream>
 #include <stdexcept>
 
@@ -117,9 +117,61 @@ void timed_rows() {
     reject([&] { motion.pose_rows(data.info.start_pts + count * 1001, rows); });
     reject([&] { motion.pose_rows(std::numeric_limits<std::int64_t>::max(), rows); });
     reject([&] { motion.center(data.info.start_pts, 2); });
+    // A double-precision renderer must preserve the native float trajectory.
+    Mat64 wide[2][17];
+    for (auto hold : {Hold::world, Hold::camera_heading, Hold::fpv}) {
+        motion.pose_rows(data.info.start_pts, rows, hold);
+        motion.pose_rows(data.info.start_pts, wide, hold);
+        for (int side : {0, 1})
+            for (int row = 0; row <= 16; ++row) {
+                close(wide[side][row].c.x, rows[side][row].c.x, 0);
+                close(wide[side][row].c.z, rows[side][row].c.z, 0);
+            }
+    }
     data.info.start_pts = std::numeric_limits<std::int64_t>::max() - count * 3003;
     data.info.den = 90'000;
     close(data.read().center(data.info.start_pts + 3003, 0), .0965 + .033366 - .002);
+}
+
+void reference_rows() {
+    // Keep this turn under nine tenths of a second so the fork has no
+    // motionless second. Check the packed gyro scale before any float cast.
+    for (int code : {-32768, 32767}) {
+        TestFile data;
+        data.info.orientation = "reframe";
+        data.config.readout_ms = 30.761;
+        data.config.imu.bytes = 861 * 20;
+        for (int i = 0; i <= 860; ++i)
+            data.replace(data.config.imu.offset + 20 * i + 14, std::uint16_t(32768 + code));
+        std::istringstream input(data.bytes);
+        const auto track = X4Motion::read(input, data.config, data.info, 12);
+        Mat64 rows[2][17];
+        reject([&] { track.pose_rows(data.info.start_pts + 1, rows); });
+        reject([&] { track.pose_rows(data.info.start_pts + 12 * 1001, rows); });
+        const double half = code * (2000 * std::numbers::pi / 180 / 32768) / 2000;
+        // Exact normalized interpolation of two yaw samples in a 1 ms interval.
+        const auto yaw = [half](double t) {
+            const double n = std::floor(t * 1000), u = t * 1000 - n;
+            return 2 * (n * half + std::atan2(u * std::sin(half), 1 - u + u * std::cos(half)));
+        };
+        const double anchor = yaw(.0965);
+        for (int n : {0, 3, 5, 11}) {
+            const auto pts = data.info.start_pts + 1001 * n;
+            track.pose_rows(pts, rows);
+            for (int side : {0, 1}) {
+                const double stamp = (100000 + n * 100100 / 3 + side * 100) / 1e6;
+                const double duration = .01 + .002 * side + (n % 2 ? .004 : 0);
+                const double center = stamp + 2. / 1000 - .0005 - .5 * duration;
+                for (int row = 0; row <= 16; ++row) {
+                    const double time = center + (row / 16. - .5) * (30.761 / 1000);
+                    const double expected = anchor - yaw(time);
+                    close(rows[side][row].c.x, std::sin(expected), 2e-13);
+                    close(rows[side][row].c.z, std::cos(expected), 2e-13);
+                }
+                close(track.center(pts, side), center, 0);
+            }
+        }
+    }
 }
 
 void clock_24() {
@@ -385,6 +437,7 @@ void projection() {
 
 int main() try {
     timed_rows();
+    reference_rows();
     projection();
     shared_exposure();
     invalid_motion();

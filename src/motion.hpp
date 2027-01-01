@@ -45,11 +45,12 @@ class X4Motion {
     std::int64_t ticks() const { return static_cast<std::int64_t>(ticks_); }
     double center(std::int64_t pts, int side) const;
     void pose_rows(std::int64_t pts, Mat (&rows)[2][17], Hold hold = Hold::world) const;
+    void pose_rows(std::int64_t pts, Mat64 (&rows)[2][17], Hold hold = Hold::world) const;
 
   private:
     using Times = std::vector<std::array<double, 2>>;
     X4Motion(std::int64_t start, std::uint64_t ticks, double readout, bool shared, Times centers,
-             std::span<const MotionSample> samples, bool reference);
+             OrientationSolver track);
     std::int64_t start_;
     std::uint64_t ticks_;
     double readout_;

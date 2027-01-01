@@ -516,6 +516,72 @@ def test_unoriented_tail(tmp_path, strips, change):
         assert source.next() is None
 
 
+@pytest.mark.parametrize("pulse", [1119, 1120])
+def test_reference_gyro_boundary(tmp_path, strips, pulse):
+    # At picture 35 the fork samples 35 / 25, strictly before 1120 * (1 / 800).
+    # Multiplying by the frame period instead would accept row 1120.
+    frames = 36
+    matrix = np.array([[.6, -.8, 0], [.8, .6, 0], [0, 0, 1]], dtype=">f4")
+    gyro = np.zeros((frames * 32, 3), dtype=">i2")
+    gyro[pulse] = (3001, -174, 681)
+    accel = np.zeros((frames * 8, 3), dtype=">i2")
+    accel[:, 1] = -9807
+
+    def stream(key, samples):
+        raw = key in (b"GYRO", b"ACCL")
+        timestamp = 1010000 if raw else 1000000
+        body = field(b"STMP", b"J", struct.pack(">Q", timestamp), 8)
+        body += field(b"TSMP", b"L", struct.pack(">I", len(samples)), 4)
+        if key != b"SHUT":
+            body += field(b"SCAL", b"s", struct.pack(">h", 1000 if raw else 10000), 2)
+        if raw:
+            body += field(b"MTRX", b"f", matrix.tobytes(), 36)
+        data = samples.tobytes()
+        body += field(key, b"f" if key == b"SHUT" else b"s", data, len(data) // len(samples))
+        return field(b"STRM", b"\0", body)
+
+    # Roll already present in the image must not change the gravity weights.
+    cori = np.array([[10000, 0, 0, 0]] * frames, dtype=">i2")
+    iori = np.array([[9962, 0, 0, 872]] * frames, dtype=">i2")
+    gravity = np.array([[0, 10000, 0]] * frames, dtype=">i2")
+    gravity[-3:] = (0, 9397, 3420)
+    cori[-1] = (0, 0, 10000, 0)
+    gravity[-1, 2] *= -1
+    packet = field(b"DVNM", b"c", b"GoPro Max")
+    for key, rows in [(b"CORI", cori), (b"IORI", iori), (b"GRAV", gravity),
+                      (b"SHUT", np.full(frames, .004, dtype=">f4")),
+                      (b"GYRO", gyro), (b"ACCL", accel)]:
+        packet += stream(key, rows)
+    data = tmp_path / "gyro.bin"
+    data.write_bytes(field(b"DEVC", b"\0", packet))
+    path = tmp_path / "boundary.360"
+    ffmpeg("-stream_loop", str(frames // 2 - 1), "-i", strips[0],
+           "-stream_loop", str(frames - 1), "-i", strips[1],
+           "-f", "data", "-raw_packet_size", str(data.stat().st_size), "-i", data,
+           "-map", "0:v", "-map", "1:v", "-map", "2:0", "-c", "copy", "-tag:d", "gpmd",
+           "-bsf:d", f"setts=pts=0:dts=0:duration={frames*3600}",
+           "-metadata:s:v", "handler_name=GoPro H.265", "-video_track_timescale", "90000",
+           "-movflags", "write_colr", "-f", "mov", path)
+
+    # Fourteen in-bounds gravity buckets, only the last is tilted. A pulse
+    # at row 1119 contributes one third of its rate to that bucket.
+    weights = np.exp(-.5 * (np.arange(14) / 150) ** 2)
+    if pulse == 1119:
+        rate = matrix.astype(float) @ (gyro[pulse].astype(float) / 1000)
+        weights[-1] *= np.exp(-np.dot(rate, rate) / (3 * .61)**2)
+    y, z = np.array([9397, 3420]) / np.hypot(9397, 3420)
+    pitch = np.arctan2(weights[-1] * z, weights[:-1].sum() + weights[-1] * y)
+    roll = 2 * np.arctan2(872, 9962)
+    cp, sp, cr, sr = np.cos(pitch), np.sin(pitch), np.cos(roll), np.sin(roll)
+    expected = np.array([[cr, -sr, 0], [sr, cr, 0], [0, 0, 1]]) @ np.array(
+        [[1, 0, 0], [0, cp, -sp], [0, sp, cp]])
+    with s.open(path, motion=True, orientation="reframe") as source:
+        view = s.View(1, 1, stabilization="world", interpolation="reframe")
+        actual = source.next()._poses(view)
+        np.testing.assert_allclose(actual, np.broadcast_to(expected, actual.shape),
+                                   rtol=0, atol=2e-13)
+
+
 @pytest.mark.parametrize("change", ["gyro-still", "gyro-burst", "gyro-busy"])
 def test_gyro_weights_gravity(tmp_path, strips, change):
     path = moving_chart(tmp_path, strips, change)

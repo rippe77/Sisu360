@@ -5,6 +5,7 @@
 #include <bit>
 #include <cstring>
 #include <istream>
+#include <numbers>
 #include <stdexcept>
 #include <utility>
 
@@ -91,9 +92,17 @@ void each_sample(std::istream& file, MotionRecord record, F consume) {
     }
 }
 
-Vec axes(const char* src, float unit) {
+template <typename T> Vector3<T> axes(const char* src, T unit) {
+    // Signed 16-bit integers and the axis permutation are exact even in float.
+    // Widen before applying the reference's non-binary gyro unit.
     const auto axis = [](const char* p) { return float(little_endian<std::uint16_t>(p)) - 32768; };
-    return x4_camera_axes({axis(src), axis(src + 2), axis(src + 4)}) * unit;
+    return x4_camera_axes({axis(src), axis(src + 2), axis(src + 4)}).as<T>() * unit;
+}
+
+double reference_center(std::uint64_t stamp, std::uint64_t origin, const MotionInput& m,
+                        double duration) {
+    const double us = stamp >= origin ? double(stamp - origin) : -double(origin - stamp);
+    return us / 1e6 + m.delay_ms / 1000 - m.lag_s - duration * .5;
 }
 } // namespace
 
@@ -105,13 +114,19 @@ X4Motion X4Motion::read(std::istream& file, const MotionInput& m, const Info& in
     validate(m, frames, period);
     const float gyro_unit = float(m.dps) * rad / 32768;
     const float force_unit = float(m.g) / 32768;
-    const double readout = m.readout_ms * .001;
+    const double gyro_unit64 = double(m.dps) * std::numbers::pi / 180 / 32768;
+    const double force_unit64 = double(m.g) / 32768;
+    const double readout = reference ? m.readout_ms / 1000 : m.readout_ms * .001;
     std::vector<MotionSample> samples;
-    samples.reserve(m.imu.bytes / imu_stride);
+    std::vector<ReferenceMotionSample> precise;
+    if (reference)
+        precise.reserve(m.imu.bytes / imu_stride);
+    else
+        samples.reserve(m.imu.bytes / imu_stride);
     std::uint64_t origin = 0, previous = 0;
     each_sample<imu_stride>(file, m.imu, [&](const char* p) {
         const auto stamp = little_endian<std::uint64_t>(p);
-        if (samples.empty())
+        if (samples.empty() && precise.empty())
             origin = stamp;
         else
             check(stamp > previous && stamp - previous < 50'000, "invalid IMU timestamp");
@@ -122,8 +137,12 @@ X4Motion X4Motion::read(std::istream& file, const MotionInput& m, const Info& in
         const double seconds = reference ? elapsed / 1e6 : elapsed * 1e-6;
         // Bound the solver's time-domain buffers independently of the IMU byte count.
         check(seconds <= double(frames) * period + 60, "excessive IMU duration");
-        samples.push_back({seconds, axes(p + 14, gyro_unit), axes(p + 8, force_unit)});
+        if (reference)
+            precise.push_back({seconds, axes(p + 14, gyro_unit64), axes(p + 8, force_unit64)});
+        else
+            samples.push_back({seconds, axes(p + 14, gyro_unit), axes(p + 8, force_unit)});
     });
+    const double last_sample = reference ? precise.back().seconds : samples.back().seconds;
 
     Times centers(static_cast<std::size_t>(frames));
     std::vector<std::uint64_t> front(m.shared_shutter() ? 0 : centers.size());
@@ -171,22 +190,26 @@ X4Motion X4Motion::read(std::istream& file, const MotionInput& m, const Info& in
             }
             const double duration = little_endian<double>(p + 8);
             check(duration > 0 && duration <= period, "invalid shutter duration");
-            const double mid = exposure_time(stamp, origin, m.delay_ms, m.lag_s, duration);
-            check(mid >= .5 * readout && mid + .5 * readout <= samples.back().seconds,
+            const double mid = reference ? reference_center(stamp, origin, m, duration)
+                                         : exposure_time(stamp, origin, m.delay_ms, m.lag_s, duration);
+            check(mid >= .5 * readout && mid + .5 * readout <= last_sample,
                   "incomplete IMU coverage");
             centers[n++][side] = mid;
         });
         check(n == centers.size(), "incomplete exposure coverage");
     }
+    const auto first = centers.front()[0];
+    auto track = reference
+                     ? OrientationSolver(std::in_place_type<ReferenceOrientation>, precise, first)
+                     : OrientationSolver(std::in_place_type<OrientationTrack>, samples, first);
     return X4Motion(info.start_pts, ticks, readout, m.shared_shutter(), std::move(centers),
-                    samples, reference);
+                    std::move(track));
 }
 
 X4Motion::X4Motion(std::int64_t start, std::uint64_t ticks, double readout, bool shared,
-                   Times centers, std::span<const MotionSample> samples, bool reference)
+                   Times centers, OrientationSolver track)
     : start_(start), ticks_(ticks), readout_(readout), shared_(shared),
-      centers_(std::move(centers)),
-      track_(make_orientation(reference, samples, centers_.front()[0])) {}
+      centers_(std::move(centers)), track_(std::move(track)) {}
 
 double X4Motion::center(std::int64_t pts, int side) const {
     check(side == 0 || side == 1, "invalid lens index");
@@ -204,5 +227,21 @@ void X4Motion::pose_rows(std::int64_t pts, Mat (&rows)[2][17], Hold hold) const 
                 rows[side][row] = track.pose_at(mid, row / 16., readout_, hold);
         }
     }, track_);
+}
+
+void X4Motion::pose_rows(std::int64_t pts, Mat64 (&rows)[2][17], Hold hold) const {
+    if (const auto* port = std::get_if<ReferenceOrientation>(&track_)) {
+        for (int side = 0; side < 2; ++side) {
+            const double mid = center(pts, side);
+            for (int row = 0; row <= 16; ++row)
+                rows[side][row] = port->pose_at64(mid, row / 16., readout_, hold);
+        }
+        return;
+    }
+    Mat native[2][17];
+    pose_rows(pts, native, hold);
+    for (int side = 0; side < 2; ++side)
+        for (int row = 0; row <= 16; ++row)
+            rows[side][row] = native[side][row].as<double>();
 }
 } // namespace sisu360
