@@ -149,7 +149,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", required=True, help="plain pinned reframe360 executable")
     parser.add_argument("--reference-decoder", choices=("software", "nvdec"), default="software")
-    parser.add_argument("--backend", choices=("cpu", "cuda"), default="cpu")
+    parser.add_argument("--backend", choices=("cpu", "nvdec", "cuda"), default="cpu")
     parser.add_argument("--original", action="store_true", help="time a 2160p original-only export")
     parser.add_argument("--bgr-pipe", action="store_true", help="feed Sisu360 BGR16 to FFmpeg directly")
     parser.add_argument("--stage-timing", action="store_true", help="measure stages inside each draw")

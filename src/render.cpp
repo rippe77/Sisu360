@@ -526,7 +526,8 @@ reference::Exposure::Exposure(const View& view, size_t samples, void* output, si
     validate_target(view, output, pitch, bytes);
 }
 
-void reference::Exposure::add(const Frame& frame, std::span<const View> views) {
+void reference::Exposure::add(const Frame& frame, std::span<const View> views,
+                              [[maybe_unused]] GpuProfile* profile) {
     require(!views.empty() && views.size() <= total_ - count_, "invalid exposure sample count");
     const auto& data = FrameAccess::get(frame);
     require(!source_ || source_ == data.meta, "different sources in exposure");
@@ -542,6 +543,8 @@ void reference::Exposure::add(const Frame& frame, std::span<const View> views) {
 #ifdef SISU360_CUDA
         if (device_)
             render_device(frame, views.front(), *device_);
+        else if (profile && data.pic[0]->format == AV_PIX_FMT_CUDA)
+            profile->render(frame, views.front(), output_, pitch_, bytes_);
         else
 #endif
             frame.render_into(views.front(), output_, pitch_, bytes_);

@@ -3,6 +3,7 @@
 #include "reduction.cuh"
 #include "gpu_profile.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cuda_runtime.h>
 #include <memory>
 #include <stdexcept>
@@ -308,8 +309,13 @@ void project_cuda_to_host(const Job& job, CUcontext context, CUstream input, voi
     check_cuda(cudaDeviceGetAttribute(&pools, cudaDevAttrMemoryPoolsSupported, id),
                "query stream-ordered allocation support");
     unsigned* device;
+    using Clock = std::chrono::steady_clock;
+    const auto allocation_start = profile ? Clock::now() : Clock::time_point{};
     check_cuda(pools ? cudaMallocAsync(&device, bytes, input) : cudaMalloc(&device, bytes),
                "allocate projected image");
+    if (profile)
+        profile->allocation_ms +=
+            std::chrono::duration<double, std::milli>(Clock::now() - allocation_start).count();
     auto release = [input, pools](void* p) {
         if (pools)
             cudaFreeAsync(p, input);
@@ -347,6 +353,7 @@ void project_cuda_to_host(const Job& job, CUcontext context, CUstream input, voi
     check_cuda(cudaEventSynchronize(times.kernel.handle), "wait for download event");
     profile->output_ms += times.kernel.since(times.start);
     profile->output_bytes += row * job.height;
+    ++profile->views;
     profile->workspace_peak_bytes = std::max<uint64_t>(profile->workspace_peak_bytes, bytes);
     if (pools) {
         cudaMemPool_t pool;

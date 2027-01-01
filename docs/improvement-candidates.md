@@ -108,11 +108,12 @@ projects four corners per block. Adjacent blocks project shared grid
 corners separately. The per-pixel interpolation also repeats the fork's
 ordered additions to preserve its rounding.
 
-Measure kernel execution, workspace and copies separately first. If
-corner calculation dominates the kernel, compare a shared corner grid
-or a block that covers adjacent cells. Validate RGB48 and BGR8 before
-encoding and keep the reference's float accumulation order. Measure
-working set and latency at both preview and native export sizes.
+The [CUDA events](validation.md#cuda-kernel-and-delivery-within-an-exposure)
+place 1.895 s of 2.003 s in the kernel. A block covering two horizontal
+cells can compute six shared corners in place of eight. Compare kernel
+time, working set and latency at preview and native export sizes.
+Validate RGB48 and BGR8 before encoding and keep the reference's float
+accumulation order.
 
 ## MP4 movie clock precision
 

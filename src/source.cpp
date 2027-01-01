@@ -1053,7 +1053,7 @@ struct Shot::Impl {
                 if (observe)
                     observe(frame, views);
                 const StageTimer drawing(timing ? &timing->exposure_s : nullptr);
-                exposure.add(frame, views);
+                exposure.add(frame, views, timing ? &timing->gpu : nullptr);
             }
         } catch (...) {
             reset();

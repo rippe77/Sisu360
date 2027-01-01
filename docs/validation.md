@@ -1975,6 +1975,25 @@ fork at 2160p and 0.99 s against 1.08 s for the LRV preview. System
 CPU use ranged from 26% to 40%. Use timings from the same paired runs
 when comparing performance under changing host load.
 
+### CUDA kernel and delivery within an exposure
+
+The same single-sample shots were timed with CUDA events. Three
+original-only pairs and two LRV pairs matched the NVDEC fork on decoded
+pixels and PTS. The values below are medians across the paired runs.
+
+| Output | Exposure | CUDA kernel | Host allocation call | Output copy stage |
+|---|---:|---:|---:|---:|
+| 2160p, 8 frames | 2.003 s | 1.895 s | 0.0015 s | 0.082 s |
+| 960 × 540, 24 frames | 0.411 s | 0.353 s | 0.0050 s | 0.019 s |
+
+The output events include pageable staging and submission time. At
+2160p the kernel accounted for about 95% of the exposure stage, with
+398,131,200 bytes delivered to the host. End-to-end medians were 3.15 s
+for Sisu360 CUDA and 2.74 s for the NVDEC fork. In two further exact
+2160p pairs with Sisu360 NVDEC decode and CPU projection, the medians
+were 3.26 s for Sisu360 and 2.76 s for the fork. Sisu360 spent 0.41 s
+in decode and 1.81 s in exposure on that path.
+
 ### MAX reference sensor validation
 
 The reference path now requires the raw gyro and accelerometer channels

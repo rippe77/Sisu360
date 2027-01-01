@@ -1,4 +1,5 @@
 #pragma once
+#include "gpu_profile.hpp"
 #include "sisu360/sisu360.hpp"
 #include <span>
 #include <functional>
@@ -14,6 +15,7 @@ struct ShotAccess {
     };
     struct StageTimes {
         double decode_s = 0, reduction_s = 0, seam_gather_s = 0, seam_solve_s = 0, exposure_s = 0;
+        GpuProfile gpu;
     };
     using Observer = std::function<void(const Frame&, std::span<const View>)>;
     static void render(Shot&, int, void*, size_t stride, size_t bytes, const Observer&,

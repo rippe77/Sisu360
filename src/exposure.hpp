@@ -8,6 +8,7 @@
 
 namespace sisu360 {
 struct DeviceTarget;
+struct GpuProfile;
 struct Metadata;
 
 #ifdef SISU360_CUDA
@@ -27,7 +28,7 @@ class Exposure {
   public:
     Exposure(const View& view, size_t samples, void* output, size_t pitch, size_t bytes,
              const DeviceTarget* device = nullptr);
-    void add(const Frame&, std::span<const View>);
+    void add(const Frame&, std::span<const View>, GpuProfile* = nullptr);
 
   private:
     View format_;

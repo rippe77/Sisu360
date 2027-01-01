@@ -94,8 +94,10 @@ workload. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] [Split draw time](../../validation.md#timed-stages-within-a-reference-draw)
      into decode, X4 reduction, seam estimation and exposure. Exposure
      accounted for about 90% of the 2160p CUDA draw.
-   - [ ] Measure CUDA exposure kernel time, workspace allocation and copy
-     time on the same shots before changing scheduling or arithmetic.
+   - [x] [Separate CUDA kernel and delivery time](../../validation.md#cuda-kernel-and-delivery-within-an-exposure).
+     The kernel accounted for about 95% of 2160p exposure time.
+   - [ ] Test sharing corners between adjacent X4 CUDA cells. Keep the
+     interpolation order and compare exact output and kernel time.
 4. [ ] **Fix isolated correctness issues with regressions.** Preserve a
    second lens failure even when the first reaches EOF. Keep exact PTS
    and the documented recovery contract. Make automatic decoder selection

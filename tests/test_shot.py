@@ -109,6 +109,12 @@ def test_short_forward_retime_decodes_one_gop_once(tmp_path, strips, backend):
             sample, = shot.samples(i)
             actual, timing = shot._render_timed(i)
             assert timing["decode_s"] > 0
+            if backend == "cuda":
+                assert timing["cuda_views"] == 1
+                assert timing["cuda_kernel_s"] > 0
+                assert timing["cuda_output_bytes"] == actual.nbytes
+            else:
+                assert timing["cuda_views"] == timing["cuda_output_bytes"] == 0
             assert shot._decoder_counts() == {
                 "seeks": 2, "decoded": 2 * (index + 1), "seam_updates": 0,
             }

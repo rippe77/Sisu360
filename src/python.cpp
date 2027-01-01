@@ -134,11 +134,18 @@ class PythonShot {
             std::lock_guard lock(mutex);
             detail::ShotAccess::render(shot, index, target..., {}, &timing);
         });
-        return py::make_tuple(image, py::dict("decode_s"_a = timing.decode_s,
-                             "reduction_s"_a = timing.reduction_s,
-                             "seam_gather_s"_a = timing.seam_gather_s,
-                             "seam_solve_s"_a = timing.seam_solve_s,
-                             "exposure_s"_a = timing.exposure_s));
+        const auto& gpu = timing.gpu;
+        return py::make_tuple(
+            image, py::dict("decode_s"_a = timing.decode_s, "reduction_s"_a = timing.reduction_s,
+                            "seam_gather_s"_a = timing.seam_gather_s,
+                            "seam_solve_s"_a = timing.seam_solve_s,
+                            "exposure_s"_a = timing.exposure_s, "cuda_views"_a = gpu.views,
+                            "cuda_allocation_s"_a = gpu.allocation_ms / 1000.,
+                            "cuda_optics_s"_a = gpu.optics_ms / 1000.,
+                            "cuda_kernel_s"_a = gpu.kernel_ms / 1000.,
+                            "cuda_status_s"_a = gpu.lens_flag_ms / 1000.,
+                            "cuda_output_s"_a = gpu.output_ms / 1000.,
+                            "cuda_output_bytes"_a = gpu.output_bytes));
     }
 
     py::tuple verify(int index, const std::vector<std::string>& digests) {
