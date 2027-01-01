@@ -2,6 +2,8 @@
 
 Set SISU360_ORIGINAL and optionally SISU360_PROXY, then run e.g.
   python examples/imu_drift.py --lens bare --frames 41 --stride 6
+Compare solvers with --orientation native and --orientation reframe.
+Hold --seam and --interpolation fixed between runs on the same input.
 
 Use a static scene with distant detail around the camera. Four simultaneous
 90 degree pinhole views are matched from pixels alone. Positive yaw means the
@@ -176,15 +178,16 @@ def measure(frames):
 
 def samples(source, args):
     import sisu360 as s
-    views = [s.View(WIDTH, HEIGHT, yaw=yaw, fov=90, stabilization="world") for yaw in YAWS]
+    views = [s.View(WIDTH, HEIGHT, yaw=yaw, fov=90, stabilization="world",
+                    interpolation=args.interpolation) for yaw in YAWS]
     info = source.info
     origin = info.start_pts if args.start_pts is None else args.start_pts
-    ticks = info.den / (info.num * info.fps)
-    if not info.imu or ticks < 1 or not math.isclose(ticks, round(ticks), abs_tol=1e-8):
+    ticks = info.motion_step_pts
+    if not info.imu or ticks < 1 or info.num < 1 or info.den < 1:
         raise ValueError("requires a validated motion track and integral cadence")
     for n in range(1 + (args.frames - 1) * args.stride):
         frame = source.seek_pts(origin) if n == 0 else source.next()
-        if frame is None or frame.pts != origin + n * round(ticks):
+        if frame is None or frame.pts != origin + n * ticks:
             raise ValueError("missing frame or unexpected PTS")
         if n % args.stride == 0:
             images = frame.render_views(views)
@@ -204,6 +207,10 @@ def main():
     parser.add_argument("--lens", choices=("bare",))
     parser.add_argument("--backend", choices=("cpu", "nvdec", "cuda"), default="cpu")
     parser.add_argument("--proxy", action="store_true")
+    parser.add_argument("--orientation", choices=("native", "reframe"), default="native")
+    parser.add_argument("--seam", choices=("fixed", "reframe"), default="fixed")
+    parser.add_argument("--interpolation", choices=("bilinear", "cubic", "bilinear_2x2", "reframe"),
+                        default="bilinear")
     parser.add_argument("--frames", type=int, default=21, help="number of sampled frames")
     parser.add_argument("--stride", type=int, default=3, help="native frames per sample interval")
     parser.add_argument("--start-pts", type=int)
@@ -214,12 +221,14 @@ def main():
         import sisu360 as s
         cv2.setNumThreads(1)
         with s.open(local_file("SISU360_ORIGINAL"), backend=args.backend, motion=True,
-                    lens=args.lens or "auto",
+                    lens=args.lens or "auto", orientation=args.orientation, seam=args.seam,
                     proxy=local_file("SISU360_PROXY") if args.proxy else "") as source:
             if source.info.layout == "insta" and not args.lens:
                 parser.error("explicit verified lens required")
             result = measure(samples(source, args))
-            result.update(backend=source.info.backend, proxy=source.info.proxy, stride=args.stride)
+            result.update(backend=source.info.backend, proxy=source.info.proxy, stride=args.stride,
+                          orientation=source.info.orientation, seam=source.info.seam,
+                          interpolation=args.interpolation, pixel_revision=s.pixel_revision)
         print(json.dumps(result, allow_nan=False))
     except (KeyError, OSError, ImportError, RuntimeError, ValueError, cv2.error, np.linalg.LinAlgError):
         parser.exit(2, "Motion diagnostic failed. Check local files, timing and requested range.\n")

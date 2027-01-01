@@ -241,6 +241,12 @@ follow the [local comparison procedure](tests/reference/reframe360-9695556.md#co
 
 Use `python examples/imu_drift.py --lens bare --frames 21 --stride 6` on a local stationary scene with distant features to estimate residual motion. Set `SISU360_ORIGINAL` and optionally `SISU360_PROXY` with `--proxy`. OpenCV and NumPy are required. The report measures rotation relative to the first render. Inspect the accepted fraction and endpoint agreement before interpreting it.
 
+To compare the two solvers on X4, keep `--seam reframe --interpolation reframe`
+fixed and repeat the same window with `--orientation native` and
+`--orientation reframe`. Use the same timestamp, stride and backend.
+For original MAX, set `SISU360_ORIGINAL` to the MAX file and omit
+`--seam` and `--lens`. A gap in accepted tracks invalidates net rotation.
+
 ### Measuring X4 seam alignment
 
 To reproduce the synthetic chart from a checkout, install the CPU package and run

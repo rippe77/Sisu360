@@ -1,11 +1,14 @@
 """Known synthetic translations and rotations. All imagery stays in memory."""
 
 import importlib.util
+from contextlib import nullcontext
+import json
 import math
 import os
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -97,3 +100,41 @@ def test_no_path_in_errors():
                             capture_output=True, timeout=30)
     assert result.returncode == 2 and not result.stdout
     assert "private_absent" not in result.stderr
+
+
+def test_paired_solver_selection(monkeypatch, capsys, tmp_path):
+    info = SimpleNamespace(layout="insta", backend="cpu", proxy=False, imu=True,
+                           orientation="reframe", seam="reframe", motion_step_pts=1001,
+                           num=1, den=30000, start_pts=100)
+    calls = []
+
+    def render(views):
+        calls.append(views)
+        return [np.zeros((drift.HEIGHT, drift.WIDTH, 3), np.uint8) for _ in views]
+
+    frames = iter([SimpleNamespace(pts=100 + i*1001, render_views=render) for i in range(4)])
+    source = SimpleNamespace(info=info, seek_pts=lambda pts: next(frames), next=lambda: next(frames))
+
+    def opened(path, **kwargs):
+        assert kwargs["orientation"] == kwargs["seam"] == "reframe"
+        assert kwargs["motion"] and kwargs["lens"] == "bare"
+        return nullcontext(source)
+
+    fake = tmp_path / "synthetic.insv"
+    fake.touch()
+    monkeypatch.setenv("SISU360_ORIGINAL", str(fake))
+    monkeypatch.setattr("sisu360.open", opened)
+    monkeypatch.setattr("sisu360.View", lambda *args, **kwargs: kwargs)
+    monkeypatch.setattr(sys, "argv", [str(script), "--lens", "bare", "--frames", "2",
+                                     "--stride", "3", "--orientation", "reframe",
+                                     "--seam", "reframe", "--interpolation", "reframe"])
+    drift.main()
+    result = json.loads(capsys.readouterr().out)
+    assert result["duration_s"] == pytest.approx(.1001)
+    assert result["orientation"] == result["seam"] == result["interpolation"] == "reframe"
+    assert result["coverage"] == 0 and result["net"] is None
+    assert len(calls) == 2
+    for views in calls:
+        assert tuple(v["yaw"] for v in views) == drift.YAWS
+        assert all(v["interpolation"] == "reframe" and v["stabilization"] == "world"
+                   for v in views)

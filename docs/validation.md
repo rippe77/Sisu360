@@ -1265,3 +1265,20 @@ The port also classifies two seconds of perfectly uniform gyro yaw as evidence f
 A separate test fed the same 60,001 timestamps and C++ float vectors to the unmodified Blood `OrientationTrack.solve` at `9695556`. With .2 rad amplitude, .1 rad/s yaw frequency and bias (−.004, +.004, −.004) rad/s, the 300 s clean forward p95 and maximum were 33.32966° and 35.26623°. With zero bias, the maximum was .00023°. With world-periodic acceleration the corresponding p95 and maximum were 164.44251° and 179.08362° with bias, and 153.28144° and 165.63292° with zero bias. The fork reproduces the large error on the same samples. These adversarial synthetic results do not describe the prevalence of drift in camera footage.
 
 An [independent double-precision Blood generator](../tests/reference/reframe360-9695556.md#reproduce-the-long-orientation-controls) reproduced the worst forward error to .0001°. No full second qualified as stationary in either bias pass. With periodic acceleration, the fitted body Y bias was −.00940434 rad/s for a true +.004 and −.00995566 for a true zero. For clean samples with the same biases the final estimates were +.00189745 and approximately zero. In this example the gravity fit interprets periodic acceleration as constant gyro error even with a perfect gyro. This is separate from the stationary-rate problem.
+
+#### Sequence and image checks
+
+The [manual matrix on `0b0212e`](https://github.com/rippe77/Sisu360/actions/runs/53145354967) passed Windows MSVC and clang-cl and Debian GCC and Clang, including installed C++ consumers and Python wheels, Linux sanitizer tests and CUDA compilation with both primary compilers. GPU runtime was skipped on CI. The corresponding Windows release builds passed six CPU and nine CUDA CTests locally. The installed CPU wheel passed 383 tests with 25 optional skips. The selected CUDA suite passed 72 with one optional skip. The camera checks below used Windows NVDEC and CUDA hardware locally.
+
+Complete X4 traces used the same conditions as above and the ported solver at pixel revision 5. Take B (24 fps) used `camera_heading`, C (30000/1001) used `world`. The start, middle and last pictures were included in each sequence. All 67,920 seam records per backend matched across the 566 original and LRV frames. Maximum angular difference was .0000045°. Nearest-rank channel p95 was one code in 16 bits for every run. Results in the table are in 8-bit channel units before encoding.
+
+| Input | Frames | CPU MAE | CUDA MAE | CPU maximum | CUDA maximum |
+|---|---:|---:|---:|---:|---:|
+| B original | 211 | .001098 | .001064 | .167 | .167 |
+| B LRV | 211 | .000684 | .000670 | .066 | .066 |
+| C original | 72 | .001055 | .001033 | .187 | .167 |
+| C LRV | 72 | .000479 | .000471 | .089 | .078 |
+
+The [independent image check](../examples/imu_drift.py) used four 480 × 320 pinholes with 90° FOV, `world`, CUDA, the reference seam and cell sampling. Compare the native and ported solvers on the same first 21 samples at stride 3. Of 20 consecutive pairs per run, take A produced no reliable fits on either original or LRV. Take B gave 18/18 accepted pairs on the original (native/port) and 17/18 on the LRV. Take C gave 16/16 and 17/17 respectively. No full sequence supported a cumulative measurement at this stride.
+
+Repeating at stride 1 on B's original gave 20 accepted pairs for both solvers. Over 20 frame intervals the estimated net yaw was .807°/.810° and tilt .169°/.177°. At the same cadence in a later B proxy window both solvers also accepted 20 pairs, giving yaw .884°/.914° and tilt .184°/.174°. The direct endpoint checks lacked support. Scene motion, parallax and imperfect tracks remain possible. These short relative estimates establish neither absolute accuracy nor a preferred solver.
