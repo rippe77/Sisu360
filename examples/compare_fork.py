@@ -176,8 +176,25 @@ def check_trace(args, info, folder, aims, *, chart_interval=None):
             require(np.allclose(sensor, float(frame * interval), atol=1e-9, rtol=0)
                     and 0 < exposure[0] == exposure[1] <= 1, "invalid MAX clock or exposure")
             require(readout == 0 and np.all(poses == poses[0]), "invalid MAX centre pose")
-        rows.append((info.start_pts + frame * step, rgb, poses, bins))
+        timing = None
+        if dual and chart_interval is None:
+            timing = dict(sensor_s=sensor, exposure_s=exposure, readout_s=readout)
+        rows.append((info.start_pts + frame * step, rgb, poses, bins, timing))
     return rows
+
+
+def check_x4_timing(frame, index, timing):
+    require(callable(getattr(frame, "_sensor_times", None)), "installed wheel lacks X4 sensor timing")
+    actual = frame._sensor_times()
+    require(type(actual["source_frame"]) is int and actual["source_frame"] == index,
+            "X4 sensor index mismatch")
+    # Both traces count from the first IMU sample, even for later shots.
+    # Keep an absolute tolerance below the camera's microsecond timestamp tick.
+    for field, expected in timing.items():
+        value = numeric(actual[field], expected.shape)
+        require(np.all(expected > 0) and np.all(value > 0)
+                and np.allclose(value, expected, atol=1e-9, rtol=0),
+                f"X4 {field} mismatch at source frame {index}")
 
 
 def summary(histogram):
@@ -532,10 +549,14 @@ def compare_sequence(args, src, folder, aims, *, chart_interval=None, observe=No
     info = src.info
     rows = check_trace(args, info, folder, aims, chart_interval=chart_interval)
     digests = source_digests(folder, len(rows)) if getattr(args, "check_source", False) else []
-    for i, (pts, rgb, poses, bins) in enumerate(rows):
+    checked_times = 0
+    for i, (pts, rgb, poses, bins, timing) in enumerate(rows):
         frame = src.seek_pts(pts) if i == 0 and args.start_frame else src.next()
         require(frame is not None and frame.pts == pts and frame.time_base == (info.num, info.den),
                 "source PTS mismatch or premature EOF")
+        if timing is not None:
+            check_x4_timing(frame, args.start_frame + i, timing)
+            checked_times += 1
         if digests:
             require(frame._matches_source(digests[i]), f"decoded source mismatch at output {i}")
         aim = aims[i]
@@ -582,7 +603,7 @@ def compare_sequence(args, src, folder, aims, *, chart_interval=None, observe=No
         history = "source" if info.seam_reset_pts is None else "shot"
     return dict(version=s.__version__, pixel_revision=s.pixel_revision, frames=len(frames),
                 capture="live" if getattr(args, "diagnostic", None) else "saved",
-                verified_inputs=len(digests),
+                verified_inputs=len(digests), verified_x4_timings=checked_times,
                 diagnostic_downloads=len(digests)*info.tracks if digests and args.backend == "cuda" else 0,
                 seam_history=history, pixels=pixels, bgr8=bgr8_report,
                 layout=args.layout, proxy=args.proxy, start_frame=args.start_frame,

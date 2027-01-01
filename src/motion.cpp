@@ -144,13 +144,13 @@ X4Motion X4Motion::read(std::istream& file, const MotionInput& m, const Info& in
     });
     const double last_sample = reference ? precise.back().seconds : samples.back().seconds;
 
-    Times centers(static_cast<std::size_t>(frames));
-    std::vector<std::uint64_t> front(m.shared_shutter() ? 0 : centers.size());
+    Times times(static_cast<std::size_t>(frames));
+    std::vector<std::uint64_t> front(m.shared_shutter() ? 0 : times.size());
     for (int side = 0; side < 2; ++side) {
         if (side == 1 && m.shared_shutter()) {
             // Some X4 trailers have only type 4. Use the reference renderer's
             // common clock hypothesis only when type 12 is entirely absent.
-            for (auto& pair : centers)
+            for (auto& pair : times)
                 pair[1] = pair[0];
             break;
         }
@@ -167,7 +167,7 @@ X4Motion X4Motion::read(std::istream& file, const MotionInput& m, const Info& in
                 check(stamp > last && std::abs(double(stamp - last) - 1e6 * period) <= tolerance_us,
                       "irregular exposure cadence");
             last = stamp;
-            if (n == centers.size())
+            if (n == times.size())
                 return; // Sensor post-roll is outside the video timeline.
             if (n == 0)
                 first = stamp;
@@ -194,29 +194,39 @@ X4Motion X4Motion::read(std::istream& file, const MotionInput& m, const Info& in
                                          : exposure_time(stamp, origin, m.delay_ms, m.lag_s, duration);
             check(mid >= .5 * readout && mid + .5 * readout <= last_sample,
                   "incomplete IMU coverage");
-            centers[n++][side] = mid;
+            times[n++][side] = {mid, duration};
         });
-        check(n == centers.size(), "incomplete exposure coverage");
+        check(n == times.size(), "incomplete exposure coverage");
     }
-    const auto first = centers.front()[0];
+    const auto first = times.front()[0].center;
     auto track = reference
                      ? OrientationSolver(std::in_place_type<ReferenceOrientation>, precise, first)
                      : OrientationSolver(std::in_place_type<OrientationTrack>, samples, first);
-    return X4Motion(info.start_pts, ticks, readout, m.shared_shutter(), std::move(centers),
+    return X4Motion(info.start_pts, ticks, readout, m.shared_shutter(), std::move(times),
                     std::move(track));
 }
 
 X4Motion::X4Motion(std::int64_t start, std::uint64_t ticks, double readout, bool shared,
-                   Times centers, OrientationSolver track)
+                   Times times, OrientationSolver track)
     : start_(start), ticks_(ticks), readout_(readout), shared_(shared),
-      centers_(std::move(centers)), track_(std::move(track)) {}
+      times_(std::move(times)), track_(std::move(track)) {}
+
+std::size_t X4Motion::index(std::int64_t pts) const {
+    const auto delta = std::uint64_t(pts) - std::uint64_t(start_);
+    check(pts >= start_ && delta % ticks_ == 0 && delta / ticks_ < times_.size(),
+          "frame outside exposure clock");
+    return static_cast<std::size_t>(delta / ticks_);
+}
 
 double X4Motion::center(std::int64_t pts, int side) const {
     check(side == 0 || side == 1, "invalid lens index");
-    const auto delta = std::uint64_t(pts) - std::uint64_t(start_);
-    check(pts >= start_ && delta % ticks_ == 0 && delta / ticks_ < centers_.size(),
-          "frame outside exposure clock");
-    return centers_[delta / ticks_][side];
+    return times_[index(pts)][side].center;
+}
+
+X4Motion::Timing X4Motion::timing(std::int64_t pts) const {
+    const auto i = index(pts);
+    const auto& [front, rear] = times_[i];
+    return {i, {front.center, rear.center}, {front.duration, rear.duration}, readout_};
 }
 
 void X4Motion::pose_rows(std::int64_t pts, Mat (&rows)[2][17], Hold hold) const {

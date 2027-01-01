@@ -1438,3 +1438,11 @@ This result applies to the tested native-size, single-exposure, ungraded setting
 The Python driver encodes the installed library's output with the fork's FFmpeg ProRes 422 HQ settings. Both decoded 10-bit YUV buffers and their exact presentation clocks matched. Re-encoding the fork's own pre-encoder RGB48 reproduced those decoded frames independently. The synthetic tests also detected a changed image, a changed colour label, incorrect timing and a damaged reference replay. A one-code RGB48 perturbation disappeared after compression. Preserve the pre-encoder check.
 
 These tests do not compare container bytes, audio, every encoder, colour grading or the default virtual shutter. The driver uses temporary files and subprocesses for verification only.
+
+### X4 exposure timing
+
+The comparison now checks the index, both centres of exposure, both durations and the readout interval per X4 picture using `Frame._sensor_times()`. These are relative to the first IMU sample. The 1 ns absolute tolerance is below the timestamp resolution of the sensor. A negative control changes one clock while keeping poses and images constant. Retaining both durations costs 16 bytes per motion-enabled X4 picture. The pose calculation is unchanged.
+
+On the first 96 moving views checked with this additional diagnostic, all times matched on the 24 fps original B and its paired LRV. The test covered rectilinear, Panini and fisheye views at native decode size, 16 frames per projection per input with camera heading held. This verifies the clocks used by the fork for these pictures. It does not measure optical lag against physical motion.
+
+The [Linux compilation issue](https://github.com/rippe77/Sisu360/actions/runs/53158924051) at revision 11 was an ambiguous dependent template call when widening IMU axes. With the explicit template disambiguator, Debian 13 GCC 14.2 passed CTest, the separate CMake consumer and 169 focused installed-wheel tests with five skips. In a separate read-only test on the same host, the Linux CPU wheel at `5d7ab51` matched all 96 decoded inputs and all 96 views of the Windows reference on both bit depths. These were the six 16-frame stereographic sweeps on X4 A and B, both LRVs and MAX 1 and 2. That run preceded the added exposure timing check.

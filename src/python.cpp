@@ -8,6 +8,8 @@
 #include <pybind11/numpy.h>
 #include <pybind11/stl.h>
 #include <pybind11/stl/filesystem.h>
+#include "detail.hpp"
+#include "motion.hpp"
 #include <mutex>
 #include <utility>
 namespace py=pybind11;
@@ -153,6 +155,13 @@ PYBIND11_MODULE(_sisu360,m) {
             seam_values(frame, {bins.mutable_data(), seam_steps * 5});
             return bins;
         }, "Diagnostic copy of discrete choices, radians and P010 offsets in azimuth order.")
+        .def("_sensor_times", [](const Frame& frame) {
+            const auto& data = FrameAccess::get(frame);
+            require(data.meta->motion != nullptr, "X4 sensor timing requires motion data");
+            const auto t = data.meta->motion->timing(data.pts);
+            return py::dict("source_frame"_a = t.source_frame, "sensor_s"_a = t.sensor_s,
+                            "exposure_s"_a = t.exposure_s, "readout_s"_a = t.readout_s);
+        }, "X4 front and rear times in seconds. Sensor midpoints use the first IMU sample as zero.")
         .def("_poses", [](const Frame& frame, const View& view) {
             py::array_t<double> rotations({2, 17, 3, 3});
             pose_values(frame, view, {rotations.mutable_data(), 2 * 17 * 9});

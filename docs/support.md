@@ -31,7 +31,10 @@ reduces the largest local differences. At pixel revision 11, [identical decoded
 inputs and output codes](validation.md#reference-filtering-and-colour)
 were checked on 184 frames per backend. These are native-resolution
 decodes with one ungraded exposure per view and the same shot history.
-The same comparisons on Linux hardware remain open.
+The [Linux CPU subset](validation.md#x4-exposure-timing) includes two of
+the X4 pairs and two MAX originals compared with Windows reference traces.
+This covers the same physical host under WSL. Native Linux hardware and
+other combinations need separate evidence.
 
 ## Motion coverage
 

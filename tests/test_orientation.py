@@ -33,6 +33,8 @@ def test_requires_motion_data(tmp_path):
             frame._poses(s.View(0, 1))
         with pytest.raises(ValueError, match="motion"):
             frame._poses(s.View(31, 17, stabilization="world"))
+        with pytest.raises(ValueError, match="X4"):
+            frame._sensor_times()
 
 
 def native_video(tmp_path_factory, rate, timescale):
@@ -126,6 +128,7 @@ def check_holds(path, proxy=""):
         frame = source.seek_pts(source.info.start_pts + ticks)
         assert frame.pts == source.info.start_pts + ticks
         count = source.decoded
+        assert frame._sensor_times()["source_frame"] == 1
         images = frame.render_views(views)
         assert count == source.decoded and len(images) == 4
         warnings = source.info.warnings
@@ -172,6 +175,14 @@ def test_reference_rows(tmp_path, video, change):
             # and the second sensor's midpoint leads by 900 microseconds.
             times = (i * 100100 // 3) * 1e-6 - (i % 2)*.002 + np.arange(-8, 9)*.001
             rear = times if change == "one_table" else times - .0009
+            clock = held._sensor_times()
+            assert clock["source_frame"] == i and clock["readout_s"] == .016
+            # The first front midpoint is 100 + 2 - 0.5 - 10/2 ms from the first IMU sample.
+            np.testing.assert_allclose(clock["sensor_s"], [.0965 + times[8], .0965 + rear[8]],
+                                       atol=1e-14, rtol=0)
+            duration = .010 + (i % 2)*.004
+            second = duration if change == "one_table" else duration + .002
+            np.testing.assert_allclose(clock["exposure_s"], [duration, second], atol=1e-14, rtol=0)
             expected = 12 - 125*np.stack([times, rear])
             angle = np.degrees(np.arctan2(pose[..., 0, 2], pose[..., 2, 2]))
             np.testing.assert_allclose(angle, expected, rtol=0, atol=1e-5)
@@ -180,6 +191,9 @@ def test_reference_rows(tmp_path, video, change):
             render = held.render(view)
             assert (src.decoded, src.seam_updates) == before
     pose.fill(0)
+    assert held._sensor_times() == clock
+    clock["sensor_s"][0] = 0
+    assert held._sensor_times()["sensor_s"][0] > 0
     assert held._poses(view)[0, 0, 1, 1] == pytest.approx(1)
     np.testing.assert_array_equal(render, held.render(view))
 
@@ -241,6 +255,8 @@ def test_experimental_24_proxy(tmp_path, video24):
                 for i in (1, 2, 0):
                     a, b = original.seek_pts(i*1000), lrv.seek_pts(i*1000)
                     assert a.pts == b.pts == i*1000
+                    assert a._sensor_times() == b._sensor_times()
+                    assert b._sensor_times()["source_frame"] == i
                     for hold in HOLDS:
                         view = s.View(31, 17, yaw=-23, pitch=5, roll=-19, stabilization=hold)
                         np.testing.assert_array_equal(a._poses(view), b._poses(view))

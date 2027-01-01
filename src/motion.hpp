@@ -40,22 +40,32 @@ struct MotionInput {
 // The immutable result owns the complete trajectory, with no dependency on open streams.
 class X4Motion {
   public:
+    struct Timing {
+        std::size_t source_frame;
+        std::array<double, 2> sensor_s, exposure_s;
+        double readout_s;
+    };
     static X4Motion read(std::istream& file, const MotionInput&, const Info&, std::int64_t frames);
     bool shared_shutter() const { return shared_; }
     std::int64_t ticks() const { return static_cast<std::int64_t>(ticks_); }
+    Timing timing(std::int64_t pts) const;
     double center(std::int64_t pts, int side) const;
     void pose_rows(std::int64_t pts, Mat (&rows)[2][17], Hold hold = Hold::world) const;
     void pose_rows(std::int64_t pts, Mat64 (&rows)[2][17], Hold hold = Hold::world) const;
 
   private:
-    using Times = std::vector<std::array<double, 2>>;
-    X4Motion(std::int64_t start, std::uint64_t ticks, double readout, bool shared, Times centers,
+    struct Exposure {
+        double center, duration;
+    };
+    using Times = std::vector<std::array<Exposure, 2>>;
+    X4Motion(std::int64_t start, std::uint64_t ticks, double readout, bool shared, Times times,
              OrientationSolver track);
+    std::size_t index(std::int64_t pts) const;
     std::int64_t start_;
     std::uint64_t ticks_;
     double readout_;
     bool shared_;
-    Times centers_;
+    Times times_;
     OrientationSolver track_;
 };
 

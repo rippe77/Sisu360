@@ -19,6 +19,12 @@ YAW = np.array([[0, 0, 1], [0, 1, 0], [-1, 0, 0]], dtype=float)
 SIZE = (16, 32, 3)
 
 
+def x4_clock(index):
+    offset = (index * 100100 // 3) / 1e6
+    return dict(source_frame=index, sensor_s=[.0965 + offset, .0956 + offset],
+                exposure_s=[.010, .012], readout_s=.016)
+
+
 @pytest.fixture
 def trace(tmp_path, monkeypatch, capsys):
     for name in ("ORIGINAL", "MAX", "PROXY"):
@@ -37,12 +43,12 @@ def trace(tmp_path, monkeypatch, capsys):
         camera = dict(world_from_view=YAW.ravel().tolist(), projection="rectilinear",
                       centre_x=15.5, centre_y=7.5, focal=16 / np.tan(np.radians(25)))
         bins = [dict(choice=3, apart=0, y=0, cb=0, cr=0) for _ in range(120)]
-        rows.append(dict(output=i, source_frame=i, part=0, last_part=True, new_source=True,
+        rows.append(dict(output=i, **x4_clock(i), part=0, last_part=True, new_source=True,
                          source_rate_num=30000, source_rate_den=1001, decode_px=832,
-                         source_lens_px=832, exposure_s=[.001]*2, sensor_s=[i/30]*2,
-                         readout_s=.015, views=[camera], seam=bins,
+                         source_lens_px=832, views=[camera], seam=bins,
                          camera_from_world=pose.ravel().tolist()))
         frames.append(SimpleNamespace(pts=13 + 3003*i, time_base=(1, 90000),
+                                      _sensor_times=lambda n=i: x4_clock(n),
                                       _poses=lambda view, p=pose: p @ YAW,
                                       _seam=lambda: np.tile([3., 0, 0, 0, 0], (120, 1)),
                                       render=lambda view, image=rgb: image[..., ::-1]))
@@ -83,6 +89,7 @@ def trace(tmp_path, monkeypatch, capsys):
 
 def test_matched_rgb_poses_and_seam(trace):
     row = trace.run()
+    assert row["verified_x4_timings"] == 2 and "sensor_s" not in json.dumps(row)
     assert row["codes"] == dict(samples=3072, mean_abs=0, p95_abs=0, max_abs=0)
     assert row["pixels"] == dict(total=1024, exact=1024)
     assert row["bgr8"] is None and "export" not in row
@@ -91,6 +98,41 @@ def test_matched_rgb_poses_and_seam(trace):
     assert trace.src.options["seam"] == "reframe" and "orientation" not in trace.src.options
     assert [r["source_frame"] for r in row["per_frame"]] == [0, 1]
     assert row["interpolation"] == "reframe" and row["orientation"] is None
+
+
+@pytest.mark.parametrize("field,side", [("sensor_s", 0), ("sensor_s", 1),
+                                        ("exposure_s", 0), ("exposure_s", 1),
+                                        ("readout_s", None)])
+def test_x4_sensor_mismatch(trace, field, side):
+    if side is None:
+        trace.rows[1][field] += 1e-6
+    else:
+        trace.rows[1][field][side] += 1e-6
+    trace.run(error=f"X4 {field} mismatch")
+
+
+def test_x4_sensor_index_and_missing_diagnostic(trace):
+    trace.frames[1]._sensor_times = lambda: dict(x4_clock(1), source_frame=0)
+    trace.run(error="X4 sensor index mismatch")
+    del trace.frames[1]._sensor_times
+    trace.run(error="X4 sensor timing")
+
+
+def test_chart_without_imu_uses_only_synthetic_clock(trace, tmp_path):
+    trace.run()
+    trace.src.info.motion_step_pts = 0
+    for i, frame in enumerate(trace.frames):
+        del frame._sensor_times
+        trace.rows[i].update(sensor_s=[0, 0], exposure_s=[0, 0], readout_s=0)
+        (tmp_path / f"pose-{i}-0.json").write_text(json.dumps(trace.rows[i]), encoding="utf-8")
+    trace.src.next = iter(trace.frames).__next__
+    api = runpy.run_path(str(SCRIPT))
+    args = SimpleNamespace(layout="insta", backend="cpu", proxy=False, width=32, height=16,
+                           frames=2, start_frame=0, stabilization="camera", interpolation="reframe",
+                           yaw=90, pitch=0, roll=0, fov=50, end_view=None, projection="rectilinear")
+    report = api["compare_sequence"](args, trace.src, tmp_path, api["trajectory"](args),
+                                     chart_interval=Fraction(1001, 30000))
+    assert report["verified_x4_timings"] == 0
 
 
 def test_native_bgr8_and_exact_pixels(trace, tmp_path, monkeypatch):
@@ -232,7 +274,8 @@ def capture(trace, tmp_path, monkeypatch):
             bad_json=False, probe_error=False, delivery=False):
         trace.src.info.proxy = proxy
         for i, (row, frame) in enumerate(zip(trace.rows, trace.frames, strict=True)):
-            row["source_frame"] = start + i
+            row.update(x4_clock(start + i))
+            frame._sensor_times = lambda n=start + i: x4_clock(n)
             frame.pts = 13 + (start + i) * 3003
         selected = str(lrv if proxy else original)
         validation = dict(valid=True, recording=selected, projection="rectilinear",
@@ -502,11 +545,13 @@ def test_max_offset_has_no_adaptive_seam(trace):
     for i, (row, frame) in enumerate(zip(trace.rows, trace.frames, strict=True)):
         row.update(source_frame=i + 2, source_lens_px=1344, decode_px=1344, seam=[],
                    sensor_s=[(i + 2)*1001/30000]*2,
-                   readout_s=0, camera_from_world=np.tile(np.eye(3), (34, 1, 1)).ravel().tolist())
+                   exposure_s=[.01]*2, readout_s=0,
+                   camera_from_world=np.tile(np.eye(3), (34, 1, 1)).ravel().tolist())
         frame.pts += 6006
         frame._poses = lambda view: np.tile(YAW, (2, 17, 1, 1))
-        del frame._seam
+        del frame._seam, frame._sensor_times
     row = trace.run("--layout", "max_eac", "--start-frame", "2", "--stabilization", "world")
+    assert row["verified_x4_timings"] == 0
     assert row["seam"] is row["seam_band"] is None
     assert trace.src.path == "private_MAX" and trace.src.options["seam"] == "fixed"
     assert trace.src.options["orientation"] == "reframe"
@@ -543,7 +588,8 @@ def test_bad_trace(trace, change, error):
 
 def test_fresh_shot_and_continuous_history_control(trace):
     for i, (row, frame) in enumerate(zip(trace.rows, trace.frames, strict=True)):
-        row["source_frame"] = 4 + i
+        row.update(x4_clock(4 + i))
+        frame._sensor_times = lambda n=4 + i: x4_clock(n)
         frame.pts += 4 * 3003
     assert trace.run("--start-frame", "4")["seam_history"] == "shot"
     assert trace.src.options["seam_reset_pts"] == 13 + 4*3003
@@ -551,6 +597,9 @@ def test_fresh_shot_and_continuous_history_control(trace):
     assert "seam_reset_pts" not in trace.src.options
     trace.run("--continuous-seam", error="requires a later")
     trace.run("--start-frame", "11", error="outside motion timeline")
+    # A late shot still uses the first IMU sample as its epoch.
+    trace.rows[0]["sensor_s"] = x4_clock(0)["sensor_s"]
+    trace.run("--start-frame", "4", error="X4 sensor_s mismatch")
 
 
 def test_all_windows_need_complete_motion_coverage(trace):
