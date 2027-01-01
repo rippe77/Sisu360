@@ -1,9 +1,11 @@
-"""Synthetic arrays only. No FFmpeg, camera files or GPU are needed."""
+"""Synthetic inputs. Only the tiny ProRes control needs FFmpeg tools."""
 
 from contextlib import nullcontext
+from fractions import Fraction
 import json
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -83,7 +85,7 @@ def test_matched_rgb_poses_and_seam(trace):
     row = trace.run()
     assert row["codes"] == dict(samples=3072, mean_abs=0, p95_abs=0, max_abs=0)
     assert row["pixels"] == dict(total=1024, exact=1024)
-    assert row["bgr8"] is None
+    assert row["bgr8"] is None and "export" not in row
     assert row["seam_band"]["samples"] == 192 and row["seam_band"]["max_abs"] == 0
     assert row["worst_pose_deg"] == 0 and row["seam"]["choice"]["mismatches"] == 0
     assert trace.src.options["seam"] == "reframe" and "orientation" not in trace.src.options
@@ -224,9 +226,10 @@ def capture(trace, tmp_path, monkeypatch):
     monkeypatch.delenv("SISU360_TRACE")
     monkeypatch.setenv("FFPROBE", "private_probe")
     calls = []
+    real_run = subprocess.run
 
     def run(proxy=False, *, start=0, change=lambda facts, probe: None, error=None,
-            bad_json=False, probe_error=False):
+            bad_json=False, probe_error=False, delivery=False):
         trace.src.info.proxy = proxy
         for i, (row, frame) in enumerate(zip(trace.rows, trace.frames, strict=True)):
             row["source_frame"] = start + i
@@ -252,7 +255,13 @@ def capture(trace, tmp_path, monkeypatch):
                                    time_base="1/30000", duration_ts=2002)],
                      frames=[dict(width=32, height=16, pts=i*1001) for i in range(2)])
 
-        def command(argv, *, capture_output, timeout, input=None, env=None):
+        def command(argv, *, capture_output, timeout, input=None, env=None, **options):
+            if delivery and argv[0] != "test_cli":
+                return real_run(argv, capture_output=capture_output, timeout=timeout, input=input,
+                                env=env, **options)
+            if delivery:
+                assert Path(env["FFMPEG"]).is_absolute()
+                assert Path(env["FFMPEG"]).samefile(shutil.which("ffmpeg"))
             assert capture_output and timeout > 0
             calls.append(argv[0])
             if argv[0] == "private_probe":
@@ -281,8 +290,13 @@ def capture(trace, tmp_path, monkeypatch):
 
         monkeypatch.setattr(subprocess, "run", command)
         flags = ["--proxy"] if proxy else []
+        if delivery:
+            monkeypatch.delenv("FFPROBE")
+            flags.append("--check-export")
         calls.clear()
         report = trace.run("--diagnostic", "test_cli", "--start-frame", str(start), *flags, error=error)
+        if delivery:
+            return report
         if not error:
             assert calls == ["test_cli", "private_probe"]
             assert report["codes"]["max_abs"] == 0
@@ -291,6 +305,91 @@ def capture(trace, tmp_path, monkeypatch):
         return calls
 
     return run
+
+
+def test_export_requires_a_live_reference(trace):
+    trace.run("--check-export", error="requires --diagnostic")
+
+
+@pytest.mark.parametrize("version,err", [
+    (b"ffmpeg version 9.10", b""), (b"ffmpeg version 9.1", b"private_diagnostic")
+])
+def test_export_requires_clean_ffmpeg_91(trace, monkeypatch, tmp_path, version, err):
+    source = tmp_path / "private_original"
+    source.touch()
+    monkeypatch.setenv("SISU360_ORIGINAL", str(source))
+    monkeypatch.setenv("FFMPEG", sys.executable)
+
+    def fake_version(command, **kw):
+        assert command[1:] == ["-version"]
+        return SimpleNamespace(returncode=0, stdout=version, stderr=err)
+
+    monkeypatch.setattr(subprocess, "run", fake_version)
+    trace.run("--diagnostic", "test_cli", "--check-export",
+              error="FFmpeg version failed" if err else "requires FFmpeg 9.1")
+
+
+@pytest.mark.parametrize("proxy,colour,suffix,fault", [
+    (False, "Rec.709", ":color_primaries=bt709:color_trc=bt709", None),
+    (True, "HLG", ":color_primaries=bt2020:color_trc=arib-std-b67", "native"),
+    (False, "I-Log", "", "reference"),
+    (False, "I-Log", "", "quantized"),
+    (True, "Rec.709", "", "tag"),
+])
+def test_decoded_prores(capture, trace, tmp_path, monkeypatch, proxy, colour, suffix, fault):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg or not shutil.which("ffprobe"):
+        pytest.skip("ProRes comparison needs FFmpeg tools")
+    monkeypatch.setenv("FFMPEG", ffmpeg)
+    rgb = np.arange(2*16*32*3, dtype="<u2").reshape(2, *SIZE) * 19
+    if fault == "quantized":
+        rgb[0].fill(0)
+    for i, frame in enumerate(trace.frames):
+        rgb[i].tofile(tmp_path / f"frame-{i}.rgb48le")
+        actual = rgb[i, ..., ::-1].copy()
+        if fault == "quantized" and i == 0:
+            actual[0, 0, 0] = 1  # Lost in 10-bit quantization. RGB48 still differs.
+        if fault == "native" and i == 1:
+            actual.fill(0)
+        frame.render = lambda view, image=actual: image
+
+    def make_reference(facts, _):
+        # The instrumented fork is simulated. Both video paths use real FFmpeg.
+        facts["validation"]["recorded_colour"] = colour
+        if fault == "reference":
+            rgb[0].fill(0)
+        vf = ("scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,"
+              "setparams=colorspace=bt709:range=tv" + suffix)
+        subprocess.run([ffmpeg, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb48le",
+                        "-s", "32x16", "-r", "30000/1001", "-i", "pipe:0", "-map", "0:v:0",
+                        "-vf", vf, "-c:v", "prores_ks", "-profile:v", "3", "-vendor", "apl0",
+                        "-pix_fmt", "yuv422p10le", "-movflags", "+write_colr", "-f", "mov",
+                        facts["output_path"]], input=rgb.tobytes(), check=True, capture_output=True,
+                       timeout=30)
+
+    error = {"reference": "reference replay mismatch at output 0", "tag": "color mismatch"}.get(fault)
+    result = capture(proxy, start=10, change=make_reference, delivery=True, error=error)
+    if not error:
+        export = result["export"]
+        assert export["frames"] == export["reference_replay_exact"] == 2
+        assert export["exact"] == (1 if fault == "native" else 2)
+        assert export["first_mismatch_output"] == (1 if fault == "native" else None)
+        assert export["pixel_format"] == "yuv422p10le"
+        assert result["pixels"]["exact"] == {"native": 512, "quantized": 1023}.get(fault, 1024)
+
+
+def test_decoded_hashes_reject_partial_or_mistimed_frames(monkeypatch):
+    module = runpy.run_path(str(SCRIPT))
+    args = SimpleNamespace(width=32, height=16, frames=2)
+    digest = b"d"*64
+    header = b"#hash: SHA256\n#tb 0: 1/30000\n0,0,0,1001,2048," + digest + b"\n"
+    last = b"0,1001,1001,1001,2048," + digest
+    for bad in (b"", last[:-1], last.replace(b"1001", b"1002"), last.replace(b"2048", b"1024")):
+        result = SimpleNamespace(returncode=0, stdout=header + bad, stderr=b"")
+        monkeypatch.setattr(subprocess, "run", lambda *a, **k: result)
+        with pytest.raises(module["Mismatch"], match="framehash"):
+            module["decoded_hashes"](args, "ffmpeg", "private_output", Fraction(1, 30000),
+                                     Fraction(30000, 1001))
 
 
 @pytest.mark.parametrize("proxy", [False, True])

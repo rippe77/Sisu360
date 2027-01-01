@@ -4,7 +4,9 @@ Set SISU360_ORIGINAL (also SISU360_PROXY for --proxy) or SISU360_MAX for
 --layout max_eac. Provide SISU360_TRACE or use --diagnostic to capture a
 new trace in a temporary directory. Supply --frames from the intended
 shot. Require native CFR, zero virtual shutter and ungraded RGB48LE.
-Use --check-source to verify the decoded pictures. Older saved traces
+Use --check-source to verify the decoded pictures. For a live run add
+--check-export to compare decoded ProRes frames by SHA-256. A mismatch
+is reported by output index starting at zero. Older saved traces
 need independent recording, timing, lens, grade and hold checks.
 """
 
@@ -16,7 +18,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 from types import SimpleNamespace
 
 import numpy as np
@@ -270,19 +272,26 @@ def check_export(args, data, source, destination, rate):
                 and rounded(verified.get("video_duration_s"), duration)
                 and rounded(verified.get("frames_per_second"), rate),
                 "diagnostic export verification mismatch")
+    return valid.get("recorded_colour")
 
 
-def probe_output(args, destination, rate):
-    """Independently decode every preview or export frame on its exact output clock."""
-    probe = os.environ.get("FFPROBE")
-    if not probe and os.name == "nt" and (binary := shutil.which(args.diagnostic)):
-        local = Path(binary).with_name("ffprobe.exe")
+def video_tool(args, name):
+    """Match the fork's explicit override, portable Windows install and PATH order."""
+    override = os.environ.get(name.upper())
+    if not override and os.name == "nt" and (binary := shutil.which(args.diagnostic)):
+        local = Path(binary).with_name(name + ".exe")
         if local.is_file():
-            probe = str(local)
-    entries = ("stream=codec_type,codec_name,profile,pix_fmt,width,height,time_base,duration_ts"
-               ":frame=width,height,pts")
+            return str(local)
+    return override or name
+
+
+def probe_output(args, destination, rate, *, tags=None):
+    """Independently decode every preview or export frame on its exact output clock."""
+    probe = video_tool(args, "ffprobe")
+    entries = ("stream=codec_type,codec_name,profile,pix_fmt,width,height,time_base,duration_ts,"
+               "color_range,color_space,color_primaries,color_transfer:frame=width,height,pts")
     try:
-        result = subprocess.run([probe or "ffprobe", "-v", "error", "-threads", "1",
+        result = subprocess.run([probe, "-v", "error", "-threads", "1",
                                  "-of", "json", "-show_entries", entries, destination],
                                 capture_output=True, timeout=300)
     except (OSError, subprocess.SubprocessError):
@@ -296,6 +305,10 @@ def probe_output(args, destination, rate):
             and stream.get("codec_type") == "video"
             and stream.get("codec_name") == "prores" and stream.get("profile") == "HQ"
             and stream.get("pix_fmt") == "yuv422p10le", "diagnostic stream mismatch")
+    if tags is not None:
+        require(stream.get("color_range") == "tv" and stream.get("color_space") == "bt709"
+                and (stream.get("color_primaries"), stream.get("color_transfer")) == tags,
+                "diagnostic color mismatch")
     try:
         tick = Fraction(stream["time_base"])
     except (KeyError, ValueError, TypeError, ZeroDivisionError):
@@ -309,6 +322,91 @@ def probe_output(args, destination, rate):
                 "diagnostic frame dimensions mismatch")
         require(type(frame.get("pts")) is int and frame["pts"] * tick == i / rate,
                 "diagnostic output PTS mismatch")
+    return tick
+
+
+def ffmpeg(tool, stage, *options, stdin=None):
+    try:
+        run = subprocess.run([tool, *options], stdin=stdin, capture_output=True, timeout=300)
+    except (OSError, subprocess.SubprocessError):
+        raise Mismatch(f"cannot run FFmpeg for {stage} or timed out") from None
+    require(run.returncode == 0 and not run.stderr.strip(), f"FFmpeg {stage} failed")
+    return run.stdout
+
+
+def decoded_hashes(args, tool, path, tick, rate):
+    """Hash native 10-bit YUV planes, preserving every decoded sample and timestamp."""
+    lines = ffmpeg(tool, "framehash", "-v", "error", "-xerror", "-threads", "1",
+                   "-i", path, "-map", "0:v:0", "-fps_mode", "passthrough", "-enc_time_base", "demux",
+                   "-c:v", "rawvideo", "-pix_fmt", "+yuv422p10le", "-threads", "1",
+                   "-f", "framehash", "-hash", "sha256", "pipe:1").splitlines()
+    require(b"#hash: SHA256" in lines and f"#tb 0: {tick.numerator}/{tick.denominator}".encode() in lines,
+            "unexpected framehash header")
+    hashes = []
+    for line in lines:
+        if not line or line.startswith(b"#"):
+            continue
+        fields = [value.strip() for value in line.split(b",")]
+        require(len(fields) == 6 and all(value.isdigit() for value in fields[:5]),
+                "invalid framehash record")
+        stream, dts, pts, duration, size = map(int, fields[:5])
+        require(stream == 0 and dts == pts and tick*pts == len(hashes)/rate
+                and tick*duration == 1/rate and size == 4*args.width*args.height,
+                "framehash timing or plane size mismatch")
+        digest = fields[5]
+        require(len(digest) == 64 and all(c in b"0123456789abcdef" for c in digest),
+                "invalid framehash digest")
+        hashes.append(digest)
+    require(len(hashes) == args.frames, "framehash count mismatch")
+    return hashes
+
+
+def compare_exports(args, src, folder, aims, ref):
+    expected = decoded_hashes(args, ref.tool, ref.path, ref.tick, ref.rate)
+    primaries, transfer = ref.tags
+    suffix = f":color_primaries={primaries}:color_trc={transfer}" if primaries else ""
+    vf = ("scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,"
+          "setparams=colorspace=bt709:range=tv" + suffix)
+    rate = f"{ref.rate.numerator}/{ref.rate.denominator}"
+
+    def encode(raw, stage):
+        require(raw.tell() == args.frames * args.width * args.height * 6, "incomplete ProRes input")
+        raw.seek(0)
+        path = folder.parent / "check.mov"
+        ffmpeg(ref.tool, stage, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb48le",
+               "-s", f"{args.width}x{args.height}", "-r", rate, "-i", "pipe:0", "-map", "0:v:0",
+               "-vf", vf, "-c:v", "prores_ks", "-profile:v", "3", "-vendor", "apl0", "-pix_fmt",
+               "yuv422p10le", "-movflags", "+write_colr", "-f", "mov", path, stdin=raw)
+        require(path.is_file() and path.stat().st_size > 0, f"missing output for {stage}")
+        try:
+            tick = probe_output(args, path, ref.rate, tags=ref.tags)
+            actual = decoded_hashes(args, ref.tool, path, tick, ref.rate)
+        except Mismatch as error:
+            raise Mismatch(f"{stage} validation failed ({error})") from None
+        path.unlink()
+        return [i for i in range(args.frames) if actual[i] != expected[i]]
+
+    # One bounded temporary file lets FFmpeg read pipe:0 with a timeout.
+    # Collect frames during comparison to avoid another camera decode.
+    with TemporaryFile(dir=folder.parent) as raw:
+        def collect(bgr, _):
+            raw.write(np.ascontiguousarray(bgr[..., ::-1], dtype="<u2"))
+
+        report = compare_sequence(args, src, folder, aims, observe=collect)
+        differing = encode(raw, "Sisu360 ProRes export")
+        # Re-encode the validated reference RGB48 as a control for the pipeline.
+        raw.seek(0)
+        raw.truncate()
+        for i in range(args.frames):
+            with (folder / f"frame-{i}.rgb48le").open("rb") as image:
+                shutil.copyfileobj(image, raw)
+        replay = encode(raw, "reference replay")
+        if replay:
+            raise Mismatch(f"reference replay mismatch at output {replay[0]}")
+    report["export"] = dict(frames=args.frames, exact=args.frames - len(differing),
+                            first_mismatch_output=differing[0] if differing else None,
+                            reference_replay_exact=args.frames, pixel_format="yuv422p10le")
+    return report
 
 
 def check_window(args, info):
@@ -332,6 +430,15 @@ def export_trace(args, original, info, folder, aims, *, proxy=""):
     folder.mkdir()
     env = dict(os.environ, REFRAME360_RAW_DIR=str(folder), REFRAME360_RAW_RGB="1",
                REFRAME360_RAW_SOURCE="1" if getattr(args, "check_source", False) else "")
+    delivery = getattr(args, "check_export", False)
+    if delivery:
+        binary = shutil.which(video_tool(args, "ffmpeg"))
+        require(binary, "cannot find FFmpeg for export comparison")
+        env["FFMPEG"] = str(Path(binary).absolute())
+        version = ffmpeg(env["FFMPEG"], "version", "-version").split()
+        require(len(version) >= 3 and version[:2] == [b"ffmpeg", b"version"]
+                and version[2].removeprefix(b"n").split(b"-")[0].split(b".")[:2] == [b"9", b"1"],
+                "export comparison requires FFmpeg 9.1")
     command = [args.diagnostic, "shot-preview" if args.proxy else "clip-export", "-",
                "--decoder", "software", "--color-grade", "none"]
     if not args.proxy:
@@ -343,8 +450,15 @@ def export_trace(args, original, info, folder, aims, *, proxy=""):
         raise Mismatch("cannot run diagnostic or export timed out") from None
     require(result.returncode == 0 and destination.is_file() and destination.stat().st_size > 0,
             "local diagnostic export failed")
-    check_export(args, result.stdout, source, destination, rate)
-    probe_output(args, destination, rate)
+    colour = check_export(args, result.stdout, source, destination, rate)
+    tags = None
+    if delivery:
+        tags = {"Rec.709": ("bt709", "bt709"), "HLG": ("bt2020", "arib-std-b67"),
+                "I-Log": (None, None), "X3 LOG": (None, None)}.get(colour)
+        require(tags is not None, "unknown reference recording color")
+    tick = probe_output(args, destination, rate, tags=tags)
+    if delivery:
+        return SimpleNamespace(tool=env["FFMPEG"], rate=rate, path=destination, tick=tick, tags=tags)
 
 
 def compare(args):
@@ -353,6 +467,7 @@ def compare(args):
     require(not args.continuous_seam or (dual and args.start_frame > 0),
             "continuous seam control requires a later dual-lens window")
     require(dual or not args.proxy, "MAX proxy comparison is unavailable")
+    require(not getattr(args, "check_export", False) or args.diagnostic, "--check-export requires --diagnostic")
     require(all(16 <= n <= 7680 and n % 2 == 0 for n in (args.width, args.height))
             and args.width * args.height * args.frames * 6 <= 512 * 1024**2,
             "invalid dimensions or trace larger than diagnostic budget")
@@ -375,7 +490,9 @@ def compare(args):
         if args.diagnostic:
             with TemporaryDirectory() as temp:
                 folder = Path(temp) / "trace"
-                export_trace(args, original, src.info, folder, aims, proxy=proxy)
+                reference = export_trace(args, original, src.info, folder, aims, proxy=proxy)
+                if reference is not None:
+                    return compare_exports(args, src, folder, aims, reference)
                 return compare_sequence(args, src, folder, aims)
         check_window(args, src.info)
         folder = os.environ["SISU360_TRACE"]
@@ -482,6 +599,8 @@ def main():
     parser.add_argument("--frames", type=int, required=True)
     parser.add_argument("--check-8bit", action="store_true",
                         help="also test native BGR8 against rounded pre-encoder RGB48")
+    parser.add_argument("--check-export", action="store_true",
+                        help="compare decoded ProRes pixels from a live --diagnostic run with FFmpeg 9.1")
     parser.add_argument("--check-source", action="store_true",
                         help="verify decoded P010LE inputs, including full diagnostic downloads on CUDA")
     parser.add_argument("--start-frame", type=int, default=0)

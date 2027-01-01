@@ -1425,3 +1425,16 @@ On the first 16-frame X4 and MAX stereographic sequences, CUDA with multiply-add
 After the change, **all 184 decoded inputs and all 184 output frames matched** on both CPU and CUDA. No 16-bit channel differed before encoding, no 8-bit channel differed after rounding and all 15,360 X4 angular records matched. The comparison downloaded 304 CUDA surfaces explicitly for source verification. Production rendering did not perform these downloads. The tests used MSVC Release and NVCC 12.8 with FFmpeg 9.1 on Windows. The CPU wheel passed 456 synthetic tests with 26 optional skips. Both installations passed CTest (6 CPU, 9 CUDA), the focused filter tests and the independent installed CMake consumer with and without OpenCV.
 
 This result applies to the tested native-size, single-exposure, ungraded settings. Keep the shot-wide lens reduction, virtual shutter, encoded delivery and unseen material separate.
+
+### Matched ProRes delivery
+
+[Run the live export check](../tests/reference/reframe360-9695556.md#compare-decoded-prores-output) with the same instrumented fork, FFmpeg 9.1 executable, ungraded single exposures and pixel revision 11. Use three 640 × 360 rectilinear sequences of eight frames on X4 A, its paired LRV and MAX 1 in world hold. Sweep yaw from 70° to 290°, pitch from −20° to 25°, roll from −15° to 15° and FOV from 60° to 130°. Repeat the five [later shots](#reference-motion-precision). The eight sequences cover 64 frames and 63,590,400 pixels per backend. They overlap the earlier raw comparison, so do not sum the counts as distinct pictures.
+
+| Windows path | Verified input buffers | Identical RGB48 frames | Identical BGR8 frames | Identical decoded ProRes frames | Reference replay |
+|---|---:|---:|---:|---:|---:|
+| CPU | 64 | 64 | 64 | 64 | 64 |
+| CUDA | 64 | 64 | 64 | 64 | 64 |
+
+The Python driver encodes the installed library's output with the fork's FFmpeg ProRes 422 HQ settings. Both decoded 10-bit YUV buffers and their exact presentation clocks matched. Re-encoding the fork's own pre-encoder RGB48 reproduced those decoded frames independently. The synthetic tests also detected a changed image, a changed colour label, incorrect timing and a damaged reference replay. A one-code RGB48 perturbation disappeared after compression. Preserve the pre-encoder check.
+
+These tests do not compare container bytes, audio, every encoder, colour grading or the default virtual shutter. The driver uses temporary files and subprocesses for verification only.
