@@ -204,6 +204,18 @@ a separate instrumented diagnostic run.
 
 See the [real X4 measurements](docs/validation.md#overlapping-decoder-work-and-reusing-output).
 
+### Input bytes
+
+Use `source.demux_bytes()` in C++ or `source.demux_bytes` in Python to read
+FFmpeg's cumulative AVIO byte count. Both lens readers contribute, including
+rereads, buffering and the original used to validate a proxy. Reading a
+retained frame for another view adds no input bytes. Separate camera
+metadata readers, GPU transfers and OS caching are outside this metric.
+
+In `examples/bench.py --json`, each pass reports `demux_bytes.open`,
+`warmup`, `timed` and their sum `total`. Reopened seeks sum all opens in
+the first field. Older wheels report `null` for the group.
+
 ### Random access
 
 Add `--json --seek-seed 43 --seeks 30 --compare-seeks` to a benchmark run.

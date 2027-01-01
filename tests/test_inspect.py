@@ -79,8 +79,13 @@ def test_inspect_pair(pair):
     assert x.mode == "standard" and x.model == y.model == "Insta360 X4"
     assert "world" not in x.capabilities
     assert x.warnings  # Artificial dimensions cannot establish native support.
+    # Both MP4 fixtures fit in a single AVIO read. Account for each independent
+    # lens reader and for the temporary original reader during proxy validation.
+    with s.open(original) as c:
+        assert c.demux_bytes >= 2 * original.stat().st_size
     with s.open(original, proxy=proxy) as c:
         assert c.info.calibration_id == x.calibration_id and c.decoded == 0
+        assert c.demux_bytes >= original.stat().st_size + proxy.stat().st_size
 
 
 def test_calibration_identity(pair):

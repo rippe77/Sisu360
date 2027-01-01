@@ -30,6 +30,7 @@ class PythonSource {
     Info info() { return call(&Source::info); }
     uint64_t decoded() { return call(&Source::decoded); }
     uint64_t downloads() { return call(&Source::downloads); }
+    uint64_t demux_bytes() { return call(&Source::demux_bytes); }
     std::optional<Frame> next() { return call(&Source::next); }
     std::optional<Frame> seek(double seconds) { return call(&Source::seek, seconds); }
     std::optional<Frame> seek_pts(int64_t pts) { return call(&Source::seek_pts, pts); }
@@ -143,6 +144,7 @@ PYBIND11_MODULE(_sisu360,m) {
         .def_property_readonly("info", &PythonSource::info)
         .def_property_readonly("decoded", &PythonSource::decoded)
         .def_property_readonly("downloads", &PythonSource::downloads)
+        .def_property_readonly("demux_bytes", &PythonSource::demux_bytes)
         .def("next", &PythonSource::next)
         .def("seek", &PythonSource::seek)
         .def("seek_pts", &PythonSource::seek_pts, "pts"_a)

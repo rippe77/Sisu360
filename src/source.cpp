@@ -72,6 +72,9 @@ struct Track {
         avcodec_free_context(&decoder);
         avformat_close_input(&format);
     }
+    uint64_t demux_bytes() const {
+        return format && format->pb ? static_cast<uint64_t>(format->pb->bytes_read) : 0;
+    }
     int inspect(const std::filesystem::path& path, int ordinal, bool headers_only = false) {
         auto filename=path.u8string();
         check(avformat_open_input(&format,reinterpret_cast<const char*>(filename.c_str()),nullptr,nullptr),"open media");
@@ -351,6 +354,7 @@ void inspect_legacy(Info& info, const std::filesystem::path& path, const Options
 struct Source::Impl {
     std::shared_ptr<Metadata> m=std::make_shared<Metadata>();
     Track tracks[2];
+    uint64_t validation_bytes = 0;
     // Enforce a limit before advancing either decoder. Retained frames own
     // their surfaces independently and can still be rendered after close.
     std::array<std::weak_ptr<const FrameData>, 8> resident_frames;
@@ -410,6 +414,8 @@ struct Source::Impl {
                             "proxy original tracks differ");
                 }
                 auto native = sample_clocks(original, 2);
+                // This additional reader closes as soon as the proxy is validated.
+                validation_bytes = original.demux_bytes();
                 auto packed = sample_clocks(tracks[0], 1);
                 require(native[0] == native[1] && native[0] == packed[0], "proxy sample PTS mismatch");
                 if (!headers_only)
@@ -604,6 +610,10 @@ uint64_t Source::decoded() const {
 uint64_t Source::downloads() const {
     info();
     return impl_->tracks[0].downloads + impl_->tracks[1].downloads;
+}
+uint64_t Source::demux_bytes() const {
+    info();
+    return impl_->validation_bytes + impl_->tracks[0].demux_bytes() + impl_->tracks[1].demux_bytes();
 }
 std::optional<Frame> Source::next(){info();return impl_->read();}
 std::optional<Frame> Source::seek(double t){info();return impl_->seek(t);}

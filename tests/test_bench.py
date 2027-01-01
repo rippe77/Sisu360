@@ -37,10 +37,33 @@ def test_cubic_selection(command):
     assert result["interpolation"] == "cubic" and result["pixel_revision"] > 0
 
 
+def test_native_read_bytes(command):
+    import sisu360 as s
+
+    path = Path(command[2])
+    with s.open(path, layout="equirect") as source:
+        opened = source.demux_bytes
+        assert opened > 0
+        for i in range(5):
+            frame = source.next()
+            before = source.demux_bytes
+            assert before >= opened and frame.pts == i
+            frame.render_views([s.View(96, 54, yaw=yaw) for yaw in (0, 90)])
+            assert source.demux_bytes == before
+        assert before >= path.stat().st_size
+        assert source.seek_pts(0).pts == 0
+        assert source.demux_bytes > before
+    with pytest.raises(ValueError, match="closed"):
+        _ = source.demux_bytes
+
+
 def test_stages_and_warmup(command):
     result = stats(command, "--frames", "3", "--warmup", "2", "--views", "2")
     assert result["complete"] and result["frames"] == 3
     assert result["decoded"] == 5 and result["warmup_decoded"] == 2
+    reads = result["demux_bytes"]
+    assert reads["open"] > 0 and reads["timed"] > 0 and reads["warmup"] >= 0
+    assert reads["total"] == reads["open"] + reads["warmup"] + reads["timed"]
     assert result["backend"] == "cpu" and result["layout"] == "equirect"
     assert result["decoded_frame_downloads"] == result["expected_host_output_downloads"] == 0
     assert result["pattern"] == "fixed" and result["views"] == 2
@@ -73,6 +96,10 @@ def test_compare_seeks(command, extra):
     cold = results["seeks"]
     kept = cold["retained"]
     assert kept["matched"] == cold["count"] == 8
+    assert cold["demux_bytes"]["open"] == 8 * kept["demux_bytes"]["open"] > 0
+    for stats_ in (cold, kept):
+        reads = stats_["demux_bytes"]
+        assert reads["warmup"] == 0 and reads["total"] == reads["open"] + reads["timed"]
     assert kept["open_ms"] > 0 and kept["decoded"] == cold["decoded"]
     assert kept["render_decodes"] == kept["decoded_frame_downloads"] == 0
     assert kept["total"]["mean_ms"] == pytest.approx(
@@ -128,6 +155,7 @@ def test_compare_stride(command, warmup, wanted, complete):
     with s.open(command[2], layout="equirect") as source:
         assert [source.seek_pts(t).pts for t in (0, 2, 4)] == [0, 2, 4]
         assert replay["decoded"] == source.decoded
+        assert replay["demux_bytes"]["total"] == source.demux_bytes
     assert replay["render_decodes"] == 0
     assert replay["total"]["p95_ms"] >= replay["total"]["p50_ms"] > 0
     assert result["seeks"] is None

@@ -71,6 +71,9 @@ public:
     uint64_t decoded() const;
     // Number of successful explicit transfers of decoded hardware frames to host.
     uint64_t downloads() const;
+    // Cumulative FFmpeg AVIO input bytes including probes, rereads and proxy validation.
+    // Excludes separate metadata readers and does not measure physical disk traffic.
+    uint64_t demux_bytes() const;
     std::optional<Frame> next();
     std::optional<Frame> seek(double seconds);
     // Absolute presentation timestamp in info().num / info().den seconds per tick.

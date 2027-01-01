@@ -117,6 +117,15 @@ def open_source(args):
                   backend=args.backend, layout=args.layout, **options)
 
 
+def demux_reads(src, opened, warmed=None):
+    """Split cumulative AVIO bytes at the same boundaries as the wall timers."""
+    if opened is None:  # Older wheels lack this counter.
+        return None
+    ready = opened if warmed is None else warmed
+    total = src.demux_bytes
+    return dict(open=opened, warmup=ready - opened, timed=total - ready, total=total)
+
+
 def retained_seeks(args, requests, outputs, *, ordered=False):
     warmup = args.warmup if ordered else 0
     warmup_decoded = 0
@@ -125,6 +134,8 @@ def retained_seeks(args, requests, outputs, *, ordered=False):
     start = clock()
     with open_source(args) as src:
         opened = (clock() - start) * 1000
+        initial = getattr(src, "demux_bytes", None)
+        warmed = None
         for i, (target, expected) in enumerate(requests):
             actual = []
             timing = sample(src, views_at(args, i), target,
@@ -133,13 +144,17 @@ def retained_seeks(args, requests, outputs, *, ordered=False):
                 raise ValueError(f"retained seek {i} returned a different timestamp or image")
             if i < warmup:
                 warmup_decoded = src.decoded
+                if i + 1 == warmup:
+                    warmed = getattr(src, "demux_bytes", None)
             else:
                 times.append(timing)
         decoded = src.decoded
         downloads = getattr(src, "downloads", None)
+        reads = demux_reads(src, initial, warmed)
     sought, rendered, render_decodes = np.array(times).T
     total = summarize(sought + rendered)
     return dict(matched=len(times), open_ms=opened, decoded=decoded, warmup_decoded=warmup_decoded,
+                demux_bytes=reads,
                 decoded_frame_downloads=downloads, render_decodes=int(render_decodes.sum()),
                 seek=summarize(sought), render=summarize(rendered), total=total,
                 including_open_mean_ms=total["mean_ms"] + opened / len(times),
@@ -156,23 +171,28 @@ def cold_seeks(args, duration, outputs=None):
     gpu_samples = [] if args.gpu_profile else None
     decoded = 0
     downloads = 0
+    reads = None
     for i, target in enumerate(targets):
         views = views_at(args, i)
         start = clock()
         with open_source(args) as src:
             opened = (clock() - start) * 1000
+            initial = getattr(src, "demux_bytes", None)
             timing = sample(src, views, target, gpu_samples, outputs, signatures)
             if timing is None:
                 raise ValueError("random seek returned no frame within source duration")
             times.append((opened, *timing))
             decoded += src.decoded
+            current = demux_reads(src, initial)
+            if current is not None:
+                reads = current if reads is None else {k: reads[k] + v for k, v in current.items()}
             transferred = getattr(src, "downloads", None)
             if downloads is None or transferred is None:
                 downloads = None
             else:
                 downloads += transferred
     opened, sought, rendered, render_decodes = np.array(times).T
-    result = dict(count=len(times), seed=args.seek_seed, decoded=decoded,
+    result = dict(count=len(times), seed=args.seek_seed, decoded=decoded, demux_bytes=reads,
                   decoded_frame_downloads=downloads, render_decodes=int(render_decodes.sum()),
                   open=summarize(opened), seek=summarize(sought), render=summarize(rendered),
                   total=summarize(opened + sought + rendered), **gpu_summary(gpu_samples))
@@ -187,6 +207,8 @@ def benchmark(args):
     with open_source(args) as src:
         opened = (clock() - start) * 1000
         info = src.info
+        initial = getattr(src, "demux_bytes", None)
+        warmed = None
         times = []
         gpu_samples = [] if args.gpu_profile else None
         outputs = [] if args.reuse_output else None
@@ -203,12 +225,15 @@ def benchmark(args):
                 if i == 0:
                     first_seek = timing[0]
                 warmup_decoded = src.decoded
+                if i + 1 == args.warmup:
+                    warmed = getattr(src, "demux_bytes", None)
             else:
                 times.append(timing)
         if not times:
             raise ValueError("no frames to measure after warmup")
         decoded = src.decoded
         downloads = getattr(src, "downloads", None)
+        reads = demux_reads(src, initial, warmed)
     ordered = None
     if signatures is not None:
         # Replay the actual absolute PTS, including warmup and nonuniform intervals.
@@ -225,7 +250,7 @@ def benchmark(args):
         numpy=np.__version__, model=info.model, layout=info.layout, proxy=info.proxy,
         tracks=info.tracks, source_width=info.width, source_height=info.height,
         source_fps=info.fps, lens=info.lens, backend=info.backend, fallback=info.fallback,
-        decoded_frame_downloads=downloads,
+        decoded_frame_downloads=downloads, demux_bytes=reads,
         expected_host_output_downloads=(len(times) + args.warmup) * len(args.yaw) if info.backend == "cuda" else 0,
         width=args.width, height=args.height, bits=args.bits, views=len(args.yaw),
         stabilization=args.stabilization, pattern=args.pattern, yaw=args.yaw, pitch=args.pitch, fov=args.fov,

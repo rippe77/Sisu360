@@ -84,12 +84,16 @@ int main(int argc, char** argv) try {
     expect_invalid([&] { (void)sisu360::inspect(argv[1], options); });
     options.motion = false;
     auto source = sisu360::open(argv[1], options);
+    if (!source.demux_bytes()) return 1;
     auto frame = source.next();
     if (!frame || frame->pts() != 0 || source.decoded() != 1) return 1;
+    const auto bytes = source.demux_bytes();
     check_padding(*frame, 8);
-    if (source.decoded() != 1) return 1;
+    if (source.decoded() != 1 || source.demux_bytes() != bytes) return 1;
     auto moved = std::move(source);
     expect_invalid([&] { (void)source.next(); });
+    expect_invalid([&] { (void)source.demux_bytes(); });
+    if (moved.demux_bytes() != bytes) return 1;
     moved.close();
     moved.close();
     expect_invalid([&] { (void)moved.info(); });
