@@ -61,6 +61,8 @@ workload. See the [execution plan](2026-12-31-sisu360.md), the
    for matched timing. Monitor load and repeat under comparable load.
    Use the measured costs to prioritize persistent CUDA scratch storage
    and seam data, recording metadata reuse, or per-view scheduling.
+   Include [GPU-resident YUV delivery](../../improvement-candidates.md#gpu-resident-yuv-output-for-video)
+   when measuring the render-to-encoder path.
 4. [ ] **Fix isolated correctness issues with regressions.** Preserve a
    second lens failure even when the first reaches EOF. Keep exact PTS
    and the documented recovery contract. Make automatic decoder selection

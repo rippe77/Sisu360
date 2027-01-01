@@ -68,6 +68,27 @@ codes in registers. Preserve integer division, the same sensor samples,
 padding rules and exact output. Keep the current implementation as the
 comparison control.
 
+## GPU-resident YUV output for video
+
+**Recorded 2027-01-01. Candidate.** The current renderer exposes packed
+BGR8 and BGR16, including caller-owned CUDA buffers. A video encoder can
+consume NV12 or P010 when the device and codec support the format. Both
+are 4:2:0 layouts. Without row padding, a 3840 × 2160 P010 frame occupies
+24.9 MB and BGR16 occupies 49.8 MB. A compatible encoder can consume a
+registered CUDA buffer directly. [YUV layouts](https://learn.microsoft.com/en-us/windows/win32/medfound/10-bit-and-16-bit-yuv-video-formats)
+[NVENC input buffers](https://docs.nvidia.com/video-technologies/video-codec-sdk/13.0/nvenc-video-encoder-api-prog-guide/index.html#input-buffers-allocated-externally)
+
+Compare host BGR delivery, device BGR followed by device conversion, and
+direct NV12 or P010 output into a compatible encoder surface. Keep the
+fork's RGB-domain grade and shutter processing before the output
+conversion. Match the encoder's format, bit depth, range, matrix,
+primaries, transfer and chroma siting. Use the existing BGR renderer plus
+the matched encoder conversion as the reference for each YUV plane.
+Check pitch and padding, decoded output and presentation timestamps.
+Measure conversion time, transfers and render-to-encoder latency at
+the same quality and settings. Leave encoder selection and ownership
+with the caller.
+
 ## MP4 movie clock precision
 
 **Recorded 2027-01-01. Deferred.** A ten-frame 30 fps reference MP4
