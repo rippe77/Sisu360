@@ -1,0 +1,304 @@
+// Includes cases adapted from reframe360 orientation_tests.blood and max_tests.blood
+// (joshp123, MIT, rippe77 fork 9695556). See THIRD_PARTY_NOTICES.md.
+#include "reference_orientation.hpp"
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <numbers>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+using namespace sisu360;
+constexpr double degree = std::numbers::pi / 180;
+constexpr Vec up{0, -1, 0};
+
+double angle(Vec a, Vec b) {
+    const auto c = a.cross(b);
+    return std::atan2(std::sqrt(c.dot(c)), a.dot(b)) / degree;
+}
+
+void within(double error, double maximum, const char* message) {
+    if (!(std::abs(error) <= maximum)) {
+        std::cerr << message << " (degrees): " << error << " exceeds " << maximum << '\n';
+        throw std::runtime_error(message);
+    }
+}
+
+template <class F> void reject(F attempt) {
+    try {
+        attempt();
+    } catch (const std::invalid_argument&) {
+        return;
+    }
+    throw std::runtime_error("invalid reference motion accepted");
+}
+
+// The fork's short-arc normalized linear mix differs from spherical interpolation.
+// Select an angular speed and sensor cadence that distinguish them within a frame.
+void shutter_rows() {
+    constexpr double dt = .04, speed = 12, first = .027;
+    std::vector<MotionSample> samples;
+    for (int i = 0; i <= 8; ++i)
+        samples.push_back({i * dt, {0, speed, 0}, up});
+    const ReferenceOrientation track(samples, first);
+    auto yaw = [](double t) {
+        const double i = std::floor(t / dt);
+        const double u = t / dt - i, half = .5 * speed * dt;
+        return i * speed * dt + 2 * std::atan2(u * std::sin(half), 1 - u + u * std::cos(half));
+    };
+    for (double center : {first, first + .0007, .109, .21})
+        for (int row = 0; row <= 16; ++row) {
+            const double time = center + .002 * (row - 8);
+            const auto pose = track.pose_at(center, row / 16., .032);
+            const auto expected = ry(float(yaw(first) - yaw(time)));
+            within(angle(pose.c, expected.c), .00003, "rolling shutter");
+            within(angle(pose.a, expected.a), .00003, "camera basis");
+        }
+    // OrientationTrack.at keeps the outermost pose outside the sample range.
+    within(angle(track.camera_to_world(-1).c, track.camera_to_world(0).c), .00001, "pre-roll");
+    within(angle(track.camera_to_world(1).c, track.camera_to_world(.32).c), .00001, "post-roll");
+}
+
+void gyro_prior() {
+    // At rest gravity cannot observe yaw. Two full stationary seconds contribute
+    // two independent direct readings to the zero-centered prior. The fork treats
+    // even a genuine constant yaw rate this way. This pins a known limitation.
+    std::vector<MotionSample> samples;
+    for (int i = 0; i < 400; ++i)
+        samples.push_back({i * .005, {0, .5f, 0}, up});
+    const double residual = .5 / (1 + 2 * std::pow(.007 / .0009, 2));
+    const auto actual = ReferenceOrientation(samples, 0).camera_to_world(1.75);
+    within(angle(actual.c, ry(float(1.75 * residual)).c), .00001, "motionless rate prior");
+
+    // A spread over 0.0026 rad/s in each second must suppress both direct readings.
+    for (auto& sample : samples)
+        if (std::fmod(sample.seconds, 1.) < .2)
+            sample.gyro.y += .003f;
+    double yaw = 0;
+    for (size_t i = 1; i < samples.size(); ++i)
+        yaw += .0025 * (double(samples[i - 1].gyro.y) + samples[i].gyro.y);
+    const auto swept = ReferenceOrientation(samples, 0).camera_to_world(samples.back().seconds);
+    within(angle(swept.c, ry(float(yaw)).c), .00001, "turn misidentified as stationary");
+}
+
+void x4_follow() {
+    // A ramp in body rate integrates to quadratic yaw. Follow the unwrapped
+    // curve through three turns and include both clamped ends of the kernel.
+    std::vector<MotionSample> samples;
+    for (int i = 0; i <= 2000; ++i)
+        samples.push_back({i * .005, {0, float(.002 * i), 0}, up});
+    const ReferenceOrientation track(samples, .47);
+    auto smoothed = [](int i) {
+        double sum = 0, weight = 0;
+        for (int j = -36; j <= 36; ++j) {
+            const double t = std::min(10., (.5 + std::clamp(i + j, 0, 100)) * .1);
+            const double w = std::exp(-.5 * j * j / 144.);
+            sum += w * .2 * t * t;
+            weight += w;
+        }
+        return sum / weight;
+    };
+    for (double t : {0., .1, 3.8, 5.02, 9.95, 10.}) {
+        const double pos = std::max(t * 10 - .5, 0.);
+        const int i = int(pos);
+        const double held = std::lerp(smoothed(i), smoothed(i + 1), pos - i);
+        const auto output = track.camera_to_world(t, Hold::camera_heading);
+        within(angle(output.c, ry(float(.2 * t * t - held)).c), .00005, "X4 heading smoothing");
+    }
+}
+
+void handheld() {
+    // Match the fork's handheld_minute. Carry the vectors by Rodrigues'
+    // formula independently of the solver's quaternion integration.
+    Vec force = rx(-.6f) * up;
+    Vec landmark = rx(-.6f) * Vec{.6f, -.2f, .77f}.unit();
+    Vec first{};
+    std::vector<MotionSample> samples;
+    for (int i = 0; i < 12000; ++i) {
+        const double t = i * .005;
+        const Vec rate{float(.5 * std::sin(.9 * t)), float(.4 * std::cos(.6 * t)),
+                       float(.45 * std::sin(.7 * t + 1))};
+        const Vec axis = rate.unit();
+        const double step = -.005 * std::sqrt(rate.dot(rate));
+        auto carry = [&](Vec v) {
+            const Vec c = axis.cross(v);
+            return v + (c * float(std::sin(step)) + axis.cross(c) * float(1 - std::cos(step)));
+        };
+        force = carry(force);
+        landmark = carry(landmark);
+        if (!i)
+            first = landmark;
+        samples.push_back({t, rate, force});
+    }
+    const ReferenceOrientation clean(samples, 0);
+    for (size_t i : {0u, 3000u, 7500u, 11999u})
+        within(angle(clean.camera_to_world(samples[i].seconds) * samples[i].accel, up), .5,
+               "reference minute horizon");
+    for (auto& sample : samples)
+        sample.gyro = sample.gyro + Vec{.24f, -.28f, .27f} * float(degree);
+    const ReferenceOrientation biased(samples, 0);
+    const auto start = biased.camera_to_world(0) * first;
+    const auto end = biased.camera_to_world(samples.back().seconds) * landmark;
+    within(angle(start, end), 5, "reference minute landmark");
+}
+
+void known_drift() {
+    // Differentiate the three rotations analytically. Neither the generated
+    // poses nor the accelerometer depend on the solver's integration.
+    std::vector<MotionSample> samples;
+    std::vector<Mat> truth;
+    for (int i = 0; i < 12000; ++i) {
+        const float t = float(.005 * i);
+        const float yaw = .8f * std::sin(.4f * t), pitch = .7f * std::sin(.9f * t);
+        const float roll = .5f * std::sin(.8f * t);
+        const Mat attitude = ry(yaw) * rx(pitch) * rz(roll);
+        truth.push_back(attitude);
+        const Vec dy{0, .32f * std::cos(.4f * t), 0};
+        const Vec dp{.63f * std::cos(.9f * t), 0, 0};
+        const Vec dr{0, 0, .4f * std::cos(.8f * t)};
+        const auto gyro = rz(-roll) * (rx(-pitch) * dy + dp) + dr;
+        samples.push_back({i * .005, gyro + Vec{.004f, -.004f, .004f}, attitude.inv() * up});
+    }
+    const ReferenceOrientation track(samples, 0);
+    for (size_t i = 0; i < samples.size(); i += 50) {
+        const auto pose = track.camera_to_world(samples[i].seconds);
+        within(angle(pose * (truth[i].inv() * up), up), .5, "biased gyro tilt");
+    }
+    // Negative control. Independent matrix integration and a linear solve
+    // predict these forward errors. This is a fidelity check, not a quality
+    // pass: the reference fails to recover the full yaw bias on this path.
+    const auto drift = [&](size_t i) {
+        return angle(track.camera_to_world(samples[i].seconds).c, truth[i].c);
+    };
+    within(drift(3000) - 1.8835087, .001, "reference drift at 15 s");
+    within(drift(7500) - 5.0649398, .001, "reference drift at 37.5 s");
+    within(drift(11900) - 9.033379, .001, "reference drift at 59.5 s");
+    std::cout << "known reference forward error at 59.5 s (degrees) " << drift(11900) << '\n';
+}
+
+void corner() {
+    for (bool edge : {false, true}) {
+        std::vector<MotionSample> samples;
+        for (int i = 0; i < (edge ? 3000 : 6000); ++i) {
+            const double t = i * .01;
+            const bool turning = edge ? t < 1 : (t >= 25 && t <= 35);
+            samples.push_back({t, {}, turning ? Vec{float(std::tan(20 * degree)), -1, 0} : up});
+        }
+        const ReferenceOrientation track(samples, 0);
+        const auto seen = track.camera_to_world(edge ? 0 : 30) * up;
+        within(angle(seen, up), edge ? 1.5 : 4.5, "corner tilt");
+    }
+}
+
+// Simulate carried GRAV and precomposed CORI/IORI as supplied by the MAX reader.
+void max_gravity() {
+    const double tilt = 20 * degree;
+    const Vec tilted = rz(float(tilt)) * up;
+    const std::vector<MotionQuaternion> rotations(5);
+    const std::vector<Vec> carried{up, up, up, tilted, tilted};
+    const std::vector<Vec> rates{{}, {}, {}, {0, 1.22f, 0}, {0, 1.22f, 0}};
+    const ReferenceOrientation track(rotations, carried, .04, rates);
+    // Two buckets at 25 Hz. Gyro rates affect the relative gravity confidence,
+    // with an in-bounds Gaussian at the edge and no second integration.
+    const double weight = std::exp(-4 - .5 / (150. * 150.));
+    const double correction = std::atan2(weight * std::sin(tilt), 1 + weight * std::cos(tilt));
+    const auto world = track.frame_pose(0, Hold::world);
+    within(angle(world.a, rz(float(correction)).a), .00001, "MAX gyro gravity weight");
+
+    const std::vector<Vec> inverted{{0, 1, 0}};
+    const std::vector<MotionQuaternion> single{{}};
+    const ReferenceOrientation upside_down(single, inverted, .04);
+    within(angle(upside_down.camera_to_world(0) * up, inverted[0]), .00001, "MAX antipode");
+}
+
+void max_follow() {
+    constexpr double dt = 1. / 30;
+    std::vector<MotionQuaternion> rotations;
+    std::vector<Vec> carried;
+    // Alternating quaternion signs, wrap, and a vertical start. At the pole the
+    // camera's right axis still defines a heading. The ten-second interval
+    // gives the default 1.2 s Gaussian full support in the middle.
+    for (int i = 0; i <= 300; ++i) {
+        const double t = i * dt;
+        const double pitch = (90 + 10 * std::sin(t * std::numbers::pi / 5)) * degree;
+        const double half = (170 + 30 * t) * degree * .5;
+        const double a = std::cos(half), b = std::sin(half);
+        const double sign = i % 2 ? -1 : 1;
+        const double c = sign * std::cos(.5 * pitch), d = sign * std::sin(.5 * pitch);
+        rotations.push_back({a * c, a * d, b * c, -b * d});
+        carried.push_back(up);
+    }
+    const ReferenceOrientation track(rotations, carried, dt);
+    if (track.size() != rotations.size())
+        throw std::runtime_error("MAX frame count");
+    for (int i = 0; i <= 300; ++i) {
+        const double time = i * dt;
+        const Mat world = track.frame_pose(i, Hold::world).inv();
+        within(angle(world.a, ry(float(30 * time * degree)).a), .00004, "MAX world heading");
+        if (i >= 120 && i <= 180) {
+            const auto follow = track.camera_to_world(time, Hold::camera_heading);
+            within(angle(follow.a, {1, 0, 0}), .001, "MAX vertical heading");
+        }
+    }
+}
+
+void fpv() {
+    std::vector<MotionSample> samples;
+    std::vector<MotionQuaternion> rotations;
+    std::vector<Vec> carried;
+    const double frequency = 12 * std::numbers::pi, amplitude = 6 * degree;
+    for (int i = 0; i <= 800; ++i) {
+        const double t = i / 200.;
+        const float rate = float(amplitude * frequency * std::cos(frequency * t));
+        samples.push_back({t, {0, 0, rate}, {3, -1, 0}});
+        if (i % 8 == 0) {
+            const double roll = 25 * degree + amplitude * std::sin(frequency * t);
+            const double sign = i % 16 ? -1 : 1;
+            rotations.push_back({sign * std::cos(.5 * roll), 0, 0, sign * std::sin(.5 * roll)});
+            carried.push_back(up);
+        }
+    }
+    const ReferenceOrientation x4(samples, .01), frames(rotations, carried, .04);
+    for (int i = 25; i <= 75; ++i) {
+        const double t = i * .04;
+        const float roll = float(25 * degree + amplitude * std::sin(frequency * t));
+        for (const auto* track : {&frames, &x4}) {
+            const auto held = track->camera_to_world(t, Hold::fpv) * (rz(-roll) * up);
+            within(angle(held, rz(float(-25 * degree)) * up), .1, "FPV bank");
+        }
+    }
+}
+
+void invalid() {
+    MotionSample samples[] = {{0, {}, up}, {.01, {}, up}};
+    const ReferenceOrientation track(samples, 0);
+    reject([&] { track.pose_at(.005, 1.1, .01); });
+    reject([&] { track.pose_at(.005, .5, -.1); });
+    reject([&] { track.camera_to_world(std::numeric_limits<double>::quiet_NaN()); });
+    reject([&] { ReferenceOrientation(samples, .02); });
+    samples[1].seconds = .05;
+    reject([&] { ReferenceOrientation(samples, 0); });
+    const MotionQuaternion bad[] = {{0, 0, 0, 0}};
+    const Vec carried[] = {up};
+    reject([&] { ReferenceOrientation(bad, carried, .04); });
+}
+} // namespace
+
+int main() try {
+    shutter_rows();
+    gyro_prior();
+    x4_follow();
+    handheld();
+    known_drift();
+    corner();
+    max_gravity();
+    max_follow();
+    fpv();
+    invalid();
+    std::cout << "synthetic reference motion passed\n";
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

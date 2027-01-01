@@ -1,10 +1,11 @@
 // Diagnostic only. Finite errors, even large ones, are reported without claiming accuracy.
-#include "orientation.hpp"
+#include "reference_orientation.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 using namespace sisu360;
@@ -50,6 +51,7 @@ void report(std::vector<float>& errors) {
     std::cout << ',' << errors[rank - 1] << ',' << errors.back();
 }
 
+template <class Solver>
 void run(Scenario scenario, int seconds, float amplitude, Vec bias) {
     std::vector<MotionSample> samples;
     std::vector<Mat> truth;
@@ -73,7 +75,7 @@ void run(Scenario scenario, int seconds, float amplitude, Vec bias) {
         truth.push_back(attitude);
     }
 
-    const OrientationTrack track(samples, 0);
+    const Solver track(samples, 0);
     std::vector<float> horizon, forward;
     horizon.reserve(samples.size());
     forward.reserve(samples.size());
@@ -91,7 +93,11 @@ void run(Scenario scenario, int seconds, float amplitude, Vec bias) {
 }
 } // namespace
 
-int main() try {
+int main(int argc, char** argv) try {
+    const bool reference = argc == 2 && std::string_view(argv[1]) == "--reframe";
+    if (argc != 1 && !reference)
+        throw std::invalid_argument("usage: imu_stress [--reframe]");
+    const auto evaluate = reference ? run<ReferenceOrientation> : run<OrientationTrack>;
     std::cout << "scenario,duration_s,amplitude_rad,yaw_frequency_rad_s,"
                  "bias_x_rad_s,bias_y_rad_s,bias_z_rad_s,"
                  "horizon_p95_deg,horizon_max_deg,forward_p95_deg,forward_max_deg\n";
@@ -99,7 +105,7 @@ int main() try {
         for (int seconds : {76, 180, 300})
             for (float amplitude : {.2f, .65f})
                 for (Vec bias : {Vec{.004f, -.004f, .004f}, Vec{-.004f, .004f, -.004f}, Vec{}})
-                    run(scenario, seconds, amplitude, bias);
+                    evaluate(scenario, seconds, amplitude, bias);
     return std::cout.flush() ? 0 : 1;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

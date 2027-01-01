@@ -12,7 +12,11 @@ The optical mapping, overlap grid and blend in `src/metadata.cpp`, `src/render.c
 `seam.blood`, `stitch.blood`, `max_eac.blood` and `view.blood`.
 The matching algorithm in `src/seam.cpp`
 and `src/seam.hpp` is translated from `seam.blood` with the temporal update
-from `shot.blood`. The test-only patch in `tests/reference`
+from `shot.blood`. The experimental motion solver in
+`src/reference_orientation.cpp` and `src/reference_orientation.hpp` draws on
+`orientation.blood`, `max_orientation.blood`, `geometry.blood` and `clip.blood`.
+`tests/reference_orientation.cpp` adapts cases from `orientation_tests.blood`
+and `max_tests.blood`. The test-only patch in `tests/reference`
 includes context from `seam.blood` and `shot.blood`. The following notice
 applies to reframe360 and to portions translated or adapted from it.
 
