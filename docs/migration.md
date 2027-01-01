@@ -6,6 +6,8 @@ The active development SDKs are FFmpeg 9.1 and OpenCV 5.1. Reconfigure from fres
 
 The new `Info` fields `motion_frames` and `motion_step_pts` change the C++ structure layout. Recompile all callers even though the development version string is unchanged. Older Python wheels may lack both fields and the motion inspection argument.
 
+Pixel revision 2 changes the experimental X4 gyro bias estimate under periodic acceleration. Invalidate image caches keyed to prior revisions. A camera profile still needs independent validation.
+
 ## Before replacing a build
 
 1. Preserve the baseline wheel, matching NumPy wheel, FFmpeg libraries, consumer revision, configuration and catalogue. Use separate temporary environments and projects for trials. Never migrate an existing project in place during qualification.

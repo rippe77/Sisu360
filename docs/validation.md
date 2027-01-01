@@ -589,3 +589,28 @@ Windows, one confirmed bare X4 standard 30000/1001 original and its LRV. Use one
 | CUDA | LRV | 101.57 / 308.41 | 19.19 / 28.68 | 150.41 / 28.64 | 219 |
 
 Retained percentiles exclude the single open. All 180 request pairs and 720 image pairs matched within their configuration. Each pass decoded 694 original strip pictures or 347 proxy pictures. Rendering triggered zero additional decodes. Only NVDEC to host downloaded decoded pictures, one per decode. Its original run was slower with reuse. Start by reusing the CUDA source for nearby analysis requests. Check seek order, spreading and repeated runs before attributing the differences to any individual cost or introducing a frame cache. No comparison to an external renderer is implied.
+
+## FFmpeg 9.1 and OpenCV 5.1
+
+`fc4480c` updates the development SDKs. Local tests of the motion coverage changes in `487beb1` used the pinned 9.1 FFmpeg tools and libraries and OpenCV 5.1.0 in both C++ and Python 3.13. The strict external application reported a grayscale mean of 34.4469 and one decode for two views. The standalone application also ran without OpenCV. The required consumer rejected disabled OpenCV. Installed wheels were tested outside SisuCutAI.
+
+| Local build | CTest | Python passed / skipped |
+|---|---:|---:|
+| Windows MSVC 19.44 Release CPU | 4/4 | 253 / 29 |
+| Windows MSVC 19.44, NVCC 12.8 Release | 7/7 | 271 / 11 |
+| Debian 13 GCC 14.2 Release CPU | 4/4 | 263 / 19 |
+| Debian 13 Clang 19.1 Release CPU | 4/4 | 263 / 19 |
+
+Both Linux compilers also passed four ASan/UBSan tests each. The Windows GPU run used NVENC for the video tests. The Windows LGPL build lacks libx264, so the CPU-only run skipped those diagnostics. The nine Windows local camera checks were run separately on the CUDA build. See [motion coverage](support.md#motion-coverage) for the aggregate recording checks. Older SDK measurements in this document remain historical.
+
+## Periodic acceleration and heading
+
+Pixel revision 2 adds an experimental refinement to the second X4 bias fit. In a rotating frame, gyro error rotates the measured specific force as well as gravity. A mixture of three fixed-axis sinusoids satisfies a linear relation between each sample and neighbors at ±2 seconds. Fit the relation in each 30 s block and project out changes attributable to refitting that relation. The residual supplies extra constraints on bias only when the force covariance is well conditioned, the prediction error is at most 5% of the centered energy and the regularized correction explains at least 90% of the remaining error. Require two complete qualifying blocks in the same 120 s window. These are conservative experimental thresholds. Quiet and poorly observed motion keep the prior gravity fit.
+
+Repeat the [90-case stress sweep](#inertial-stress-sweep) against `487beb1`. The two 300 s tests in `tests/orientation.cpp` check both signs of a 0.004 rad/s bias during a 0.2 rad pitch and roll excursion with world-relative periodic acceleration. The earlier solver failed the 3° direction limit. On MSVC 19.44 the reversed case changed from 164.828° p95 and 179.575° maximum forward error to 0.535° and 0.890°. GCC 14.2 and Clang 19.1 gave the same new results to three decimals.
+
+All 18 world-relative cases improved in forward error. The largest remaining forward error in that group was 3.196° without injected bias. Two horizon p95 values increased by up to 0.07° despite lower maxima. The other 72 MSVC rows were identical. Body-relative periodic and mixed forces still reached 86.46° and 86.83°. These are synthetic observability failures. Motion quality remains unverified.
+
+An exploratory 200 Hz simulation varied the frequencies, duration, tilt, axes, bias, noise and direction of the acceleration. Across 220 development and 440 second-seed cases, 16 reduced worst forward error and 644 were unchanged, with no larger forward or horizon maximum. Treat the checked-in analytic tests as the reproducible gate. Physical validation still needs independent direction landmarks over long turns.
+
+On Windows CUDA, compare the wheels before and after the change using 83 approved X4 LRVs. Seek to the first, middle and final motion timestamps. Deliver 320 × 180 BGR8 at the four analysis yaws with stereographic projection, pitch −5° and FOV 110° for world, camera heading and FPV. All 2,988 image pairs matched byte for byte with zero decoded-frame downloads. This is a regression check. It does not show improvement on recorded motion.

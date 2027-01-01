@@ -129,12 +129,12 @@ void handheld() {
     }
 }
 
-void correlated_acceleration() {
+void correlated_acceleration(int seconds, bool in_world, float bias) {
     // Smooth pans with sustained non-gravitational force and a small constant
     // sensor bias. Compute body rates from the analytic yaw, pitch and roll.
     std::vector<MotionSample> samples;
     std::vector<Vec> truth;
-    for (int i = 0; i <= 15200; ++i) {
+    for (int i = 0; i <= seconds * 200; ++i) {
         const float t = float(i * step);
         const float yaw = 1.65f * std::sin(.1f * t), pitch = .2f * std::sin(.7f * t);
         const float roll = .2f * std::sin(.4f * t);
@@ -145,7 +145,8 @@ void correlated_acceleration() {
         const Vec dr{0, 0, .08f * std::cos(.4f * t)};
         const Vec rate = rz(-roll) * (rx(-pitch) * dy + dp) + dr;
         const Vec force{.05f * std::sin(.2f * t), .05f * std::sin(3 * t), .05f * std::sin(.6f * t)};
-        samples.push_back({i * step, rate + Vec{.004f, -.004f, .004f}, attitude.inv() * up + force});
+        const Vec acceleration = in_world ? attitude.inv() * force : force;
+        samples.push_back({i * step, rate + Vec{bias, -bias, bias}, attitude.inv() * up + acceleration});
     }
     const OrientationTrack track(samples, 0);
     for (size_t i = 0; i < samples.size(); i += 100) {
@@ -189,7 +190,10 @@ int main() try {
     gravity();
     rotations();
     handheld();
-    correlated_acceleration();
+    correlated_acceleration(76, false, .004f);
+    // Exercise the long, weakly observable case in both bias directions.
+    correlated_acceleration(300, true, -.004f);
+    correlated_acceleration(300, true, .004f);
     invalid_motion();
     std::cout << "synthetic orientation passed\n";
 } catch (const std::exception& e) {

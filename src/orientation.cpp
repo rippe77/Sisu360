@@ -16,6 +16,7 @@ constexpr double bucket_s = .1;
 constexpr size_t fit_window = size_t(120 / bucket_s);
 constexpr double gravity_sigma_s = 15;
 constexpr double gravity_noise_g = .18;
+constexpr double quiet_g = .005;
 constexpr double gyro_error_rad_s = .007;
 constexpr double fpv_step_s = .02;
 constexpr double fpv_sigma_s = .25;
@@ -94,6 +95,115 @@ struct Bucket {
     float trust = 0;
 };
 
+Vec solve(double (&normal)[3][4]) {
+    // The strictly positive prior makes the normal matrix positive definite.
+    for (int i = 0; i < 3; ++i) {
+        const double pivot = normal[i][i];
+        check(std::isfinite(pivot) && pivot > 0, "degenerate gyro bias");
+        for (int j = i; j < 4; ++j)
+            normal[i][j] /= pivot;
+        for (int k = 0; k < 3; ++k) {
+            if (i == k)
+                continue;
+            const double scale = normal[k][i];
+            for (int j = i; j < 4; ++j)
+                normal[k][j] -= normal[i][j] * scale;
+        }
+    }
+    return Vec{float(normal[0][3]), float(normal[1][3]), float(normal[2][3])};
+}
+
+void outer(Mat& sum, Vec a, Vec b) {
+    sum.a = sum.a + a * b.x;
+    sum.b = sum.b + a * b.y;
+    sum.c = sum.c + a * b.z;
+}
+
+constexpr size_t block_size = size_t(30 / bucket_s);
+
+// A sinusoid satisfies f(t-h) + f(t+h) = 2 cos(omega h) f(t). In an unknown
+// fixed frame a mixture of three such modes has a 3x3 matrix in place of
+// the scalar coefficient. Treat this as a testable local model of the force,
+// never as evidence of absolute heading.
+bool periodic_force(double (&normal)[3][4], std::span<const Bucket> block) {
+    constexpr size_t lag = size_t(2 / bucket_s);
+    // Drop the last bucket, which may contain a partial interval.
+    constexpr size_t n = block_size - 1 - 2 * lag;
+    using Row = std::array<Vec, 4>;
+    std::array<Row, block_size> rows;
+    const auto& origin = block[block_size / 2].reach;
+    for (size_t t = 0; t < block_size - 1; ++t) {
+        const auto& step = block[t];
+        if (step.trust == 0)
+            return false;
+        // Yaw errors rotate lateral acceleration as well as gravity.
+        for (int j = 0; j < 3; ++j)
+            rows[t][j] = (step.reach[j] - origin[j]).cross(step.force);
+        rows[t][3] = step.force;
+    }
+
+    Row mean{}, neighbors{};
+    for (size_t t = lag; t < lag + n; ++t)
+        for (int j = 0; j < 4; ++j) {
+            mean[j] = mean[j] + rows[t][j];
+            neighbors[j] = neighbors[j] + rows[t - lag][j] + rows[t + lag][j];
+        }
+    // Fit an intercept per channel by centering the two sides separately.
+    const auto x = [&](size_t t, int j) { return rows[t][j] - mean[j] * (1.f / n); };
+    const auto y = [&](size_t t, int j) {
+        return rows[t - lag][j] + rows[t + lag][j] - neighbors[j] * (1.f / n);
+    };
+    Mat covariance{{}, {}, {}}, cross{{}, {}, {}};
+    for (size_t t = lag; t < lag + n; ++t) {
+        outer(covariance, x(t, 3), x(t, 3));
+        outer(cross, y(t, 3), x(t, 3));
+    }
+    const auto [a, b, c] = covariance;
+    const float energy = a.x + b.y + c.z;
+    const float det = a.dot(b.cross(c));
+    if (energy <= n * quiet_g * quiet_g || det <= 1e-6f * energy * energy * energy)
+        return false;
+    const Mat inverse{b.cross(c) * (1 / det), c.cross(a) * (1 / det), a.cross(b) * (1 / det)};
+    const Mat model = cross * inverse;
+    // Refitting the recurrence absorbs any Jacobian component in the span
+    // of the observed force. Project these components out before fitting bias.
+    std::array<Mat, 3> absorbed;
+    for (int j = 0; j < 3; ++j) {
+        Mat terms{{}, {}, {}};
+        for (size_t t = lag; t < lag + n; ++t)
+            outer(terms, y(t, j) - model * x(t, j), x(t, 3));
+        absorbed[j] = terms * inverse;
+    }
+    double sums[3][4]{}, error = 0;
+    for (size_t t = lag; t < lag + n; ++t) {
+        Row residual;
+        residual[3] = y(t, 3) - model * x(t, 3);
+        error += residual[3].dot(residual[3]);
+        for (int j = 0; j < 3; ++j)
+            residual[j] = y(t, j) - model * x(t, j) - absorbed[j] * x(t, 3);
+        for (int j = 0; j < 3; ++j)
+            for (int k = 0; k < 4; ++k)
+                sums[j][k] += residual[j].dot(residual[k]);
+    }
+    // Reject weak predictions and require the bias correction to explain
+    // at least 90% of the remaining error, including its regularization cost.
+    if (error <= 0 || error > .05 * energy)
+        return false;
+    const double variance = quiet_g * quiet_g + error / n;
+    double trial[3][4];
+    for (int j = 0; j < 3; ++j) {
+        std::copy_n(sums[j], 4, trial[j]);
+        trial[j][j] += variance / (gyro_error_rad_s * gyro_error_rad_s);
+    }
+    const Vec bias = solve(trial);
+    if (bias.x * sums[0][3] + bias.y * sums[1][3] + bias.z * sums[2][3] < .9 * error)
+        return false;
+    for (int j = 0; j < 3; ++j)
+        for (int k = 0; k < 4; ++k)
+            normal[j][k] += sums[j][k] / variance;
+    return true;
+}
+
 void add_window(double (&normal)[3][4], std::span<const Bucket> steps, bool refine) {
     Vec gravity{};
     std::array<Vec, 3> mean{};
@@ -116,7 +226,6 @@ void add_window(double (&normal)[3][4], std::span<const Bucket> steps, bool refi
     if (refine) {
         // After the first fit, clean gravity measurements constrain small residual
         // errors much more tightly. Keep a 5 mg floor to avoid amplifying roundoff.
-        constexpr double quiet_g = .005;
         double scatter = 0, magnitude_error = 0;
         for (const auto& step : steps) {
             const Vec residual = step.force - gravity;
@@ -127,8 +236,19 @@ void add_window(double (&normal)[3][4], std::span<const Bucket> steps, bool refi
         // Correlated acceleration can mimic gyro drift for many seconds.
         // Tighten the fit only when the observed magnitude is consistent
         // with gravity to within the same 5 mg noise floor.
-        if (magnitude_error <= total * quiet_g * quiet_g)
+        if (magnitude_error <= total * quiet_g * quiet_g) {
             noise2 = std::clamp(scatter / total, quiet_g * quiet_g, noise2);
+        } else if (steps.size() >= 2 * block_size) {
+            double local[3][4]{};
+            int supported = 0;
+            for (size_t i = 0; i + block_size <= steps.size(); i += block_size)
+                supported += periodic_force(local, steps.subspan(i, block_size));
+            // One short or ambiguous interval cannot override the ordinary fit.
+            if (supported >= 2)
+                for (int j = 0; j < 3; ++j)
+                    for (int k = 0; k < 4; ++k)
+                        normal[j][k] += local[j][k];
+        }
     }
     const Vec up = gravity.unit();
     for (const auto& step : steps) {
@@ -156,21 +276,7 @@ Vec fit_bias(std::span<const Bucket> steps, Vec previous, bool refine) {
         steps = steps.subspan(count);
     }
 
-    // The strictly positive prior makes the normal matrix positive definite.
-    for (int i = 0; i < 3; ++i) {
-        const double pivot = normal[i][i];
-        check(std::isfinite(pivot) && pivot > 0, "degenerate gyro bias");
-        for (int j = i; j < 4; ++j)
-            normal[i][j] /= pivot;
-        for (int k = 0; k < 3; ++k) {
-            if (i == k)
-                continue;
-            const double scale = normal[k][i];
-            for (int j = i; j < 4; ++j)
-                normal[k][j] -= normal[i][j] * scale;
-        }
-    }
-    return previous + Vec{float(normal[0][3]), float(normal[1][3]), float(normal[2][3])};
+    return previous + solve(normal);
 }
 
 std::vector<MotionQuaternion> gravity_corrections(const std::vector<Bucket>& steps) {
