@@ -1686,6 +1686,11 @@ Sisu360 independently selected half lens size for the X4 original and
 native lens size for the LRV. The preview fixture keeps the same original
 aim knots and source-time curve across and outside the requested interval.
 
+On Debian 13 under WSL2, an installed GCC 14.2 and CUDA 13.1 wheel
+matched the same 19 pictures per backend before encoding, at both
+depths, including the nine out-of-order results. The camera inputs and
+reference traces were mounted read-only and the container had no network.
+
 Use the local diagnostic runner `examples/compare_shot.py` with
 `--window START STOP` and the full `--frames` count. Add `--proxy`
 for a confirmed matching X4 LRV. Use `--preview` alone to exercise
