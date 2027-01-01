@@ -149,6 +149,28 @@ print(frame.pts, frame.time_base, gray.shape)
 
 See [offline consumer experiments](docs/consumer.md) for shared random views, exact presentation sequences and stitched camera conventions.
 
+`VideoCapture` keeps one decoded picture for interactive camera changes.
+`read()` advances and renders a BGR NumPy image. After `grab()` or
+`seek_pts()`, `retrieve()` and `render_views()` can render the held picture
+repeatedly. Use `read_into()` or `retrieve_into()` to reuse a NumPy buffer.
+
+```python
+with sisu360.VideoCapture(path, lens="bare", motion=True) as camera:
+    camera.set_resolution(640, 360)
+    camera.set_stabilization("world")
+    if camera.grab():
+        front, right, back, left = camera.render_views(
+            [{"yaw": angle} for angle in (0, 90, 180, -90)]
+        )
+        print(camera.pts, camera.time_base)
+```
+
+The example assumes a confirmed bare X4 recording. Pass `motion=True` at
+open to enable stabilized views. A clean EOF returns `(False, None)` from
+`read()`. Access after `release()` and decoder failures raise errors
+during acquisition. Use the normal source options to select input layout,
+proxy, processing backend and reference configuration.
+
 ## Prototype contract
 
 - `sisu360::inspect(path, options)` and Python `sisu360.inspect(path, **options)` return metadata without creating a GPU context or starting the source decoder. FFmpeg can decode internally when a header lacks dimensions or timing. `stream_probes` counts calls to its stream discovery routine. Unknown firmware is empty, unknown bit depth is zero. A calibration identifier describes the original lens data, crop, track order and cover. Keep it private. Read `warnings` before using `capabilities`, which describe experimental operations only. A matching proxy passes capture, track and initial timestamp checks. Continue to verify timing on real inputs.

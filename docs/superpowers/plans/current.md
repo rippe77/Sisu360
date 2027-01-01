@@ -18,6 +18,10 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    two workflows from request to usable images, separately from export.
    Qualify both platforms and the supported input configurations before
    routing them through the consumer's integration branch.
+   - [x] Implement the host API and test the installed CPU wheel with
+     MSVC and GCC, including video-only OpenCV export.
+   - [ ] Measure the production analysis and interactive preview
+     workloads on approved recordings with equivalent render settings.
 2. [ ] **Build and verify optional CUDA OpenCV.** Build OpenCV 5.1 with
    Python bindings and the CUDA modules on Windows and Linux in isolated
    development environments. Verify four views from one decoded X4 instant
