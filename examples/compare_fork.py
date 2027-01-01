@@ -248,12 +248,20 @@ def integer_fields(row, **expected):
                                          for k, value in expected.items())
 
 
-def check_export(args, data, source, destination, rate, *, preview_start=None, shot_frames=None):
+def video_format(encoder):
+    if encoder == "prores_ks":
+        return "prores", "yuv422p10le"
+    require(encoder in ("libx264", "h264_nvenc"), "unknown diagnostic encoder")
+    return "h264", "yuv420p"
+
+
+def check_export(args, data, source, destination, rate, *, preview_start=None, shot_frames=None,
+                 encoder="prores_ks"):
     """Check the fork's own selection before inspecting the encoded result."""
     facts = json_object(data, "invalid diagnostic JSON")
     require(same_file(source, facts.get("rendered_from")), "diagnostic rendered_from mismatch")
     require(same_file(destination, facts.get("output_path")), "diagnostic output path mismatch")
-    require(facts.get("decoder") == "software" and facts.get("encoder") == "prores_ks",
+    require(facts.get("decoder") == "software" and facts.get("encoder") == encoder,
             "diagnostic decoder or encoder mismatch")
     require(integer_fields(facts, interpolated_frames=0)
             and (getattr(args, "allow_vfi_fallback", False) or facts.get("vfi_warning") is None),
@@ -288,12 +296,13 @@ def check_export(args, data, source, destination, rate, *, preview_start=None, s
                 and rounded(facts.get("duration_s"), duration),
                 "diagnostic preview selection, dimensions or interval mismatch")
     else:
+        codec, pixel_format = video_format(encoder)
         verified = facts.get("verification")
         require(facts.get("metadata_stripped") is True
                 and integer_fields(verified, width=args.width, height=args.height,
                                    frame_count=args.frames, unexpected_repeated_frames=0)
                 and verified.get("verified") is True and verified.get("has_audio") is False
-                and verified.get("codec") == "prores" and verified.get("pix_fmt") == "yuv422p10le"
+                and verified.get("codec") == codec and verified.get("pix_fmt") == pixel_format
                 and rounded(verified.get("video_duration_s"), duration)
                 and rounded(verified.get("frames_per_second"), rate),
                 "diagnostic export verification mismatch")
@@ -310,11 +319,11 @@ def video_tool(args, name):
     return override or name
 
 
-def probe_output(args, destination, rate, *, tags=None):
+def probe_output(args, destination, rate, *, tags=None, encoder="prores_ks"):
     """Independently decode every preview or export frame on its exact output clock."""
     probe = video_tool(args, "ffprobe")
     entries = ("stream=codec_type,codec_name,profile,pix_fmt,width,height,time_base,duration_ts,"
-               "color_range,color_space,color_primaries,color_transfer:frame=width,height,pts")
+               "color_range,color_space,color_primaries,color_transfer:frame=width,height,pts,duration")
     try:
         result = subprocess.run([probe, "-v", "error", "-threads", "1",
                                  "-of", "json", "-show_entries", entries, destination],
@@ -326,10 +335,12 @@ def probe_output(args, destination, rate, *, tags=None):
     streams, frames = report.get("streams"), report.get("frames")
     require(isinstance(streams, list) and len(streams) == 1, "unexpected diagnostic streams")
     stream = streams[0]
+    codec, pixel_format = video_format(encoder)
     require(integer_fields(stream, width=args.width, height=args.height)
             and stream.get("codec_type") == "video"
-            and stream.get("codec_name") == "prores" and stream.get("profile") == "HQ"
-            and stream.get("pix_fmt") == "yuv422p10le", "diagnostic stream mismatch")
+            and stream.get("codec_name") == codec
+            and (codec != "prores" or stream.get("profile") == "HQ")
+            and stream.get("pix_fmt") == pixel_format, "diagnostic stream mismatch")
     if tags is not None:
         require(stream.get("color_range") == "tv" and stream.get("color_space") == "bt709"
                 and (stream.get("color_primaries"), stream.get("color_transfer")) == tags,
@@ -339,7 +350,14 @@ def probe_output(args, destination, rate, *, tags=None):
     except (KeyError, ValueError, TypeError, ZeroDivisionError):
         raise Mismatch("invalid diagnostic time base") from None
     require(tick > 0, "invalid diagnostic time base")
-    require(type(stream.get("duration_ts")) is int and stream["duration_ts"] * tick == args.frames / rate,
+    duration = args.frames / rate
+    valid_durations = {duration / tick}
+    if codec == "h264":
+        # MP4 edits use the default 1 kHz movie clock. The frame durations
+        # below still have to match the media clock exactly.
+        movie_ticks = (duration * 1000 + Fraction(1, 2)) // 1
+        valid_durations.add((Fraction(movie_ticks, 1000) / tick + Fraction(1, 2)) // 1)
+    require(type(stream.get("duration_ts")) is int and stream["duration_ts"] in valid_durations,
             "diagnostic duration mismatch")
     require(isinstance(frames, list) and len(frames) == args.frames, "diagnostic frame count mismatch")
     for i, frame in enumerate(frames):
@@ -347,6 +365,9 @@ def probe_output(args, destination, rate, *, tags=None):
                 "diagnostic frame dimensions mismatch")
         require(type(frame.get("pts")) is int and frame["pts"] * tick == i / rate,
                 "diagnostic output PTS mismatch")
+        if codec == "h264":
+            require(type(frame.get("duration")) is int and frame["duration"] * tick == 1 / rate,
+                    "diagnostic frame duration mismatch")
     return tick
 
 
@@ -359,11 +380,14 @@ def ffmpeg(tool, stage, *options, stdin=None):
     return run.stdout
 
 
-def decoded_hashes(args, tool, path, tick, rate):
-    """Hash native 10-bit YUV planes, preserving every decoded sample and timestamp."""
+def decoded_hashes(args, tool, path, tick, rate, *, encoder="prores_ks"):
+    """Hash the native YUV planes, preserving every decoded sample and timestamp."""
+    _, pixel_format = video_format(encoder)
+    area = args.width * args.height
+    expected_size = 4 * area if pixel_format == "yuv422p10le" else 3 * area // 2
     lines = ffmpeg(tool, "framehash", "-v", "error", "-xerror", "-threads", "1",
                    "-i", path, "-map", "0:v:0", "-fps_mode", "passthrough", "-enc_time_base", "demux",
-                   "-c:v", "rawvideo", "-pix_fmt", "+yuv422p10le", "-threads", "1",
+                   "-c:v", "rawvideo", "-pix_fmt", "+" + pixel_format, "-threads", "1",
                    "-f", "framehash", "-hash", "sha256", "pipe:1").splitlines()
     require(b"#hash: SHA256" in lines and f"#tb 0: {tick.numerator}/{tick.denominator}".encode() in lines,
             "unexpected framehash header")
@@ -376,7 +400,7 @@ def decoded_hashes(args, tool, path, tick, rate):
                 "invalid framehash record")
         stream, dts, pts, duration, size = map(int, fields[:5])
         require(stream == 0 and dts == pts and tick*pts == len(hashes)/rate
-                and tick*duration == 1/rate and size == 4*args.width*args.height,
+                and tick*duration == 1/rate and size == expected_size,
                 "framehash timing or plane size mismatch")
         digest = fields[5]
         require(len(digest) == 64 and all(c in b"0123456789abcdef" for c in digest),
@@ -387,12 +411,32 @@ def decoded_hashes(args, tool, path, tick, rate):
 
 
 def compare_exports(args, src, folder, aims, ref):
-    return compare_prores(args, folder, ref,
-                          lambda sink: compare_sequence(args, src, folder, aims, observe=sink))
+    return compare_encoded(args, folder, ref,
+                           lambda sink: compare_sequence(args, src, folder, aims, observe=sink))
 
 
-def compare_prores(args, folder, ref, compare):
-    expected = decoded_hashes(args, ref.tool, ref.path, ref.tick, ref.rate)
+def delivery_options(encoder, width, height, rate):
+    if encoder == "prores_ks":
+        return ["-c:v", encoder, "-profile:v", "3", "-vendor", "apl0", "-pix_fmt",
+                "yuv422p10le", "-movflags", "+write_colr", "-f", "mov"]
+    # Match the video-only defaults in the pinned fork's ffmpeg.blood.
+    peak = width * height * float(rate)
+    options = ["-c:v", encoder]
+    if encoder == "libx264":
+        peak *= .35
+        options += ["-preset", "fast", "-crf", "18", "-maxrate", str(int(peak)),
+                    "-bufsize", str(int(2 * peak))]
+    else:
+        peak *= .48
+        options += ["-preset", "p6", "-tune", "hq", "-rc", "vbr", "-cq", "18",
+                    "-b:v", "0", "-maxrate", str(int(peak))]
+    return options + ["-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4"]
+
+
+def compare_encoded(args, folder, ref, compare, *, encoder="prores_ks"):
+    codec, pixel_format = video_format(encoder)
+    options = delivery_options(encoder, args.width, args.height, ref.rate)
+    expected = decoded_hashes(args, ref.tool, ref.path, ref.tick, ref.rate, encoder=encoder)
     primaries, transfer = ref.tags
     suffix = f":color_primaries={primaries}:color_trc={transfer}" if primaries else ""
     vf = ("scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,"
@@ -400,17 +444,16 @@ def compare_prores(args, folder, ref, compare):
     rate = f"{ref.rate.numerator}/{ref.rate.denominator}"
 
     def encode(raw, stage):
-        require(raw.tell() == args.frames * args.width * args.height * 6, "incomplete ProRes input")
+        require(raw.tell() == args.frames * args.width * args.height * 6, "incomplete export input")
         raw.seek(0)
-        path = folder.parent / "check.mov"
+        path = folder.parent / ("check.mov" if codec == "prores" else "check.mp4")
         ffmpeg(ref.tool, stage, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb48le",
                "-s", f"{args.width}x{args.height}", "-r", rate, "-i", "pipe:0", "-map", "0:v:0",
-               "-vf", vf, "-c:v", "prores_ks", "-profile:v", "3", "-vendor", "apl0", "-pix_fmt",
-               "yuv422p10le", "-movflags", "+write_colr", "-f", "mov", path, stdin=raw)
+               "-vf", vf, *options, path, stdin=raw)
         require(path.is_file() and path.stat().st_size > 0, f"missing output for {stage}")
         try:
-            tick = probe_output(args, path, ref.rate, tags=ref.tags)
-            actual = decoded_hashes(args, ref.tool, path, tick, ref.rate)
+            tick = probe_output(args, path, ref.rate, tags=ref.tags, encoder=encoder)
+            actual = decoded_hashes(args, ref.tool, path, tick, ref.rate, encoder=encoder)
         except Mismatch as error:
             raise Mismatch(f"{stage} validation failed ({error})") from None
         path.unlink()
@@ -423,7 +466,7 @@ def compare_prores(args, folder, ref, compare):
             raw.write(np.ascontiguousarray(bgr[..., ::-1], dtype="<u2"))
 
         report = compare(collect)
-        differing = encode(raw, "Sisu360 ProRes export")
+        differing = encode(raw, "Sisu360 export")
         # Re-encode the validated reference RGB48 as a control for the pipeline.
         raw.seek(0)
         raw.truncate()
@@ -435,7 +478,7 @@ def compare_prores(args, folder, ref, compare):
             raise Mismatch(f"reference replay mismatch at output {replay[0]}")
     report["export"] = dict(frames=args.frames, exact=args.frames - len(differing),
                             first_mismatch_output=differing[0] if differing else None,
-                            reference_replay_exact=args.frames, pixel_format="yuv422p10le")
+                            reference_replay_exact=args.frames, pixel_format=pixel_format)
     return report
 
 

@@ -61,3 +61,16 @@ batches. Try a device reduction or a tile that combines its four developed
 codes in registers. Preserve integer division, the same sensor samples,
 padding rules and exact output. Keep the current implementation as the
 comparison control.
+
+## MP4 movie clock precision
+
+**Recorded 2027-01-01. Deferred.** A ten-frame 30 fps reference MP4
+reported a 5115-tick edit duration on a 15360 Hz stream clock. Its
+ten media samples each occupied exactly 512 ticks at the correct
+presentation times. The default 1000 Hz movie clock rounds the edit
+before it is interpreted on the media clock.
+
+If a consumer needs sub-millisecond edit precision, test a movie
+timescale that can represent the chosen rational frame cadence and
+account for audio. Check playback and seeking with the real consumers.
+Keep the fork's default MP4 behavior as the comparison control.

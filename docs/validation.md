@@ -1695,3 +1695,27 @@ Use the local diagnostic runner `examples/compare_shot.py` with
 `--window START STOP` and the full `--frames` count. Add `--proxy`
 for a confirmed matching X4 LRV. Use `--preview` alone to exercise
 the preview raster across an entire shot.
+
+### H.264 delivery at preview and 1080p sizes
+
+Compare two real X4 windows on Windows with the pinned fork and FFmpeg
+9.1. Use ungraded, video-only H.264 MP4. Run both libx264 and NVENC
+with the same encoder settings on both sides.
+
+| Input | Output | Camera and playback | Pictures |
+|---|---|---|---:|
+| Matching X4 LRV, 24 fps | 960 × 540 at 30 fps | Stereographic camera heading, source position 62.75, initial freeze and half a native frame per output frame. Render [3, 13) of a 17-frame shot. | 10 |
+| Bare X4 original, 30000/1001 fps | 1920 × 1080 at source rate | Rectilinear world hold, 1× from source position 134.5, yaw crossing ±180° and no virtual shutter. | 3 |
+
+The clip comparison checks presence of every media frame, exact durations
+and presentation timestamps, input digests, poses, seam updates, both
+pre-encoder bit depths and the decoded YUV420P samples. Re-encoding
+the reference RGB48 through the same pipeline provides an independent
+replay check. At 30 fps the rounded MP4 edit reduced the reported
+overall duration by five ticks at 15360 Hz. Each sample still occupied
+exactly 512 ticks at its expected presentation position.
+
+Each Windows rendering backend matched all 13 decoded pictures for
+each H.264 encoder. Each of the four renderer and encoder combinations
+also matched 11,404,800 RGB48 and BGR8 pixels and six out-of-order
+requests. Linux H.264 delivery and audio muxing remain separate checks.

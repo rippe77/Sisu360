@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import numpy as np
 import sisu360 as s
 
-from compare_fork import (Mismatch, PROJECTIONS, check_export, compare_prores,
+from compare_fork import (Mismatch, PROJECTIONS, check_export, compare_encoded,
                           ffmpeg, integer_fields, numeric, probe_output,
                           require, rotations, video_tool, view_key, worst_angle)
 
@@ -201,8 +201,10 @@ def compare(args):
     render = SimpleNamespace(**vars(args))
     render.frames, render.width, render.height = stop - start, width, height
     require(shot.frame_count == render.frames, "Sisu360 preview frame count mismatch")
+    mode = getattr(args, "encoder", "prores")
+    encoder = {"prores": "prores_ks", "software": "libx264", "nvenc": "h264_nvenc"}[mode]
     with TemporaryDirectory() as root:
-        dest = Path(root) / "export.mov"
+        dest = Path(root) / ("export.mov" if mode == "prores" else "export.mp4")
         folder = Path(root) / "trace"
         folder.mkdir()
         env = dict(os.environ, REFRAME360_RAW_DIR=str(folder), REFRAME360_RAW_RGB="1",
@@ -214,6 +216,8 @@ def compare(args):
         env["FFMPEG"] = str(Path(binary).absolute())
         cmd = [args.diagnostic, "shot-preview" if preview else "clip-export", "-",
                "--decoder", "software", "--color-grade", "none", "-o", str(dest)]
+        if mode != "prores":
+            cmd += ["--encoder", mode]
         if preview:
             cmd += ["--start-frame", str(start), "--end-frame", str(stop)]
             if not args.proxy:
@@ -225,7 +229,7 @@ def compare(args):
         require(run.returncode == 0 and dest.is_file(), "local diagnostic export failed")
         render.allow_vfi_fallback = True
         color = check_export(render, run.stdout, source, dest, rate, shot_frames=args.frames,
-                             preview_start=start if preview else None)
+                             preview_start=start if preview else None, encoder=encoder)
         if args.check_export:
             version = ffmpeg(env["FFMPEG"], "version", "-version").split()
             require(len(version) >= 3 and version[:2] == [b"ffmpeg", b"version"]
@@ -234,11 +238,12 @@ def compare(args):
             tags = {"Rec.709": ("bt709", "bt709"), "HLG": ("bt2020", "arib-std-b67"),
                     "I-Log": (None, None), "X3 LOG": (None, None)}.get(color)
             require(tags is not None, "unknown reference recording color")
-            tick = probe_output(render, dest, rate, tags=tags)
+            tick = probe_output(render, dest, rate, tags=tags, encoder=encoder)
             export = SimpleNamespace(tool=env["FFMPEG"], rate=rate, path=dest, tick=tick, tags=tags)
-            return compare_prores(render, folder, export,
-                                  lambda sink: compare_images(render, folder, shot, byte_shot, sink))
-        probe_output(render, dest, rate)
+            return compare_encoded(render, folder, export,
+                                   lambda sink: compare_images(render, folder, shot, byte_shot, sink),
+                                   encoder=encoder)
+        probe_output(render, dest, rate, encoder=encoder)
         return compare_images(render, folder, shot, byte_shot)
 
 
@@ -270,6 +275,8 @@ def main():
         parser.add_argument(f"--{option}", type=float, default=default)
     parser.add_argument("--replay", action="store_true")
     parser.add_argument("--check-export", action="store_true")
+    parser.add_argument("--encoder", choices=("prores", "software", "nvenc"), default="prores",
+                        help="delivery comparison with ProRes, libx264 or H.264 NVENC")
     try:
         args = parser.parse_args()
         report = compare(args)

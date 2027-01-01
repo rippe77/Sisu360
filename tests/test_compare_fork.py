@@ -450,6 +450,67 @@ def test_decoded_hashes_reject_partial_or_mistimed_frames(monkeypatch):
                                      Fraction(30000, 1001))
 
 
+def test_decoded_software_h264(tmp_path):
+    module = runpy.run_path(str(SCRIPT))
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg or not shutil.which("ffprobe"):
+        pytest.skip("H.264 comparison needs FFmpeg tools")
+    encoders = subprocess.check_output([ffmpeg, "-hide_banner", "-encoders"], timeout=30)
+    if b" libx264 " not in encoders:
+        pytest.skip("optional libx264 encoder")
+
+    rate = Fraction(25)
+    args = SimpleNamespace(width=128, height=72, frames=4)
+    shape = (args.frames, args.height, args.width, 3)
+    rgb = np.arange(np.prod(shape), dtype=np.uint32).reshape(shape).astype("<u2")
+    folder = tmp_path / "trace"
+    folder.mkdir()
+    for i, image in enumerate(rgb):
+        image.tofile(folder / f"frame-{i}.rgb48le")
+    path = tmp_path / "reference.mp4"
+    tags = ("bt709", "bt709")
+    vf = ("scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,"
+          "setparams=colorspace=bt709:range=tv:color_primaries=bt709:color_trc=bt709")
+    subprocess.run([ffmpeg, "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb48le", "-s",
+                    "128x72", "-r", "25/1", "-i", "pipe:0", "-map", "0:v:0", "-vf", vf,
+                    "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-maxrate", "80640",
+                    "-bufsize", "161280", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+                    "-f", "mp4", path], input=rgb.tobytes(), check=True, capture_output=True,
+                   timeout=30)
+    encoder = "libx264"
+    tick = module["probe_output"](args, path, rate, tags=tags, encoder=encoder)
+    ref = SimpleNamespace(tool=ffmpeg, rate=rate, tick=tick, path=path, tags=tags)
+
+    def render(sink):
+        for image in rgb:
+            sink(image[..., ::-1], None)
+        return {}
+
+    comparison = module["compare_encoded"](args, folder, ref, render, encoder=encoder)
+    assert comparison["export"]["exact"] == comparison["export"]["reference_replay_exact"] == 4
+    assert comparison["export"]["pixel_format"] == "yuv420p"
+
+
+def test_h264_edit_duration_uses_millisecond_movie_clock(monkeypatch):
+    module = runpy.run_path(str(SCRIPT))
+    args = SimpleNamespace(width=128, height=72, frames=10)
+    stream = dict(width=128, height=72, codec_type="video", codec_name="h264",
+                  pix_fmt="yuv420p", time_base="1/15360", duration_ts=5115)
+    frames = [dict(width=128, height=72, pts=512 * i, duration=512) for i in range(10)]
+    report = dict(streams=[stream], frames=frames)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(
+        returncode=0, stdout=json.dumps(report).encode(), stderr=b""))
+    probe = module["probe_output"]
+    assert probe(args, "private_output", Fraction(30), encoder="libx264") == Fraction(1, 15360)
+    frames[-1]["duration"] = 507
+    with pytest.raises(module["Mismatch"], match="frame duration"):
+        probe(args, "private_output", Fraction(30), encoder="libx264")
+    frames[-1]["duration"] = 512
+    stream["duration_ts"] = 5114
+    with pytest.raises(module["Mismatch"], match="diagnostic duration"):
+        probe(args, "private_output", Fraction(30), encoder="libx264")
+
+
 @pytest.mark.parametrize("proxy", [False, True])
 def test_capture_temporary_trace_and_remove_private_outputs(capture, proxy):
     targets = []
