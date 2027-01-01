@@ -493,6 +493,7 @@ def test_decoded_software_h264(tmp_path):
 
 def test_h264_edit_duration_uses_millisecond_movie_clock(monkeypatch):
     module = runpy.run_path(str(SCRIPT))
+    monkeypatch.delenv("FFPROBE", raising=False)
     args = SimpleNamespace(width=128, height=72, frames=10)
     stream = dict(width=128, height=72, codec_type="video", codec_name="h264",
                   pix_fmt="yuv420p", time_base="1/15360", duration_ts=5115)

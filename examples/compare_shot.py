@@ -201,6 +201,7 @@ def compare(args):
     render = SimpleNamespace(**vars(args))
     render.frames, render.width, render.height = stop - start, width, height
     require(shot.frame_count == render.frames, "Sisu360 preview frame count mismatch")
+    grade = getattr(args, "color_grade", "none")
     mode = getattr(args, "encoder", "prores")
     encoder = {"prores": "prores_ks", "software": "libx264", "nvenc": "h264_nvenc"}[mode]
     with TemporaryDirectory() as root:
@@ -215,7 +216,7 @@ def compare(args):
         require(binary, "cannot find FFmpeg")
         env["FFMPEG"] = str(Path(binary).absolute())
         cmd = [args.diagnostic, "shot-preview" if preview else "clip-export", "-",
-               "--decoder", "software", "--color-grade", "none", "-o", str(dest)]
+               "--decoder", "software", "--color-grade", grade, "-o", str(dest)]
         if mode != "prores":
             cmd += ["--encoder", mode]
         if preview:
@@ -230,6 +231,8 @@ def compare(args):
         render.allow_vfi_fallback = True
         color = check_export(render, run.stdout, source, dest, rate, shot_frames=args.frames,
                              preview_start=start if preview else None, encoder=encoder)
+        require(grade == "none" or color == "Rec.709",
+                "rec709 comparison requires a reference Rec.709 source without a grade conversion")
         if args.check_export:
             version = ffmpeg(env["FFMPEG"], "version", "-version").split()
             require(len(version) >= 3 and version[:2] == [b"ffmpeg", b"version"]
@@ -275,6 +278,8 @@ def main():
         parser.add_argument(f"--{option}", type=float, default=default)
     parser.add_argument("--replay", action="store_true")
     parser.add_argument("--check-export", action="store_true")
+    parser.add_argument("--color-grade", choices=("none", "rec709"), default="none",
+                        help="rec709 compares the consumer preset on verified Rec.709 input")
     parser.add_argument("--encoder", choices=("prores", "software", "nvenc"), default="prores",
                         help="delivery comparison with ProRes, libx264 or H.264 NVENC")
     try:

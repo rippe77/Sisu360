@@ -312,7 +312,8 @@ def check_export(args, data, source, destination, rate, *, preview_start=None, s
 def video_tool(args, name):
     """Match the fork's explicit override, portable Windows install and PATH order."""
     override = os.environ.get(name.upper())
-    if not override and os.name == "nt" and (binary := shutil.which(args.diagnostic)):
+    diagnostic = getattr(args, "diagnostic", None)
+    if not override and os.name == "nt" and diagnostic and (binary := shutil.which(diagnostic)):
         local = Path(binary).with_name(name + ".exe")
         if local.is_file():
             return str(local)

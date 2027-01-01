@@ -48,6 +48,11 @@ Once the shot sequence is qualified, compare sequential decoding, selective seek
 
 Measure open time, first-picture latency, working set and sequential or random rendering on long one-to-one, frozen and retimed sequences. If the planning pass dominates, evaluate reusing calculations within a bounded window. Keep source indices, first-view lens resolution and exact shutter behavior as acceptance checks.
 
+The [164-picture preview](validation.md#preview-history-across-164-source-pictures)
+includes backward seeks through the moving seam history. Measure resuming
+from a retained seam state before replaying the full history. Preserve
+the selected picture order, exact seek points and initial preview seam.
+
 ### Reducing fine stills on the device
 
 **Recorded 2027-01-01. Deferred.** Reference stills quantize each point on

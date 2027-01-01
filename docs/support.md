@@ -54,10 +54,11 @@ The [clipped moving previews](validation.md#clipped-moving-previews)
 verify preview sizing, fresh seam history and full-shot timing on
 selected X4 and MAX windows. The [longer LRV run](validation.md#preview-history-across-164-source-pictures)
 checks exact output and backward replay across more than 128 source pictures.
-The [Windows H.264 comparison](validation.md#h264-delivery-at-preview-and-1080p-sizes)
-verifies both software and NVENC delivery on tested X4 windows after
-FFmpeg encodes the library's frames. Sisu360 exposes video frames for
-the caller's encoder.
+The [H.264 comparison](validation.md#h264-delivery-at-preview-and-1080p-sizes)
+verifies libx264 on Windows and WSL2 and NVENC on Windows for the
+tested X4 windows. Sisu360 exposes video frames for the caller's encoder.
+The [late X4 shots](validation.md#original-only-2160p-and-a-late-proxy-preview)
+include both original-only 2160p delivery and a clipped proxy preview.
 The shot fallback uses nearest source pictures for rate conversion.
 Optical-flow interpolation, grading and sound are outside this evidence.
 

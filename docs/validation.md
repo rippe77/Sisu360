@@ -1718,4 +1718,51 @@ exactly 512 ticks at its expected presentation position.
 Each Windows rendering backend matched all 13 decoded pictures for
 each H.264 encoder. Each of the four renderer and encoder combinations
 also matched 11,404,800 RGB48 and BGR8 pixels and six out-of-order
-requests. Linux H.264 delivery and audio muxing remain separate checks.
+requests. On Debian 13 under WSL2, FFmpeg 9.1 with libx264 reproduced
+the 13 Windows reference MP4 frames with both GCC 14.2 CPU and CUDA
+13.1 rendering. The native samples and presentation times matched in
+every case, including the reference replay. The same installed wheel
+passed 97 synthetic shot and diagnostic tests. Linux NVENC encoding
+and audio muxing remain separate checks.
+
+### Original-only 2160p and a late proxy preview
+
+Use a verified bare 24 fps X4 pair. Start the original-only shot
+5.5 frames before the end of motion coverage. Render three 3840 ×
+2160 stereographic pictures in camera heading, from yaw 169° to
+−179° with FOV 95° to 103°, at 1× and with zero shutter. Independently
+check a seven-frame, 960 × 540 fisheye preview from the matching LRV.
+Use FPV hold, 180° shutter and output range [3, 10) of a shot starting
+13.5 source frames before the end of motion coverage.
+
+Both Windows renderers matched all 10 pictures before encoding at
+both bit depths and after ProRes decode. This includes 24,883,200
+exact 2160p pixels and 3,628,800 exact proxy preview pixels per
+backend. The input, pose, seam and exact presentation-time checks
+passed. Six out-of-order results per backend matched the linear
+render.
+
+### Rec.709 consumer preset
+
+Pass the `rec709` grade selection to the fork and independently
+require the reference to identify the recording as Rec.709. Compare
+the tagged delivery and both pre-encoder depths. Use the consumer's
+stereographic world hold with yaw 171° to −179°, pitch −5° to 10°
+and FOV 95° to 103°.
+
+| Input | Output | Verified frames per Windows backend |
+|---|---|---:|
+| Bare 24 fps X4 original | 2160 × 3840 portrait, sharp shutter, ProRes | 3 |
+| Matching X4 LRV | 540 × 960 portrait preview, 180° shutter, H.264 NVENC | 5 |
+| Original GoPro MAX | 640 × 360, sharp shutter, ProRes | 3 |
+
+All 11 decoded frames and 28,166,400 pre-encoder pixels at each
+depth matched on CPU and CUDA. These cases exercise the Rec.709
+preset without a look-up table or a log input. With the latest
+diagnostic checks, the Windows CPU wheel passed 531 tests with
+33 optional skips. The [manual preview matrix](https://github.com/rippe77/Sisu360/actions/runs/53185199704)
+passed with MSVC, clang-cl, GCC and Clang, including Linux sanitizer
+checks and Windows and Linux CUDA compilation. The Linux environment
+also encoded and decoded all eight frames of a synthetic 640 × 360
+H.264 NVENC clip. Real footage comparisons for that encoder on Linux
+are still open.
