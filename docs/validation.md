@@ -942,3 +942,57 @@ Native 2×2 avoided 75% of the BGR transfer relative to double resolution, with 
 Repeat the [12-frame reference check](#matched-reference-diagnostic) using the new mode. Windows CPU and CUDA agreed to three decimal places. On the original, BGR8 MAE versus the encoded reframe360 reference dropped from 2.873 to 2.201, temporal MAE from 3.835 to 2.855 and worst frame p95 from 10 to 7. On the LRV, MAE increased from 1.662 to 1.739, temporal MAE from 1.677 to 1.797 and worst frame p95 from 5 to 6. Do not select one filter for all sources from these short, camera-relative clips.
 
 Windows passed four CPU and seven CUDA CTests, the installed consumers with OpenCV required and disabled, and 312 synthetic Python tests with 11 skips in the CUDA environment. A separate local run passed eight fixture tests. It included CPU projection of downloaded NVDEC surfaces versus CUDA at first, middle and last instants for both X4 rates, their matching LRVs and one MAX original. The four additional 2×2 world views at each instant agreed within one BGR8 code. The regression checks cover CPU and CUDA equivalence. Physical motion accuracy remains open.
+
+## Three-way video-only delivery with load sampling
+
+On Windows, compare `f765716` with the deployed reframe360 0.6.8 executable identified in [the reference diagnostic](#matched-reference-diagnostic). Use the same previously accessed 30000/1001 bare X4 original, no proxy, 120 frames, linear yaw 0° at index 0 to 30° at index 120, pitch and roll zero, stereographic 90° FOV, camera hold, no virtual shutter, no audio. Both use FFmpeg 9.1, NVDEC, BT.709 and 1920 × 1080 H.264 NVENC output. Start a fresh process for every invocation and measure through process exit. Do not mix this series with in-memory view timings.
+
+- **R** runs the unchanged renderer directly with `clip export`, the same shot specification as the [encoded original diagnostic](#encoded-original-diagnostic), `--decoder nvdec --encoder nvenc --color-grade rec709` and a temporary MP4. Check its reported decoder, encoder, verification, frame count and absence of interpolation. Independently check all 120 presentation times and decode diagnostics after timing.
+- **B** runs `python examples/video_bench.py --lens bare --rate 30000/1001 --frames 120 --start-pts 0 --step 0.25 --backend cuda --encoder h264_nvenc --prefetch --reuse-output`.
+- **G** adds `--interpolation bilinear_2x2` to B. Both Sisu360 paths include Python startup, source open, verification of all timestamps and temporary output cleanup. Each decoded exactly 240 lens pictures with no full-picture downloads.
+
+Use each of the six possible orders once. Sample machine load around each process from the same parent. The CPU column gives the total system busy percentage for R / B / G, including the tested child. All times are seconds. Savings and ratios are relative to R on the same row.
+
+| Order | R | B | G | Saved B | Saved G | R / B | R / G | System CPU % |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| R B G | 12.695 | 4.110 | 4.253 | 8.585 | 8.442 | 3.089 | 2.985 | 50.1 / 31.2 / 31.5 |
+| B G R | 10.663 | 4.340 | 4.235 | 6.323 | 6.428 | 2.457 | 2.518 | 49.1 / 29.6 / 23.2 |
+| G R B | 10.480 | 4.347 | 4.545 | 6.133 | 5.934 | 2.411 | 2.306 | 46.6 / 27.3 / 24.7 |
+| B R G | 10.564 | 4.233 | 4.224 | 6.331 | 6.340 | 2.496 | 2.501 | 46.1 / 22.8 / 23.9 |
+| R G B | 10.539 | 4.405 | 4.326 | 6.134 | 6.212 | 2.393 | 2.436 | 47.2 / 24.1 / 25.8 |
+| G B R | 13.431 | 4.225 | 4.166 | 9.207 | 9.265 | 3.179 | 3.224 | 46.5 / 23.6 / 25.6 |
+
+Median process times were 10.614 s (R), 4.287 s (B) and 4.244 s (G). Median savings were 6.327 and 6.384 s. Median paired ratios were 2.476 (2.393–3.179) and 2.509 (2.306–3.224). The two Sisu360 timing ranges overlapped. Both finished faster than the reference on every round. The sample covers one previously accessed recording, with other host work present. Keep the six observations together, including the two slower reference runs. Repeat under quiet conditions before extrapolating.
+
+Both Sisu360 modes used at most 575.54 MiB parent RSS, excluding FFmpeg. Minimum sampled available memory was about 6,616 MiB. Peak sampled GPU utilization per run ranged from 17% to 45% across all three methods. Sisu360 p95 for input through the encoder write was 11.89–12.53 ms with B and 12.61–13.40 ms with G. The full command delivered 27.24–29.20 fps with B and 26.40–28.80 fps with G. The shorter stage time cannot establish end-to-end 30 fps playback. File lengths were constant across repeats at 15,918,472 B (R), 15,073,086 B (B) and 14,713,273 B (G).
+
+After the first three rounds, run each Sisu360 mode once more with `--compare` against the third R output. The independently decoded 120-frame BGR8 differences were as follows.
+
+| Mode | MAE | Worst frame p95 | Maximum | PSNR dB |
+|---|---:|---:|---:|---:|
+| Bilinear | 1.7233 | 6 | 31 | 40.16 |
+| Bilinear 2×2 | 1.6538 | 6 | 32 | 40.38 |
+
+This measures similarity to an encoded reference. The small change in MAE comes with a slightly larger single-channel maximum. Keep quality, cold access, world stabilization, mixed cuts and audio sync open. No default changes follow from this comparison.
+
+### Separate 24 fps sample
+
+Using `f765716` on Windows CUDA, repeat the [moving reduction comparison](#four-ray-reduction-on-moving-views) over 60 consecutive frames around the midpoint of a different approved 24/1 bare X4 pair. Add two trajectories with initial yaw 0° at pitch +88° and initial yaw 1° at pitch −88°. Maintain the same 0.25° yaw step. Compare native 2×2 delivery with the denser bilinear reconstruction in 8-bit-equivalent BGR codes. Each pair of values is single bilinear / native 2×2.
+
+| View | Original MAE | Original temporal MAE | LRV MAE | LRV temporal MAE |
+|---|---:|---:|---:|---:|
+| Yaw 82.5° | 1.017 / 0.171 | 1.498 / 0.253 | 0.112 / 0.022 | 0.176 / 0.036 |
+| Yaw −97.5° | 1.916 / 0.324 | 2.898 / 0.491 | 0.336 / 0.066 | 0.527 / 0.110 |
+| Yaw 172.5° | 0.918 / 0.186 | 1.376 / 0.282 | 0.109 / 0.022 | 0.165 / 0.036 |
+| Pitch +88° | 1.998 / 0.312 | 2.986 / 0.466 | 0.348 / 0.067 | 0.569 / 0.106 |
+| Pitch −88° | 1.343 / 0.216 | 1.988 / 0.321 | 0.242 / 0.047 | 0.385 / 0.075 |
+
+All source PTS matched the requested cadence. The initial seek and sequential reads decoded 124 original lens pictures and 62 LRV pictures. Rendering added no decodes or full-picture downloads. External CPU use averaged 21.25% and sampled GPU utilization reached 100%. This was a quality check. Do not compare these timings against the earlier latency runs.
+
+The independent synthetic slanted lines and moving dots in `tests/test_seam.py` also passed with native 2×2. A reduced CPU visual check showed one continuous line and one moving spot on each side, without a gap or duplicate spot at the center. The real-world alignment and near-object parallax gates remain open.
+
+### Cross-platform checks for the four-ray mode
+
+[Manual CI at f765716](https://github.com/rippe77/Sisu360/actions/runs/53127148194) passed on Windows with MSVC and clang-cl and on Linux with GCC and Clang. The primary compiler jobs also built the CUDA code. The optional GPU runtime job was skipped.
+
+On the local NVIDIA GPU, an offline Debian 13 container under WSL2 ran the same revision with GCC 14.2, NVCC 13.1, FFmpeg 9.1 and OpenCV 5.1. Limit the container to two CPUs and 3 GiB of RAM. Both installed C++ consumers and the dependency check passed. All seven CTests passed with `SISU360_GPU_TESTS=ON`, including the existing-context test. The installed Python package passed the synthetic sphere and 310 tests with 13 skips using `SISU360_TEST_CUDA=1` and `SISU360_TEST_NVENC=1`. No local recordings were included in this Linux check.
