@@ -25,8 +25,9 @@ were compared to a local instrumented build before encoding. The
 [complete X4 traces](validation.md#sequence-and-image-checks) cover two
 of these takes. [MAX face selection](validation.md#max-cell-boundaries)
 was also checked in later windows. These comparisons do not extend the
-capability list. A [lost moving object](validation.md#synthetic-pre-encoder-comparison)
-and [long-run drift](validation.md#long-motion-controls) block promotion.
+capability list. The [pole and long-run drift tests](validation.md#upstream-control)
+reproduce limitations of the reference. Check the [wide X4 differences](validation.md#moving-views)
+separately before claiming parity.
 The same comparisons on Linux hardware remain open.
 
 ## Motion coverage

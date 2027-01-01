@@ -1223,7 +1223,7 @@ For the [synthetic driver](../examples/compare_seam.py), add `--case all --seam 
 | Wide | .44063 | .44140 | .44137 | .44095 |
 | Pole | .63017 | .63125 | .63095 | .63083 |
 
-Direct rays, cells and the deployed reference each missed the moving pole in 2 of 21 frames. Each saw one run in the other 19, with up to 15 pixels of position error. The center peaks were 144.95, 145.14 and 144.43 respectively against 220. This failure blocks promotion. Keep the port unchanged for comparison when testing a separate correction.
+Direct rays, cells and the deployed reference each missed the moving pole in 2 of 21 frames. Each saw one run in the other 19, with up to 15 pixels of position error. The center peaks were 144.95, 145.14 and 144.43 respectively against 220. This is a shared image limitation. Preserve it as a port comparison case.
 
 With `--yaw -90 --direction -1`, all 112 frames rendered. Cells and deployed ProRes each missed 1 of 21 pole frames with 15.5 px maximum position error on the remainder. The raw and deployed center peaks were 144.39 and 143.74. The largest absolute band SSIM difference between the two encoded paths across the nine scenes was below .0007.
 
@@ -1260,7 +1260,7 @@ Build `cmake --build build/release --target imu_stress` and run the executable o
 | Camera mixed | 1.748 | 1.735 | 82.07 | 62.06 |
 | World periodic | .865 | 1.144 | 2.888 | 164.44 |
 
-The port also classifies two seconds of perfectly uniform gyro yaw as evidence for stationary bias. The synthetic CTest checks this behavior and a separate 59.5 s forward error of 9.033°. These negative controls measure reproduction. The world-hold drift disqualifies automatic selection based on matching short images. The native solver still has a severe failure in the mixed-acceleration case. Retain both implementations for controlled tests.
+The port also classifies two seconds of perfectly uniform gyro yaw as evidence for stationary bias. The synthetic CTest checks this behavior and a separate 59.5 s forward error of 9.033°. These negative controls measure reproduction. Short images cannot establish long-term orientation accuracy. The native solver still has a severe failure in the mixed-acceleration case. Retain both implementations for controlled tests.
 
 A separate test fed the same 60,001 timestamps and C++ float vectors to the unmodified Blood `OrientationTrack.solve` at `9695556`. With .2 rad amplitude, .1 rad/s yaw frequency and bias (−.004, +.004, −.004) rad/s, the 300 s clean forward p95 and maximum were 33.32966° and 35.26623°. With zero bias, the maximum was .00023°. With world-periodic acceleration the corresponding p95 and maximum were 164.44251° and 179.08362° with bias, and 153.28144° and 165.63292° with zero bias. The fork reproduces the large error on the same samples. These adversarial synthetic results do not describe the prevalence of drift in camera footage.
 
@@ -1346,3 +1346,13 @@ The fork creates a fresh stitcher for each shot. Continuous playback of the same
 | C LRV | 1.73786 | 158.45 | .000499 | .070 | .000495 | .070 |
 
 With the earlier continuous CPU control, discrete matches agreed but 3,800 out of 3,840 smoothed displacements differed. Pixel revision 7 adds the optional `seam_reset_pts` boundary. Starting at the first source PTS of each shot reproduced all 3,840 records in all five fields per backend. The p95 difference was one 16-bit code in each window. Each input required eight overlap measurements instead of 104 or 44. This counts seam updates only. Decoder preroll and the cost of the full motion solve remain separate. Use the [local comparison procedure](../tests/reference/reframe360-9695556.md#compare-the-installed-wheel) to repeat with both histories.
+
+### Upstream control
+
+On Windows, build [Josh's main at `2c32239`](https://github.com/joshp123/reframe360/commit/2c32239a7b32960861e955cbecaba8f92b3b77f4) in a separate clean archive with Blood 0.0.24 and the same locked tools as the [MAX-capable fork at `9695556`](https://github.com/rippe77/reframe360/commit/969555648c4b95d203faa097dd96c83dc4bc9333). Both report 0.6.8. The seam solver source is identical at these revisions. The fork also changes code around the solver for MAX. Test the behavior directly.
+
+Run the [lossless pole chart](../tests/reference/reframe360-9695556.md#trace-the-moving-seam-chart) as an ungraded 640 × 360 ProRes HQ export on upstream, the plain fork and the traced fork. Use software decode on Windows. The upstream CLI takes no `--decoder` argument. In each direction the SHA-256 of all 21 decoded YUV422P10LE pictures was identical across the three builds. At +90° the pole fell below the detection threshold on 2 frames, at −90° with reversed motion on 1. The respective band SSIM scores against ideal were .630629 and .629881 after encoding. Reduced crops show the same loss of contrast at the crossing. The Sisu360 and fork pre-encoder comparisons had the same counts. This check does not imply byte-identical Sisu360 images.
+
+Add only the [analytic test](../tests/reference/imu_analytic_tests.blood) to the disposable upstream tree. In the 300 s world-periodic case with bias the original solver's forward p95 and maximum were 164.44250° and 179.08359°. Without bias they were 153.28138° and 165.63287°. The clean unbiased maximum was .000031°. These agree with the fork's analytic test. This is a counterexample under constructed motion, not a measured error on a real recording.
+
+The owner accepts the current reframe360 quality as the baseline. Reproduce these behaviors in the port. Any improvement is a separate future decision. The [wide X4 discrepancy](#moving-views) is specific to the port and remains unresolved. The Windows CPU wheel at `87fbbe8` passed 401 tests with 25 optional skips. The last manual four-compiler matrix above predates the new shot boundary.
