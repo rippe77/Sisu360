@@ -1,0 +1,150 @@
+"""Time the same X4 LRV preview in Sisu360 and the pinned reframe360 fork."""
+
+import argparse
+from fractions import Fraction
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory, TemporaryFile
+from time import perf_counter
+
+import numpy as np
+import sisu360 as s
+
+from compare_fork import (Mismatch, check_export, decoded_hashes, delivery_options, ffmpeg,
+                          probe_output, require)
+from compare_shot import shot_settings
+from host_load import measure
+
+ENCODER = "h264_nvenc"
+TAGS = ("bt709", "bt709")
+FILTER = ("scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,"
+          "setparams=colorspace=bt709:range=tv:color_primaries=bt709:color_trc=bt709")
+
+
+def reference_preview(args, env, payload, proxy, path):
+    start = perf_counter()
+    command = [args.reference, "shot-preview", "-", "--decoder", "software",
+               "--color-grade", "rec709", "--encoder", "nvenc", "-o", str(path)]
+    run = subprocess.run(command, input=json.dumps(payload, allow_nan=False).encode(),
+                         env=env, capture_output=True, timeout=120)
+    rendered = perf_counter()
+    require(run.returncode == 0, "pinned preview failed")
+    colour = check_export(args, run.stdout, proxy, path, args.rate, preview_start=0,
+                          encoder=ENCODER)
+    require(colour == "Rec.709", "timing requires a Rec.709 input")
+    tick = probe_output(args, path, args.rate, tags=TAGS, encoder=ENCODER)
+    return dict(total_s=perf_counter() - start, render_encode_s=rendered - start, tick=tick)
+
+
+def sisu_preview(args, env, original, proxy, spec, path):
+    start = perf_counter()
+    shot = s.open_shot(original, spec, backend=args.backend, lens="bare",
+                       proxy=proxy, preview=True)
+    opened = perf_counter()
+    command = [env["FFMPEG"], "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb48le",
+               "-s", f"{args.width}x{args.height}", "-r", str(args.rate), "-i", "pipe:0",
+               "-map", "0:v:0", "-vf", FILTER,
+               *delivery_options(ENCODER, args.width, args.height, args.rate), str(path)]
+    draw = pack = write = 0.
+    with TemporaryFile(dir=path.parent) as errors, subprocess.Popen(
+        command, env=env, stdin=subprocess.PIPE, stderr=errors,
+    ) as process:
+        try:
+            for i in range(args.frames):
+                before_draw = perf_counter()
+                bgr = shot.render(i)
+                after_draw = perf_counter()
+                rgb = np.ascontiguousarray(bgr[..., ::-1], dtype="<u2")
+                after_pack = perf_counter()
+                process.stdin.write(memoryview(rgb).cast("B"))
+                draw += after_draw - before_draw
+                pack += after_pack - after_draw
+                write += perf_counter() - after_pack
+            process.stdin.close()
+            require(process.wait(timeout=120) == 0, "Sisu360 preview encode failed")
+        finally:
+            if process.poll() is None:
+                process.kill()
+    tick = probe_output(args, path, args.rate, tags=TAGS, encoder=ENCODER)
+    return dict(total_s=perf_counter() - start, open_s=opened - start, tick=tick,
+                draw_s=draw, pack_s=pack, write_s=write, **shot._decoder_counts())
+
+
+def benchmark(args):
+    require(args.frames >= 2 and args.repeat > 0 and math.isfinite(args.start)
+            and math.isfinite(args.advance) and args.start >= 0 and args.advance >= 0,
+            "invalid preview settings")
+    require("SISU360_ORIGINAL" in os.environ and "SISU360_PROXY" in os.environ,
+            "set SISU360_ORIGINAL and SISU360_PROXY")
+    original, proxy = (Path(os.environ[name]).resolve(strict=True)
+                       for name in ("SISU360_ORIGINAL", "SISU360_PROXY"))
+    require(not original.samefile(proxy), "preview requires a distinct companion")
+    info = s.inspect(original, lens="bare", proxy=proxy, motion=True, orientation="reframe")
+    require(info.motion_step_pts > 0, "missing source clock")
+    args.rate = Fraction(info.den, info.num * info.motion_step_pts)
+    args.proxy, args.layout, args.freeze = True, "insta", 0
+    args.width, args.height, args.projection = 960, 540, "stereographic"
+    args.stabilization, args.ease, args.shutter, args.end_shutter = "world", "smooth", 0, 0
+    args.yaw, args.end_yaw = 68, 116
+    args.pitch, args.end_pitch = -3, 7
+    args.fov, args.end_fov = 75, 90
+    args.allow_vfi_fallback = True
+    spec, payload = shot_settings(args, original, args.rate, 16)
+
+    env = dict(os.environ)
+    tool = shutil.which(env.get("FFMPEG", "ffmpeg"))
+    require(tool is not None, "cannot find FFmpeg")
+    version = ffmpeg(tool, "version", "-version").split()
+    require(len(version) >= 3 and version[:2] == [b"ffmpeg", b"version"]
+            and version[2].removeprefix(b"n").split(b"-")[0].split(b".")[:2] == [b"9", b"1"],
+            "preview comparison requires FFmpeg 9.1")
+    env["FFMPEG"] = str(Path(tool).resolve())
+    for name in ("REFRAME360_RAW_DIR", "REFRAME360_RAW_RGB", "REFRAME360_RAW_SOURCE",
+                 "REFRAME360_INTERPOLATOR", "DEVENV_STATE"):
+        env.pop(name, None)
+    pairs = ((reference_preview, (args, env, payload, proxy)),
+             (sisu_preview, (args, env, original, proxy, spec)))
+
+    for i in range(args.repeat):
+        with TemporaryDirectory() as directory:
+            paths = [Path(directory).resolve() / (name + ".mp4") for name in ("fork", "sisu")]
+            results = {}
+            for side in (0, 1) if i % 2 == 0 else (1, 0):
+                action, inputs = pairs[side]
+                run = (*inputs, paths[side])
+                results[side] = measure(action, *run) if args.host_load else action(*run)
+            hashes = [decoded_hashes(args, tool, path, results[side].pop("tick"), args.rate,
+                                     encoder=ENCODER) for side, path in enumerate(paths)]
+            require(hashes[0] == hashes[1] and len(hashes[0]) == args.frames,
+                    "decoded preview pixels or PTS differ")
+            print(json.dumps(dict(backend=args.backend, pair=i + 1, exact=args.frames,
+                                  fork=results[0], sisu=results[1]), allow_nan=False), flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reference", required=True, help="plain pinned reframe360 executable")
+    parser.add_argument("--backend", choices=("cpu", "cuda"), default="cpu")
+    parser.add_argument("--start", type=float, default=62.75, help="source frame position")
+    parser.add_argument("--advance", type=float, default=2, help="source frames per output frame")
+    parser.add_argument("--frames", type=int, default=24)
+    parser.add_argument("--repeat", type=int, default=3, help="number of paired runs")
+    parser.add_argument("--host-load", action="store_true", help="sample aggregate host load")
+    args = parser.parse_args()
+    try:
+        reference = shutil.which(args.reference)
+        require(reference is not None, "cannot find the pinned reframe360 executable")
+        args.reference = str(Path(reference).resolve(strict=True))
+        benchmark(args)
+    except Mismatch as error:
+        parser.error(str(error))
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        parser.error("check the authorized fixture, FFmpeg and the installed renderer")
+
+
+if __name__ == "__main__":
+    main()

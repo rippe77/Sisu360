@@ -1874,6 +1874,9 @@ path under comparable system load is a separate measurement.
 
 ### Matched 2× H.264 preview timing
 
+Use the [matched preview timing runner](../tests/reference/reframe360-9695556.md#time-a-matched-reference-preview)
+to repeat this configuration.
+
 Use the same 24 fps bare X4 LRV, 960 × 540, 24 output pictures,
 source position 62.75 and the same camera keys as the
 [1× timing](#first-matched-timing-of-the-reference-preview-path).
@@ -1903,8 +1906,8 @@ The reference path now requires the raw gyro and accelerometer channels
 in addition to the video-aligned attitude. Synthetic fixtures reject
 missing channels and invalid accelerometer axes, counters, sample rate
 and clock coverage. After the change, all three approved MAX originals
-matched the fork on Windows CPU. Each comparison covered eight
+matched the fork on Windows CPU and CUDA. Each comparison covered eight
 256 × 144 images at both bit depths in rectilinear Camera Heading hold,
 at 2× with a virtual shutter varying from 210° to 180°. Across the
 three originals, 100 ordered shutter samples and nine replayed outputs
-matched.
+matched per backend.
