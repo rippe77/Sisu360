@@ -96,7 +96,7 @@ template <typename T> Vector3<T> axes(const char* src, T unit) {
     // Signed 16-bit integers and the axis permutation are exact even in float.
     // Widen before applying the reference's non-binary gyro unit.
     const auto axis = [](const char* p) { return float(little_endian<std::uint16_t>(p)) - 32768; };
-    return x4_camera_axes({axis(src), axis(src + 2), axis(src + 4)}).as<T>() * unit;
+    return x4_camera_axes({axis(src), axis(src + 2), axis(src + 4)}).template as<T>() * unit;
 }
 
 double reference_center(std::uint64_t stamp, std::uint64_t origin, const MotionInput& m,
