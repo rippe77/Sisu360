@@ -1333,3 +1333,16 @@ The [manual matrix on `9befae9`](https://github.com/rippe77/Sisu360/actions/runs
 The X4 angular records matched in all 15,360 comparisons per backend and the maximum rotational difference was .00001271°. The worst per-window MAE was .00713. The small mean hides large local errors in the wide stereographic sweep. Keep these windows as regressions. An earlier sweep starting at 90° or wider on the original was rejected because the fork automatically reduced the sensor side from 3840 to 1920. The repeated test used a finer first view. All accepted windows had equal decode dimensions.
 
 The `--diagnostic` option also ran directly on eight frames each of A original (`world`, rectilinear), B LRV (`camera_heading`, Panini) and the third MAX (`fpv`, fisheye) on CPU. With the gentler move from (72°, 12°, −3°, 65°) to (108°, −10°, 2°, 85°) the maximum differences were .148, .066 and .004 respectively.
+
+### Starting a new shot
+
+The fork creates a fresh stitcher for each shot. Continuous playback of the same file has a different recursive history. Compare eight 640 × 360 rectilinear frames per window at yaw 90° and 50° horizontal FOV. Use the same validated sensor and source timelines, reference cells, ungraded RGB48 and the reference orientation on Windows. B starts at frame 96 at 24/1 in `camera_heading`. C starts at frame 36 at 30000/1001 in `world`. Each LRV uses the corresponding original's IMU. The table shows absolute channel differences on a 0–255 scale.
+
+| Input | Continuous CPU MAE | Continuous CPU max | Fresh CPU MAE | Fresh CPU max | Fresh CUDA MAE | Fresh CUDA max |
+|---|---:|---:|---:|---:|---:|---:|
+| B original | .17996 | 14.67 | .001044 | .082 | .001010 | .093 |
+| B LRV | .35004 | 22.61 | .000708 | .070 | .000694 | .070 |
+| C original | 5.05086 | 211.66 | .001057 | .175 | .001038 | .175 |
+| C LRV | 1.73786 | 158.45 | .000499 | .070 | .000495 | .070 |
+
+With the earlier continuous CPU control, discrete matches agreed but 3,800 out of 3,840 smoothed displacements differed. Pixel revision 7 adds the optional `seam_reset_pts` boundary. Starting at the first source PTS of each shot reproduced all 3,840 records in all five fields per backend. The p95 difference was one 16-bit code in each window. Each input required eight overlap measurements instead of 104 or 44. This counts seam updates only. Decoder preroll and the cost of the full motion solve remain separate. Use the [local comparison procedure](../tests/reference/reframe360-9695556.md#compare-the-installed-wheel) to repeat with both histories.

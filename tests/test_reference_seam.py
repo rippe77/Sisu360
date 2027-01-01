@@ -211,6 +211,51 @@ def test_factory_grid_and_chroma(tmp_path, fifth_radial):
     np.testing.assert_allclose(bins[:, 3:], expected.T, atol=.002)
 
 
+def test_clip_reset_matches_a_fresh_history_and_preserves_earlier_frames(tmp_path):
+    path, fps = clip(tmp_path, count=141)
+    options = dict(lens="bare", seam="reframe")
+    view = s.View(81, 11, yaw=90, fov=40, bits=16, interpolation="reframe")
+    with s.open(path, **options) as stream:
+        before = [stream.next() for _ in range(3)]
+        assert stream.info.seam_reset_pts is None
+    with s.open(path, seam_reset_pts=2, **options) as src:
+        assert src.info.seam_reset_pts == s.inspect(path, seam_reset_pts=2, **options).seam_reset_pts == 2
+        reset = src.seek_pts(2)
+        assert reset.pts == 2 and src.seam_updates == 1
+        np.testing.assert_array_equal(reset._seam()[:, 2], 80 * 256)
+        assert not np.array_equal(reset._seam(), before[2]._seam())
+        first = reset.render(view)
+        for i in range(3, 12):
+            np.testing.assert_array_equal(src.next().render(view), first)
+        # A new exposure step after the reset must still have recursive history.
+        following = src.next()._seam()
+        np.testing.assert_allclose(following[:, 2], (80 - 112/6) * 256, atol=.002)
+        last = src.seek_pts(140)._seam()
+        assert src.seam_updates == 139
+        # After eviction, replay starts at the reset, even after a backward seek.
+        np.testing.assert_array_equal(src.seek_pts(1)._seam(), before[1]._seam())
+        np.testing.assert_array_equal(src.next().render(view), first)
+        updates = src.seam_updates
+        np.testing.assert_array_equal(src.seek(12.5/fps)._seam(), following)
+        assert 10 <= src.seam_updates - updates <= 11
+        np.testing.assert_array_equal(src.seek_pts(140)._seam(), last)
+    np.testing.assert_array_equal(reset.render(view), first)
+    with s.open(path, seam_reset_pts=2, **options) as src:
+        np.testing.assert_array_equal(src.next()._seam(), before[0]._seam())
+        np.testing.assert_array_equal(src.next()._seam(), before[1]._seam())
+        np.testing.assert_array_equal(src.next().render(view), first)
+        np.testing.assert_array_equal(src.seek_pts(12)._seam(), following)
+
+
+def test_invalid_resets(tmp_path):
+    path, _ = clip(tmp_path)
+    for fn in s.inspect, s.open:
+        with pytest.raises(ValueError, match="requires"):
+            fn(path, lens="bare", seam_reset_pts=0)
+        with pytest.raises(ValueError, match="outside"):
+            fn(path, lens="bare", seam="reframe", seam_reset_pts=-1)
+
+
 def test_eviction(tmp_path):
     path, _ = clip(tmp_path, count=134)
     with s.open(path, lens="bare", seam="reframe") as src:
@@ -244,6 +289,24 @@ def test_variable_rate_lookahead(tmp_path):
             assert following.pts == pts[i+1]
             np.testing.assert_array_equal(following._seam(), expected[i+1])
 
+    with s.open(path, seam_reset_pts=pts[7], **options) as src:
+        assert src.seek_pts(pts[8]-1).pts == pts[7]
+        assert src.seam_updates == 1 and src.next().pts == pts[8]
+        np.testing.assert_array_equal(src.seek_pts(pts[7]-1)._seam(), expected[6])
+        assert src.next().pts == pts[7]
+    with s.open(path, seam_reset_pts=pts[7]+1, **options) as src:
+        # Covering an arbitrary tick is not proof of an exact clip origin.
+        with pytest.raises(ValueError, match="exact"):
+            src.seek_pts(pts[9])
+        assert src.next() is None
+        assert src.seek_pts(pts[7]).pts == pts[7]
+        with pytest.raises(ValueError, match="exact"):
+            src.next()
+        assert src.next() is None
+        np.testing.assert_array_equal(src.seek_pts(pts[5])._seam(), expected[5])
+    with pytest.raises(ValueError, match="outside"):
+        s.open(path, seam_reset_pts=pts[-1]+1000, **options)
+
 
 @pytest.mark.skipif(os.getenv("SISU360_TEST_CUDA") != "1", reason="optional NVDEC and CUDA")
 def test_cuda_overlap(tmp_path):
@@ -272,3 +335,8 @@ def test_cuda_overlap(tmp_path):
         assert device.downloads == 0
         assert host.downloads == host.decoded
     np.testing.assert_array_equal(a._seam(), b._seam())
+    with (s.open(path, backend="cpu", seam_reset_pts=120, **options) as cpu,
+          s.open(path, backend="cuda", seam_reset_pts=120, **options) as device):
+        for tick in (200, 80, 120, 40, 160):
+            np.testing.assert_array_equal(cpu.seek_pts(tick)._seam(), device.seek_pts(tick)._seam())
+        assert cpu.seam_updates == device.seam_updates == 6 and device.downloads == 0

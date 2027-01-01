@@ -382,6 +382,7 @@ struct Source::Impl {
     using Snapshot = std::shared_ptr<const seam::Result>;
     std::map<int64_t, Snapshot> checkpoints;
     Snapshot previous_seam;
+    std::optional<int64_t> previous_seam_pts;
     std::vector<seam::Spot> spots;
     std::vector<seam::Pair> overlap;
     uint64_t updates = 0;
@@ -393,6 +394,8 @@ struct Source::Impl {
         require(opt.lens=="auto" || opt.lens=="bare" || opt.lens=="guard" || opt.lens=="nd","unknown lens profile");
         require(opt.seam == "fixed" || opt.seam == "reframe", "unknown seam mode");
         i.seam = opt.seam;
+        require(!opt.seam_reset_pts || i.seam == "reframe", "seam reset requires reframe seam");
+        i.seam_reset_pts = opt.seam_reset_pts;
         const bool reference = opt.orientation == "reframe";
         require(reference || opt.orientation == "native", "unknown orientation mode");
         require(!reference || opt.motion, "reframe orientation requires motion");
@@ -556,6 +559,19 @@ struct Source::Impl {
             if (m->motion->shared_shutter())
                 i.warnings.emplace_back("Experimental common shutter. No separate rear exposure table.");
         }
+        if (i.seam_reset_pts) {
+            const auto reset = *i.seam_reset_pts;
+            require(seek_ticks(reset).has_value(), "seam reset outside source");
+            // Header inspection never decodes. A VFR source can confirm the
+            // exact picture only when a read reaches the requested boundary.
+            if (i.motion_step_pts > 0) {
+                const auto elapsed = uint64_t(reset) - uint64_t(i.start_pts);
+                require(elapsed % uint64_t(i.motion_step_pts) == 0,
+                        "seam reset requires exact frame PTS");
+                require(elapsed / uint64_t(i.motion_step_pts) < uint64_t(i.motion_frames),
+                        "seam reset outside motion timeline");
+            }
+        }
         if (headers_only) return;
         if (opt.seam == "reframe") {
             spots = seam_spots(*m);
@@ -622,15 +638,21 @@ struct Source::Impl {
     }
 
     void correct(FrameData& data) {
+        const auto reset = m->info.seam_reset_pts;
         auto known = checkpoints.find(data.pts);
         if (known == checkpoints.end()) {
+            if (reset && data.pts > *reset)
+                require(previous_seam_pts && *previous_seam_pts >= *reset,
+                        "seam reset requires exact frame PTS");
             sample_overlap(data, spots, overlap);
+            const auto* previous = reset == data.pts ? nullptr : previous_seam.get();
             auto result = std::make_shared<const seam::Result>(
-                seam::compare(overlap, previous_seam.get(), m->info.fps));
+                seam::compare(overlap, previous, m->info.fps));
             known = checkpoints.emplace(data.pts, std::move(result)).first;
             ++updates;
         }
         previous_seam = data.corrections = known->second;
+        previous_seam_pts = data.pts;
         // Retain only correction data, never decoder surfaces. Dropping a
         // checkpoint can cost replay time but cannot change a frame's pixels.
         if (checkpoints.size() > 128)
@@ -639,14 +661,20 @@ struct Source::Impl {
 
     std::shared_ptr<FrameData> replay(int64_t target, const Ticks& ticks) {
         auto after = checkpoints.upper_bound(target);
-        const auto anchor =
+        auto anchor =
             after == checkpoints.begin() ? m->info.start_pts : std::prev(after)->first;
+        // Never warm a shot from a checkpoint belonging to the previous one.
+        const auto reset = m->info.seam_reset_pts;
+        if (reset && target >= *reset)
+            anchor = std::max(anchor, *reset);
         const auto start = seek_ticks(anchor);
         require(start.has_value(), "invalid seam checkpoint");
         auto current = read_pair(start);
         if (!current) return {};
-        require(current->pts == anchor, "missing seam checkpoint frame");
+        require(current->pts == anchor, reset == anchor ? "seam reset requires exact frame PTS"
+                                                      : "missing seam checkpoint frame");
         previous_seam.reset();
+        previous_seam_pts.reset();
         correct(*current);
         while (current->pts < target) {
             auto following = read_pair();

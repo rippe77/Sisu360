@@ -211,6 +211,18 @@ downloads 408,960 bytes of overlap samples per measurement. It performs no
 additional full-frame download. Correction values travel as kernel arguments.
 These are architectural limits. Interactive seek latency remains unqualified.
 
+The fork starts its recursive seam filter at the first picture of each shot.
+To reproduce a clip beginning partway through an X4 source, set
+`Options::seam_reset_pts` or the Python keyword `seam_reset_pts` to that
+picture's absolute PTS in the selected stream. Use `seek_pts` to request
+it. This optional boundary affects only the `reframe` seam. Earlier frames
+remain readable, the source origin stays fixed and both sides use the same
+motion track. A later seek replays from the boundary or a later checkpoint.
+An in-between tick is invalid, even for VFR. Inspection checks the available
+header and motion clocks. Decoding validates the actual frame boundary.
+Omit the option for continuous history. Include `Info.seam_reset_pts` in
+cache keys and rebuild clients after this C++ layout change.
+
 Keep the default camera-relative mode for ordinary opens. For a confirmed bare X4 standard original at 30000/1001 or exactly 24 fps, request motion loading with `Options::motion = true` or `sisu360.open(path, lens="bare", motion=True)`. A matching LRV uses the original's IMU and exposure tables. The solver runs once at open. Invalid sensor ranges, incomplete coverage and mismatched clocks raise errors. A retained frame shares the immutable trajectory.
 
 Set `View.stabilization` in C++ or pass `stabilization=` to the Python view constructor. `camera` uses camera coordinates without rolling correction. `world` levels against estimated gravity with zero yaw at the first exposed frame. `camera_heading` follows a smoothed horizontal heading. `fpv` removes high-frequency rotation using the raw gyro and retains banking. The latter three modes compensate sensor readout. They currently share the same conservative gravity and initial-heading requirements. Use `--stabilization` in the benchmark and comparison tools to select a matching mode.

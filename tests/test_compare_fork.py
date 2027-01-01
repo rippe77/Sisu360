@@ -23,7 +23,8 @@ def trace(tmp_path, monkeypatch, capsys):
         monkeypatch.setenv("SISU360_" + name, "private_" + name)
     monkeypatch.setenv("SISU360_TRACE", str(tmp_path))
     info = SimpleNamespace(layout="insta", backend="cpu", proxy=False, height=832,
-                           start_pts=13, num=1, den=90000, motion_step_pts=3003, fps=30000/1001)
+                           start_pts=13, num=1, den=90000, motion_step_pts=3003, fps=30000/1001,
+                           motion_frames=12, seam_reset_pts=None)
     source = SimpleNamespace(info=info)
     rows, frames = [], []
     for i in range(2):
@@ -46,12 +47,14 @@ def trace(tmp_path, monkeypatch, capsys):
 
     def open_source(path, **options):
         source.path, source.options = path, options
+        info.seam_reset_pts = options.get("seam_reset_pts")
         iterator = iter(frames)
         source.next = lambda: next(iterator, None)
         source.seek_pts = lambda pts: next(iterator)
         return nullcontext(source)
 
     monkeypatch.setattr("sisu360.open", open_source)
+    monkeypatch.setattr("sisu360.inspect", lambda *a, **k: info)
 
     def run(*options, error=None):
         for i, row in enumerate(rows):
@@ -245,8 +248,20 @@ def test_bad_trace(trace, change, error):
     trace.run(error=error)
 
 
+def test_fresh_shot_and_continuous_history_control(trace):
+    for i, (row, frame) in enumerate(zip(trace.rows, trace.frames, strict=True)):
+        row["source_frame"] = 4 + i
+        frame.pts += 4 * 3003
+    assert trace.run("--start-frame", "4")["seam_history"] == "shot"
+    assert trace.src.options["seam_reset_pts"] == 13 + 4*3003
+    assert trace.run("--start-frame", "4", "--continuous-seam")["seam_history"] == "source"
+    assert "seam_reset_pts" not in trace.src.options
+    trace.run("--continuous-seam", error="requires a later")
+    trace.run("--start-frame", "11", error="outside motion timeline")
+
+
 def test_wrong_view_or_time(trace):
-    trace.run("--start-frame", "1", error="frame zero")
+    trace.run("--start-frame", "1", error="source sequence")
     trace.run("--yaw", "91", error="angle mismatch")
     trace.run("--fov", "51", error="FOV mismatch")
     trace.frames[1].pts += 1

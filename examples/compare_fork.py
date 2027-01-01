@@ -222,7 +222,8 @@ def export_trace(args, original, info, folder, aims):
 def compare(args):
     dual = args.layout == "insta"
     require(1 <= args.frames <= 360 and args.start_frame >= 0, "invalid trace range")
-    require(not dual or args.start_frame == 0, "dual-lens seam history requires frame zero")
+    require(not args.continuous_seam or (dual and args.start_frame > 0),
+            "continuous seam control requires a later dual-lens window")
     require(dual or not args.proxy, "MAX proxy comparison is unavailable")
     require(all(16 <= n <= 7680 and n % 2 == 0 for n in (args.width, args.height))
             and args.width * args.height * args.frames * 6 <= 512 * 1024**2,
@@ -232,8 +233,18 @@ def compare(args):
     proxy = os.environ["SISU360_PROXY"] if args.proxy else ""
     require(original and (not args.proxy or proxy), "empty fixture variable")
     options = {} if args.stabilization == "camera" else {"orientation": args.orientation}
+    if dual and args.start_frame and not args.continuous_seam:
+        # A fresh shot has no preceding seam estimates. Keep the original IMU
+        # clock and reset the recursive colour and displacement filter only.
+        info = s.inspect(original, proxy=proxy, lens="bare", motion=True)
+        require(info.motion_step_pts > 0 and args.start_frame + args.frames <= info.motion_frames,
+                "shot outside motion timeline")
+        options["seam_reset_pts"] = info.start_pts + args.start_frame * info.motion_step_pts
     with s.open(original, proxy=proxy, lens="bare" if dual else "auto", motion=True,
                 seam="reframe" if dual else "fixed", backend=args.backend, **options) as src:
+        if "seam_reset_pts" in options:
+            require(src.info.seam_reset_pts == src.info.start_pts + args.start_frame * src.info.motion_step_pts,
+                    "shot reset PTS mismatch")
         if args.diagnostic:
             with TemporaryDirectory() as temp:
                 folder = Path(temp) / "trace"
@@ -280,7 +291,11 @@ def compare_sequence(args, src, folder, aims, *, chart_interval=None, observe=No
         delta = np.vstack(differences)
         seam = {name: dict(mismatches=int(np.count_nonzero(values)), max_abs=float(values.max()))
                 for name, values in zip(CHANNELS, delta.T, strict=True)}
+    history = None
+    if dual:
+        history = "source" if info.seam_reset_pts is None else "shot"
     return dict(version=s.__version__, pixel_revision=s.pixel_revision, frames=len(frames),
+                seam_history=history,
                 layout=args.layout, proxy=args.proxy, start_frame=args.start_frame,
                 width=args.width, height=args.height, yaw=args.yaw, pitch=args.pitch,
                 roll=args.roll, fov=args.fov, projection=args.projection, end_view=args.end_view,
@@ -294,6 +309,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--frames", type=int, required=True)
     parser.add_argument("--start-frame", type=int, default=0)
+    parser.add_argument("--continuous-seam", action="store_true",
+                        help="negative control for later X4 shots, warm the seam from source start")
     parser.add_argument("--layout", choices=("insta", "max_eac"), default="insta")
     parser.add_argument("--proxy", action="store_true")
     parser.add_argument("--diagnostic", help="capture a fresh trace with this local instrumented binary")
