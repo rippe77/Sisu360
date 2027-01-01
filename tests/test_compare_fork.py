@@ -82,11 +82,43 @@ def trace(tmp_path, monkeypatch, capsys):
 def test_matched_rgb_poses_and_seam(trace):
     row = trace.run()
     assert row["codes"] == dict(samples=3072, mean_abs=0, p95_abs=0, max_abs=0)
+    assert row["pixels"] == dict(total=1024, exact=1024)
+    assert row["bgr8"] is None
     assert row["seam_band"]["samples"] == 192 and row["seam_band"]["max_abs"] == 0
     assert row["worst_pose_deg"] == 0 and row["seam"]["choice"]["mismatches"] == 0
     assert trace.src.options["seam"] == "reframe" and "orientation" not in trace.src.options
     assert [r["source_frame"] for r in row["per_frame"]] == [0, 1]
     assert row["interpolation"] == "reframe" and row["orientation"] is None
+
+
+def test_native_bgr8_and_exact_pixels(trace, tmp_path, monkeypatch):
+    # One 16-bit pixel has two differing channels. The 8-bit view
+    # has its own single-channel defect on a different frame.
+    monkeypatch.setattr("sisu360.View", lambda w, h, **kw: SimpleNamespace(**kw))
+    for i, frame in enumerate(trace.frames):
+        rgb = np.full(SIZE, [65535, 128, 129], np.uint16)
+        rgb.astype("<u2").tofile(tmp_path / f"frame-{i}.rgb48le")
+        raw = rgb[..., ::-1].copy()
+        small = np.full(SIZE, [1, 0, 255], np.uint8)
+        if i == 0:
+            raw[0, 0, 1:] = [129, 65533]
+        else:
+            small[2, 1, 2] = 0
+        frame.render = lambda view, images={8: small, 16: raw}: images[view.bits]
+    row = trace.run("--check-8bit")
+    assert row["pixels"] == dict(total=1024, exact=1023)
+    assert row["codes"]["max_abs"] == 2
+    assert row["bgr8"]["pixels"] == row["pixels"]
+    assert row["bgr8"]["codes"] == dict(samples=3072, mean_abs=255/3072, p95_abs=0, max_abs=255)
+    first, last = row["per_frame"]
+    assert first["exact_pixels"] == 511 and last["exact_pixels"] == 512
+    assert first["max_abs"] == 2 and last["max_abs"] == 0
+    assert first["bgr8"] == dict(exact_pixels=512, max_abs=0, mean_abs=0)
+    assert last["bgr8"] == dict(exact_pixels=511, max_abs=255, mean_abs=255/1536)
+
+
+def test_reject_16bit_substitution_for_native_8bit(trace):
+    trace.run("--check-8bit", error="invalid 8-bit rendered frame")
 
 
 def test_native_motion_control(trace):

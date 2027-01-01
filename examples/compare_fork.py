@@ -179,7 +179,7 @@ def summary(histogram):
     if not count:
         return None
     # Nearest-rank p95 over every channel value across all frames.
-    return dict(samples=count, mean_abs=float(histogram @ np.arange(65536)) / count,
+    return dict(samples=count, mean_abs=float(histogram @ np.arange(histogram.size)) / count,
                 p95_abs=int(histogram.cumsum().searchsorted((95 * count + 99) // 100)),
                 max_abs=int(np.flatnonzero(histogram)[-1]))
 
@@ -255,10 +255,20 @@ def compare(args):
         return compare_sequence(args, src, Path(folder), aims)
 
 
+def frame_error(diff, histogram):
+    """Count a pixel as equal only when all three channel codes match."""
+    histogram += np.bincount(diff.ravel(), minlength=histogram.size)
+    total = diff.shape[0] * diff.shape[1]
+    return dict(exact_pixels=total - int(np.count_nonzero(diff.any(axis=2))),
+                max_abs=int(diff.max()), mean_abs=float(diff.mean()))
+
+
 def compare_sequence(args, src, folder, aims, *, chart_interval=None, observe=None):
     """Compare identical native instants. Only generated charts supply their own CFR clock."""
     dual = args.layout == "insta"
     counts, band = np.zeros((2, 65536), dtype=np.int64)
+    check_8bit = getattr(args, "check_8bit", False)
+    counts8 = np.zeros(256, dtype=np.int64)
     differences = []
     frames = []
     info = src.info
@@ -268,9 +278,10 @@ def compare_sequence(args, src, folder, aims, *, chart_interval=None, observe=No
         require(frame is not None and frame.pts == pts and frame.time_base == (info.num, info.den),
                 "source PTS mismatch or premature EOF")
         aim = aims[i]
-        view = s.View(args.width, args.height, yaw=aim.yaw, pitch=aim.pitch, roll=aim.roll,
-                      fov=aim.fov, bits=16, projection=args.projection,
-                      interpolation=args.interpolation, stabilization=args.stabilization)
+        settings = dict(yaw=aim.yaw, pitch=aim.pitch, roll=aim.roll, fov=aim.fov,
+                        projection=args.projection, interpolation=args.interpolation,
+                        stabilization=args.stabilization)
+        view = s.View(args.width, args.height, bits=16, **settings)
         angle = worst_angle(frame._poses(view), poses)
         if dual:
             differences.append(np.abs(numeric(frame._seam(), (120, 5)) - bins))
@@ -281,11 +292,25 @@ def compare_sequence(args, src, folder, aims, *, chart_interval=None, observe=No
         if observe is not None:
             observe(actual, reference)
         diff = np.abs(actual.astype(np.int32) - reference)
-        counts += np.bincount(diff.ravel(), minlength=65536)
+        error = frame_error(diff, counts)
         if dual:
             band += np.bincount(diff[seam_band(args, poses[8], aim.focal)].ravel(), minlength=65536)
+        if check_8bit:
+            # Render the public 8-bit path on the same decoded instant. Only the
+            # fork's RGB48 is rounded to a byte here. Widen before adding 128.
+            bgr8 = frame.render(s.View(args.width, args.height, bits=8, **settings))
+            require(bgr8.shape == actual.shape and bgr8.dtype == np.uint8,
+                    "invalid 8-bit rendered frame")
+            ref8 = (reference.astype(np.int32) + 128) // 257
+            error["bgr8"] = frame_error(np.abs(bgr8 - ref8), counts8)
         frames.append(dict(output=i, source_frame=args.start_frame + i,
-                           pose_deg=angle, mean_abs=float(diff.mean())))
+                           pose_deg=angle, **error))
+    total = len(frames) * args.width * args.height
+    pixels = dict(total=total, exact=sum(row["exact_pixels"] for row in frames))
+    bgr8_report = None
+    if check_8bit:
+        exact = sum(row["bgr8"]["exact_pixels"] for row in frames)
+        bgr8_report = dict(codes=summary(counts8), pixels=dict(total=total, exact=exact))
     seam = None
     if dual:
         delta = np.vstack(differences)
@@ -295,7 +320,7 @@ def compare_sequence(args, src, folder, aims, *, chart_interval=None, observe=No
     if dual:
         history = "source" if info.seam_reset_pts is None else "shot"
     return dict(version=s.__version__, pixel_revision=s.pixel_revision, frames=len(frames),
-                seam_history=history,
+                seam_history=history, pixels=pixels, bgr8=bgr8_report,
                 layout=args.layout, proxy=args.proxy, start_frame=args.start_frame,
                 width=args.width, height=args.height, yaw=args.yaw, pitch=args.pitch,
                 roll=args.roll, fov=args.fov, projection=args.projection, end_view=args.end_view,
@@ -308,6 +333,8 @@ def compare_sequence(args, src, folder, aims, *, chart_interval=None, observe=No
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--frames", type=int, required=True)
+    parser.add_argument("--check-8bit", action="store_true",
+                        help="also test native BGR8 against rounded pre-encoder RGB48")
     parser.add_argument("--start-frame", type=int, default=0)
     parser.add_argument("--continuous-seam", action="store_true",
                         help="negative control for later X4 shots, warm the seam from source start")
