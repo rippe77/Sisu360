@@ -730,9 +730,9 @@ Run the local tests from `tests/test_inspect.py`, `tests/test_orientation.py`, `
 
 Use the unmodified installed CUDA build at `81c2ea1`, FFmpeg 9.1 and Python 3.13 on the same laptop as [the stream selection trial](#selecting-a-single-stream-per-ffmpeg-reader). Use the same previously accessed 30000/1001 bare X4 pair. Run one fresh process per configuration, six OpenMP threads, no concurrent builds or camera jobs, with the original first positional argument. Append `--proxy` and the verified LRV path for the proxy rows. Use these common arguments.
 
-``
+```
 --lens bare --projection stereographic --stabilization world --reuse-output --warmup 30 --frames 300 --json
-``
+```
 
 For analysis add `--analysis --width 640` (four 640 × 360 scout views per instant). For moving add `--pattern moving --width 1920` (one 1920 × 1080 view advancing one degree per instant). Use BGR8 bilinear output. Loop over LRV then original, analysis then moving. For each workload run three rounds, rotating the order of `--backend cpu`, `--backend nvdec` and `--backend cuda` by one each round. The NVDEC path downloads full input pictures and projects on CPU. CUDA projects on the device and delivers host output. The CPU backend runs in the same binary.
 
@@ -1030,3 +1030,28 @@ Request `-threads 2 -profile:v high -g 60 -movflags +faststart`. Use `-rc_mode b
 Time the encoder command through exit, including raw input, MP4 writing and startup. Verify decoded timestamps, frame count and format separately after every encode. Score one output per setting against its raw input with the FFmpeg PSNR average and SSIM All filters. The OpenH264 row includes the two additional control pairs from the faster preset checks. OpenH264 scores repeated across the three scored outputs. Whole-system CPU consumption during the timed commands ranged from 19.9% to 48.9%, including the encoder and unrelated work. Available memory stayed above 6.7 GiB. Keep wall times provisional.
 
 OpenH264 was quicker than x264 fast and veryfast on this sample. The best PSNR and best SSIM occurred with different encoders. Ultrafast finished quickest with a lower score on both metrics. Repeat on longer scenes with motion, low light and fine texture and check perceptual quality before choosing any production encoder. The Windows SDK now exercises CPU video verification with OpenH264. Keep the existing default and the matched NVENC comparison unchanged.
+
+## Moving 1080p with per-pass load sampling
+
+Run the [moving FFmpeg 9.1 case](#sustained-x4-delivery-with-ffmpeg-91) at `caaa0d3` on Windows with the CUDA package from the four-ray check and two OpenMP threads. Use `--backend cuda --views 1 --host-load` and vary `--interpolation` between `bilinear` and `bilinear_2x2`. Each round measures the 30000/1001 bare X4 original then its matching LRV. Start with 2×2 for the original in rounds one and three, reverse in round two, and use the opposite order for the LRV. Each fresh process discards 30 warmup instants and delivers 300 moving 1920 × 1080 BGR8 images to host memory. Check aggregate machine load before each process and summarize the sequential interval separately.
+
+| Source | Filter | Views/s, median | Request p95 ms, rounds 1 / 2 / 3 | Render p95 ms, median | CPU outside process % | Peak RSS MiB |
+|---|---|---:|---|---:|---|---:|
+| Original | Bilinear | 98.43 | 12.603 / 12.720 / 12.594 | 3.492 | 41.48 / 37.86 / 23.24 | 597.04 |
+| Original | Bilinear 2×2 | 82.05 | 14.162 / 14.885 / 15.805 | 5.510 | 24.96 / 28.44 / 22.54 | 597.09 |
+| LRV | Bilinear | 650.02 | 2.240 / 1.947 / 1.854 | 1.742 | 42.48 / 35.73 / 27.94 | 243.49 |
+| LRV | Bilinear 2×2 | 258.78 | 4.560 / 5.382 / 4.913 | 4.748 | 43.47 / 43.10 / 17.51 | 243.30 |
+
+All twelve runs completed. Each original run decoded 660 pictures and each LRV run decoded 330. No rendering call decoded another picture or downloaded a full source frame. Median run p95 increased from 12.603 to 14.885 ms on the original and from 1.947 to 4.913 ms on the LRV. The 2×2 mode had higher p95 on every pair. Sequential intervals included 5–6 samples on originals and 2–3 on LRVs. Minimum observed available memory was about 4,038 MiB and sampled GPU utilization peaked at 91%. Other host work varied substantially. These timings exclude display, playback pacing, consumer work and encoding. They do not validate pose accuracy or establish a production preview rate.
+
+### CPU video verification on the installed packages
+
+On Windows the SDK with libopenh264 previously skipped 12 checks in the video and host load suites without NVENC. With `caaa0d3` all 26 checks passed, including detection of concealed damage, exact timestamps and output reuse. The expanded CPU subset including chroma passed 36 tests with one GPU-only skip. The corresponding GPU run including benchmark, video, host load, lens, decoder and chroma tests passed 89 tests with NVENC enabled and automatic H.264 fixture selection.
+
+The CPU package also completed `examples/video_bench.py --lens bare --backend cpu --step 0.25 --width 640 --height 360 --frames 24 --start-pts 0 --rate 30000/1001 --reuse-output --host-load` with `--encoder libopenh264` and separately with `--encoder libx264` on the same approved X4 original. Each decoded 48 lens pictures and verified the temporary MP4. Initial system CPU load was 42.7%. The two defaults produced different sizes, 244,028 and 459,491 bytes respectively. Keep the timings out of the matched-size comparison.
+
+Repeat the 26 CPU video and host load tests with the Windows FFmpeg 9.1 GPL executable first on PATH. The fixture selector chose libx264 and all 26 passed. The installed Sisu360 CPU package and native SDK were unchanged. The system averaged 27.38% CPU utilization with at least 6,129 MiB available in the samples.
+
+[Manual CPU CI at caaa0d3](https://github.com/rippe77/Sisu360/actions/runs/53129749884) passed all four installed-library and wheel jobs on Windows (MSVC and clang-cl) and Linux (GCC and Clang). The separate GPU runner job was skipped. The [earlier CUDA build and runtime checks](#cross-platform-checks-for-the-four-ray-mode) cover the same native projection code.
+
+Rebuild and install the CUDA wheel at `caaa0d3` on Debian 13 under WSL2. Limit the offline container to one CPU and 2 GiB of RAM. The sphere and 84 of the 89 targeted GPU suite tests passed with automatic fixture selection. Five host load tests skipped because this container lacked psutil. Both CPU CI jobs on Linux install psutil. No camera footage was included in CI or this GPU check.
