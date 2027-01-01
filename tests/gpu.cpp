@@ -184,7 +184,7 @@ void run(const std::filesystem::path& path) {
     compare(sample, other.render(sample), second.render(sample));
     for (auto projection : {"rectilinear", "panini", "stereographic", "fisheye"}) {
         for (int bits : {8, 16}) {
-            for (auto filter : {"bilinear", "cubic"}) {
+            for (auto filter : {"bilinear", "cubic", "bilinear_2x2"}) {
                 View view{321, 181, 137.3, -17, 7, 130, projection, "camera", bits, filter};
                 const auto gpu =
                     std::async(std::launch::async, [&] { return first.render(view); }).get();

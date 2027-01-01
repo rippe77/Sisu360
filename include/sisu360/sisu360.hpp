@@ -15,7 +15,8 @@ struct View {
     double yaw=0, pitch=0, roll=0, fov=90;
     std::string projection="rectilinear", stabilization="camera";
     int bits=8;
-    std::string interpolation = "bilinear"; // "cubic" applies Catmull-Rom to luma only.
+    // "cubic" uses Catmull-Rom luma. "bilinear_2x2" averages four projected rays.
+    std::string interpolation = "bilinear";
 };
 struct Options {
     std::string layout="auto", backend="cpu", lens="auto";

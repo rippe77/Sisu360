@@ -26,6 +26,9 @@ def test_local_camera_gpu(role):
                     projection="stereographic" if pitch else "rectilinear",
                     fov=110 if pitch else 90)
              for hold in holds for yaw, pitch in directions]
+    views.extend(s.View(320, 180, yaw=yaw, pitch=-5, fov=110, projection="stereographic",
+                        stabilization="world", interpolation="bilinear_2x2")
+                 for yaw in (0, 90, 180, -90))
     with s.open(path, backend="nvdec", **options) as host, s.open(path, backend="cuda", **options) as gpu:
         info = host.info
         assert info.fps == pytest.approx(float(rate))

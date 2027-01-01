@@ -73,6 +73,15 @@ def test_tangent_limit(tmp_path, mirror):
         frame.render(s.View(1, 1, yaw=59))
 
 
+def test_uncovered_subpixel(tmp_path):
+    # The center lies inside the front lens. Two of its four subpixel
+    # positions fall off the sensor and have no valid rear projection.
+    frame = packed(tmp_path, lens(cx=.1), lens())
+    np.testing.assert_array_equal(frame.render(s.View(1, 1)), 0)
+    with pytest.raises(ValueError, match="uncovered ray"):
+        frame.render(s.View(1, 1, interpolation="bilinear_2x2"))
+
+
 @pytest.mark.parametrize("pitch", [-90, 90])
 def test_pole_and_missing_rows(tmp_path, pitch):
     frame = packed(tmp_path, lens(), lens(72))

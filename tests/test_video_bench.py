@@ -82,10 +82,13 @@ def test_reject_concealed_output(tmp_path, monkeypatch):
         assert "private" not in str(failure.value) and str(tmp_path) not in str(failure.value)
 
 
-@pytest.mark.parametrize("reuse,prefetch", [(False, False), (True, False), (True, True)])
-def test_video_full_count(tmp_path, reuse, prefetch):
+@pytest.mark.parametrize("reuse,prefetch,mode", [
+    (False, False, "bilinear"), (True, False, "cubic"), (True, True, "cubic"),
+    (True, True, "bilinear_2x2"),
+])
+def test_video_full_count(tmp_path, reuse, prefetch, mode):
     codec = encoder()
-    flags = ["--reuse-output", "--interpolation", "cubic"] if reuse else []
+    flags = ["--reuse-output", "--interpolation", mode] if reuse else []
     if prefetch:
         flags.append("--prefetch")
     result = diagnostic(tmp_path, "--encoder", codec, *flags)
@@ -94,7 +97,7 @@ def test_video_full_count(tmp_path, reuse, prefetch):
     assert stats.get("reuse_output", False) is reuse
     assert stats.get("prefetch", False) is prefetch
     assert ("decode_wait" in stats) is prefetch and ("decode" in stats) is not prefetch
-    assert stats["interpolation"] == ("cubic" if reuse else "bilinear") and stats["pixel_revision"] > 0
+    assert stats["interpolation"] == mode and stats["pixel_revision"] > 0
     assert stats["video_only"] and stats["frames"] == 4 and stats["decoded"] == 5
     assert stats["verified_s"] >= stats["encoded_s"] > 0
     assert stats["output_bytes"] > 0 and stats["encoder"] == codec

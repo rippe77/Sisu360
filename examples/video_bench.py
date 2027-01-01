@@ -115,7 +115,7 @@ def run(args, path):
     prefetch = getattr(args, "prefetch", False)
     image = None
     interpolation = getattr(args, "interpolation", "bilinear")
-    options = {"interpolation": "cubic"} if interpolation == "cubic" else {}
+    options = {"interpolation": interpolation} if interpolation != "bilinear" else {}
     with s.open(os.environ["SISU360_ORIGINAL"], backend=args.backend, layout=args.layout,
                 lens=args.lens or "auto", motion=args.stabilization != "camera") as source:
         info = source.info
@@ -195,7 +195,7 @@ def main():
     parser.add_argument("--yaw", type=float, default=0)
     parser.add_argument("--step", type=float, default=0)
     parser.add_argument("--fov", type=float, default=90)
-    parser.add_argument("--interpolation", choices=("bilinear", "cubic"), default="bilinear")
+    parser.add_argument("--interpolation", choices=("bilinear", "cubic", "bilinear_2x2"), default="bilinear")
     parser.add_argument("--projection", default="stereographic")
     parser.add_argument("--stabilization", default="camera")
     parser.add_argument("--prefetch", action="store_true",

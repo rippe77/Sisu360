@@ -175,6 +175,12 @@ def test_eac_chart(tmp_path, strips, full):
                 view, expected = probe(face, u, v, full, mode)
                 np.testing.assert_allclose(frame.render(view)[0, 0], expected, atol=0.51, rtol=0,
                                            err_msg=f"face {face} at {u}, {v}")
+        # A reduced view can straddle several projected cube faces.
+        pose = dict(yaw=45, pitch=35, fov=110, bits=16)
+        chart = frame.render(s.View(130, 74, **pose))
+        reduced = frame.render(s.View(65, 37, interpolation="bilinear_2x2", **pose))
+        expected = chart.reshape(37, 2, 65, 2, 3).mean(axis=(1, 3))
+        np.testing.assert_allclose(reduced, expected, rtol=0, atol=1)
         assert source.decoded == 2
         with pytest.raises(ValueError):
             frame.render(s.View(1, 1, stabilization="world"))

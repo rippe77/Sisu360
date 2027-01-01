@@ -22,8 +22,7 @@ S360_HD inline float bounded(float v, float low, float high) {
     return v < low ? low : v > high ? high : v;
 }
 
-S360_HD inline Vec ray(const Job& j, int x, int y) {
-    float u = (2 * x + 1 - j.width) * j.scale, v = (2 * y + 1 - j.height) * j.scale;
+S360_HD inline Vec ray(const Job& j, float u, float v) {
     float r2 = u * u + v * v;
     switch (j.projection) {
     case 0:
@@ -213,10 +212,27 @@ S360_HD inline bool project(const Job& j, Vec p, Vec& color) {
     return true;
 }
 
+template <bool Supersample>
 S360_HD inline bool write_pixel(const Job& j, int x, int y, uint8_t* out) {
-    Vec color;
-    if (!project(j, j.view * ray(j, x, y), color))
+    const float u = float(2 * x + 1 - j.width), v = float(2 * y + 1 - j.height);
+    Vec color{};
+    if constexpr (Supersample) {
+        // The centers of the four pixels in a double-resolution render.
+        // Each ray has its own sensor row, lens coverage and seam weights.
+        for (int k = 0; k < 4; ++k) {
+            const float dx = (k & 1) ? .5f : -.5f, dy = (k & 2) ? .5f : -.5f;
+            Vec sample;
+            const Vec p = ray(j, (u + dx) * j.scale, (v + dy) * j.scale);
+            if (!project(j, j.view * p, sample))
+                return false;
+            // Match a box reduction of the displayable BGR values, rounding once.
+            color = color + Vec{bounded(sample.x, 0.f, 1.f), bounded(sample.y, 0.f, 1.f),
+                                bounded(sample.z, 0.f, 1.f)};
+        }
+        color = color * .25f;
+    } else if (!project(j, j.view * ray(j, u * j.scale, v * j.scale), color)) {
         return false;
+    }
     float channels[] = {color.x, color.y, color.z};
     for (float c : channels) {
         c = bounded(c, 0.f, 1.f);

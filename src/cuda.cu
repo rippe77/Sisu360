@@ -29,11 +29,12 @@ class CurrentContext {
     }
 };
 
+template <bool Supersample>
 __global__ void project_view(const Job job, uint8_t* data, size_t pitch, unsigned* uncovered) {
     int x = blockIdx.x * blockDim.x + threadIdx.x;
     int y = blockIdx.y * blockDim.y + threadIdx.y;
     const bool missing = x < job.width && y < job.height &&
-                         !write_pixel(job, x, y, data + y * pitch + x * 3 * (job.bits / 8));
+                         !write_pixel<Supersample>(job, x, y, data + y * pitch + x * 3 * (job.bits / 8));
     if (uncovered && __syncthreads_or(missing) && !threadIdx.x && !threadIdx.y)
         atomicExch(uncovered, 1u);
 }
@@ -77,7 +78,11 @@ void launch(const Job& job, void* dst, size_t pitch, cudaStream_t stream,
     }
     if constexpr (Measure)
         times->start.mark(stream);
-    project_view<<<grid, block, 0, stream>>>(job, static_cast<uint8_t*>(dst), pitch, uncovered);
+    auto* pixels = static_cast<uint8_t*>(dst);
+    if (job.supersample)
+        project_view<true><<<grid, block, 0, stream>>>(job, pixels, pitch, uncovered);
+    else
+        project_view<false><<<grid, block, 0, stream>>>(job, pixels, pitch, uncovered);
     check_cuda(cudaGetLastError(), "launch projection");
     // Even on an event failure, finish queued work before releasing the frame.
     const auto kernel_recorded =

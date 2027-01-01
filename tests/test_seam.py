@@ -110,7 +110,7 @@ def weights(image):
     return np.maximum(image[..., 0].astype(float)/257 - 32, 0)
 
 
-@pytest.mark.parametrize("mode", ["bilinear", "cubic"])
+@pytest.mark.parametrize("mode", ["bilinear", "cubic", "bilinear_2x2"])
 def test_distant_line(frames, mode):
     images = render_pair(frames[0], mode, 1920, 1080)
     x = coordinates(1920)
@@ -122,7 +122,7 @@ def test_distant_line(frames, mode):
         assert np.ptp(residual[np.abs(x) < 96]) <= 2
 
 
-@pytest.mark.parametrize("mode", ["bilinear", "cubic"])
+@pytest.mark.parametrize("mode", ["bilinear", "cubic", "bilinear_2x2"])
 def test_moving_target(frames, mode):
     for frame, pos in zip(frames[1:-2], POSITIONS, strict=True):
         for side, image in zip((-1, 1), render_pair(frame, mode, 192, 112)):
@@ -138,7 +138,7 @@ def test_moving_target(frames, mode):
                 assert abs(sigma - 8) <= .5
 
 
-@pytest.mark.parametrize("mode", ["bilinear", "cubic"])
+@pytest.mark.parametrize("mode", ["bilinear", "cubic", "bilinear_2x2"])
 def test_known_parallax(frames, mode):
     # A horizontal shift of 20 px on these slanted lines produces 8.4 px of
     # vertical separation. Measure both signals in the central four columns.
@@ -171,7 +171,7 @@ def hevc_chart(chart):
 
 
 @pytest.mark.skipif(os.getenv("SISU360_TEST_CUDA") != "1", reason="optional NVDEC and CUDA")
-@pytest.mark.parametrize("mode", ["bilinear", "cubic"])
+@pytest.mark.parametrize("mode", ["bilinear", "cubic", "bilinear_2x2"])
 def test_cuda_matches_chart(hevc_chart, frames, mode):
     with s.open(hevc_chart, lens="bare", backend="cuda") as source:
         for i, cpu_frame in enumerate(frames):

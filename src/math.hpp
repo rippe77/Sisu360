@@ -46,6 +46,6 @@ struct Job {
     float scale=1;
     Mat view;
     Mat pose[2][17];
-    bool rolling=false;
+    bool rolling=false, supersample=false;
 };
 }

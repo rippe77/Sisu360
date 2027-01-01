@@ -158,6 +158,21 @@ See [offline consumer experiments](docs/consumer.md) for shared random views, ex
 - BGR8 or native-endian BGR16. Bilinear filtering is the default. Use `view.interpolation = "cubic"` in C++ or `View(interpolation="cubic")` in Python to try 4 × 4 Catmull-Rom luma with bilinear chroma. It can sharpen detail or introduce ringing. [Both filters can alias during reduction](docs/validation.md#sampling-near-edges-and-during-reduction). [Measured costs and comparisons](docs/validation.md#optional-luma-interpolation) vary with output scale. Rebuild C++ clients after this layout change. Include both `pixel_revision` and interpolation in image cache keys. 16-bit output retains finer steps from a 10-bit input. The renderer uses the decoded frame's 4:2:0 chroma location, falling back to stream metadata and then centered sampling. Matrix/range conversion is provisional. No transfer function conversion or I-Log display transform. The default CPU path needs no NVIDIA runtime. `nvdec` requires compatible hardware and FFmpeg. `auto` falls back at device creation only. Inspect `source.info.backend` and `source.info.fallback`.
 - API and ABI may change before 1.0. Rebuild consumers against the exact release. No SisuCutAI configuration or installer changes are required for these tests.
 
+### Reducing fine detail
+
+For small views of a high-resolution source try `view.interpolation = "bilinear_2x2"`
+in C++ or `sisu360.View(640, 360, interpolation="bilinear_2x2")` in Python.
+The benchmark, comparison and video tools accept `--interpolation bilinear_2x2`.
+The default remains single-sample bilinear.
+
+The CPU and CUDA paths project four rays at quarter-pixel offsets. Each ray
+uses bilinear sampling with its own exposure, lens validity and seam blend.
+The renderer clamps each BGR sample, averages in the encoded color space
+and quantizes once. Any uncovered ray fails the view. This costs four
+projections per pixel and can soften detail. It avoids allocating or
+downloading a double-width, double-height image. It cannot remove all
+aliasing. Include the interpolation string in cache keys.
+
 ### Experimental GoPro MAX originals
 
 For a 5.6K MAX original use `sisu360.inspect(path)` to check strip geometry, timing and initial GPMF evidence. No proxy or MAX2 profile is available. Plain `open` exposes the common video interval. Set `motion=True` to validate the sensor timeline and request `world`, `camera_heading` or `fpv`. The heading follows the leveled camera direction through the poles. FPV preserves banking and attenuates fast shake using the measured frame attitudes. All six faces share one rotation per frame. IMU presence indicates a loaded trajectory, without a quality guarantee. When a validated GYRO track is present, rapid turns reduce the weight of gravity measurements. The experimental lag is 10 ms. Without that track gravity receives uniform weight and the source reports a warning. In a verified one-sample tail mismatch this option trims the uncovered instant and adds a warning. Read `source.info.duration` after opening. There is no pose extrapolation. Use the optional `SISU360_MAX` fixture for `python -m pytest -q tests/test_max.py`.

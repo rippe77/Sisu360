@@ -90,9 +90,10 @@ Job prepare(const FrameData& data, const View& v) {
     const auto& info = data.meta->info;
     require(std::isfinite(v.yaw) && std::isfinite(v.pitch) && std::isfinite(v.roll),
             "invalid angle");
-    require(v.interpolation == "bilinear" || v.interpolation == "cubic",
-            "unknown interpolation");
     Job j{};
+    j.supersample = v.interpolation == "bilinear_2x2";
+    require(v.interpolation == "bilinear" || v.interpolation == "cubic" || j.supersample,
+            "unknown interpolation");
     j.bits = v.bits;
     j.width = v.width;
     j.height = v.height;
@@ -143,6 +144,24 @@ Job prepare(const FrameData& data, const View& v) {
     return j;
 }
 
+template <bool Supersample>
+void render_cpu(const Job& j, void* dst, size_t stride) {
+    int uncovered = 0;
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) reduction(| : uncovered) if (j.width * j.height >= 64000)
+#endif
+    for (int y = 0; y < j.height; y++) {
+        auto row = static_cast<uint8_t*>(dst) + stride * y;
+        for (int x = 0; x < j.width; x++) {
+            if (!write_pixel<Supersample>(j, x, y, row + x * 3 * (j.bits / 8))) {
+                uncovered = 1;
+                break;
+            }
+        }
+    }
+    require(!uncovered, "uncovered ray in lens projection");
+}
+
 #ifdef SISU360_CUDA
 const AVCUDADeviceContext& cuda_source(const FrameData& data) {
     const AVCUDADeviceContext* input = nullptr;
@@ -179,20 +198,10 @@ void Frame::render_into(const View& v, void* dst, size_t stride, size_t bytes) c
         return;
     }
 #endif
-    int uncovered = 0;
-#ifdef _OPENMP
-#pragma omp parallel for schedule(static) reduction(| : uncovered) if (v.width * v.height >= 64000)
-#endif
-    for (int y = 0; y < v.height; y++) {
-        auto row = static_cast<uint8_t*>(dst) + stride * y;
-        for (int x = 0; x < v.width; x++) {
-            if (!write_pixel(j, x, y, row + x * 3 * (j.bits / 8))) {
-                uncovered = 1;
-                break;
-            }
-        }
-    }
-    require(!uncovered, "uncovered ray in lens projection");
+    if (j.supersample)
+        render_cpu<true>(j, dst, stride);
+    else
+        render_cpu<false>(j, dst, stride);
 }
 
 #ifdef SISU360_CUDA

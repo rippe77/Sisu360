@@ -82,7 +82,7 @@ def views(args):
         defaults = dict(yaw=0, pitch=0, roll=0, fov=90)
         defaults.update({k: v for k, v in fixed.items() if v is not None})
         rows = [defaults] * args.frames
-    options = {"interpolation": "cubic"} if args.interpolation == "cubic" else {}
+    options = {"interpolation": args.interpolation} if args.interpolation != "bilinear" else {}
     for row in rows:
         angles = {k: row[k] for k in fixed}
         require(all(type(v) in (float, int) and math.isfinite(v) for v in angles.values()),
@@ -178,7 +178,7 @@ def main():
     parser.add_argument("--height", type=int, default=360)
     parser.add_argument("--stabilization", default="camera", choices=("camera", "world", "camera_heading", "fpv"))
     parser.add_argument("--moving", action="store_true")
-    parser.add_argument("--interpolation", choices=("bilinear", "cubic"), default="bilinear")
+    parser.add_argument("--interpolation", choices=("bilinear", "cubic", "bilinear_2x2"), default="bilinear")
     parser.add_argument("--projection", default="rectilinear",
                         choices=("rectilinear", "panini", "fisheye", "stereographic"))
     for name in ("yaw", "pitch", "roll", "fov"):

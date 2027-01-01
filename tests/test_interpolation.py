@@ -89,7 +89,7 @@ def test_downsampling_alias(tmp_path):
     # interpolate near the center and can turn fine detail into flicker.
     y = np.tile([272, 752, 752, 272], (512, 256))
     frame = y4m(tmp_path / "period.y4m", [y])
-    for mode, amplitude in (("bilinear", 240), ("cubic", 300)):
+    for mode, amplitude in (("bilinear", 240), ("cubic", 300), ("bilinear_2x2", 0)):
         def scan(width):
             views = [s.View(width, 1, bits=16, fov=90, yaw=i * 360 / (4 * 1024),
                             projection="fisheye", interpolation=mode) for i in range(16)]
@@ -102,6 +102,20 @@ def test_downsampling_alias(tmp_path):
         # vertical variation, so a horizontal box covers the complete period.
         box = scan(256).reshape(16, 64, 4).mean(axis=-1)
         np.testing.assert_allclose(box, 512, atol=.05)
+
+
+@pytest.mark.parametrize("projection", ["rectilinear", "stereographic", "fisheye", "panini"])
+def test_subpixel_box(tmp_path, projection):
+    # Include out-of-gamut colors so clamping after combining rays would fail.
+    rng = np.random.default_rng(42)
+    planes = [rng.integers(0, 1024, size=shape) for shape in ((96, 192), (48, 96), (48, 96))]
+    frame = y4m(tmp_path / "noise.y4m", planes)
+    opts = dict(yaw=177, pitch=33, roll=-7, projection=projection, fov=119)
+    large = frame.render(s.View(130, 74, bits=16, **opts))
+    expected = large.reshape(37, 2, 65, 2, 3).mean(axis=(1, 3))
+    for bits, scale in ((8, 257), (16, 1)):
+        small = frame.render(s.View(65, 37, bits=bits, interpolation="bilinear_2x2", **opts))
+        np.testing.assert_allclose(small, expected / scale, rtol=0, atol=1)
 
 
 @pytest.mark.skipif(os.getenv("SISU360_TEST_CUDA") != "1", reason="optional NVDEC and CUDA")

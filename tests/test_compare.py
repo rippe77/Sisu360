@@ -57,10 +57,11 @@ def run(directory, *options, error=None):
     return json.loads(result.stdout)
 
 
-def test_cubic_selection(tmp_path):
+@pytest.mark.parametrize("mode", ["cubic", "bilinear_2x2"])
+def test_filter_selection(tmp_path, mode):
     reference(tmp_path, [46, 47, 48])
-    result = run(tmp_path, "--fov", "5", "--interpolation", "cubic")
-    assert result["interpolation"] == "cubic" and result["pixel_revision"] > 0
+    result = run(tmp_path, "--fov", "5", "--interpolation", mode)
+    assert result["interpolation"] == mode and result["pixel_revision"] > 0
     assert result["mae"] == 0
 
 

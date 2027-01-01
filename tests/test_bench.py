@@ -32,9 +32,10 @@ def stats(command, *args):
     return result
 
 
-def test_cubic_selection(command):
-    result = stats(command, "--interpolation", "cubic", "--frames", "2")
-    assert result["interpolation"] == "cubic" and result["pixel_revision"] > 0
+@pytest.mark.parametrize("mode", ["cubic", "bilinear_2x2"])
+def test_filter_selection(command, mode):
+    result = stats(command, "--interpolation", mode, "--frames", "2")
+    assert result["interpolation"] == mode and result["pixel_revision"] > 0
 
 
 def test_native_read_bytes(command):

@@ -51,7 +51,8 @@ def summarize(samples_ms):
 
 def views_at(args, index):
     offset = index if args.pattern == "moving" else 0
-    options = {"interpolation": "cubic"} if getattr(args, "interpolation", None) == "cubic" else {}
+    interpolation = getattr(args, "interpolation", "bilinear")
+    options = {"interpolation": interpolation} if interpolation != "bilinear" else {}
     return [s.View(args.width, args.height, yaw=yaw + offset, pitch=args.pitch,
                    fov=args.fov, projection=args.projection, stabilization=args.stabilization,
                    bits=args.bits, **options)
@@ -305,7 +306,7 @@ def main():
     p.add_argument("--frames", type=int, default=30)
     p.add_argument("--width", type=int, default=1920, help="16:9 output width")
     p.add_argument("--bits", type=int, choices=(8, 16), default=8)
-    p.add_argument("--interpolation", choices=("bilinear", "cubic"), default="bilinear")
+    p.add_argument("--interpolation", choices=("bilinear", "cubic", "bilinear_2x2"), default="bilinear")
     p.add_argument("--projection", default="rectilinear")
     p.add_argument("--stabilization", default="camera", choices=("camera", "world", "camera_heading", "fpv"))
     group = p.add_mutually_exclusive_group()

@@ -901,3 +901,44 @@ In `tests/test_interpolation.py`, sweep a 10-bit step from 128 to 896 in twelfth
 Use an equidistant horizontal center row covering 256 input samples with 64 outputs. A repeating four-sample stripe with input levels 272 and 752 covers exactly one period per output pixel. Pan through all 16 quarter-sample phases. The ideal area average stays at 512. The peak deviation was 240 codes with bilinear and 300 with cubic. Averaging four samples across each pixel reduced this deviation below 0.05 codes on the chart. The control uses a single horizontal row with constant vertical content.
 
 This synthetic worst case exposes temporal aliasing during reduction. Sharper interpolation alone cannot prevent it. Keep the point filters and bilinear default. Compare a bounded area filter with direct and supersampled delivery on moving textures, including seam and pole views, before adding a new filtering option. Account for extra source reads, temporary memory and kernel time.
+
+## Installed checks after camera-axis motion changes
+
+[Manual run 53125652070](https://github.com/rippe77/Sisu360/actions/runs/53125652070) at `77a390f` passed the four CPU compiler jobs with the new motion and aliasing checks, including NVCC compilation on the two primary toolchains. Hosted GPU runtime was skipped. Windows CUDA locally passed seven CTests and 300 Python tests with 11 skips. The MSVC CPU and CUDA consumers both passed installation with and without OpenCV.
+
+Repeat [the 12-frame reference comparison](#matched-reference-diagnostic) on both Windows CPU and CUDA. Relative PTS matched exactly on both sources. With bilinear output both backends reproduced the original and LRV BGR8 MAEs of 2.873 and 1.662, worst frame p95 of 10 and 5, and maxima of 54 and 24. This camera-relative comparison excludes motion correction.
+
+## Four-ray reduction on moving views
+
+Use the approved 30000/1001 bare X4 pair with the Windows CUDA package at `77a390f`. Repeat the [three seam and wrap trajectories](#moving-seam-and-wrap-comparisons) for 60 camera-relative instants per input. Use BGR16 reusable outputs at 640 × 360, 90° stereographic, and rotate the filter order per instant. For each pose compare single-sample rendering and double-width, double-height rendering reduced with OpenCV 5.1 `INTER_AREA` against a 2560 × 1440 bilinear render reduced to 640 × 360. Use one OpenCV thread. Measure in 8-bit-equivalent BGR codes before rounding. Temporal MAE measures the change in residual between consecutive instants.
+
+| Source and starting yaw | Bilinear MAE | Cubic MAE | 2×2 bilinear MAE | 2×2 cubic MAE | Temporal MAE, bilinear / 2×2 bilinear |
+|---|---:|---:|---:|---:|---:|
+| Original 82.5° | 1.553 | 1.908 | 0.265 | 0.430 | 2.269 / 0.388 |
+| Original −97.5° | 1.535 | 1.887 | 0.264 | 0.416 | 2.269 / 0.392 |
+| Original 172.5° | 1.364 | 1.775 | 0.274 | 0.449 | 2.047 / 0.417 |
+| LRV 82.5° | 0.235 | 0.865 | 0.047 | 0.640 | 0.352 / 0.075 |
+| LRV −97.5° | 0.203 | 0.741 | 0.040 | 0.546 | 0.310 / 0.066 |
+| LRV 172.5° | 0.179 | 0.827 | 0.036 | 0.644 | 0.266 / 0.058 |
+
+Every pose used the same decoded frame across all five renders. There were 120 original and 60 LRV decoded pictures and zero decoded-frame downloads. The denser reference approximates the area average of this renderer's bilinear reconstruction. It favors the same reconstruction kernel and cannot verify real-world optical accuracy or superiority to reframe360. The improvement across all six trajectories motivated an optional fused four-ray mode to avoid the large host intermediate.
+
+### Native 2×2 delivery
+
+With `interpolation="bilinear_2x2"`, CPU and CUDA each take four bilinear samples at ±0.25 output pixels along both axes. Apply lens coverage, rolling shutter correction and blending separately for each ray. Average clamped BGR values before quantization. No higher resolution destination is allocated. The interpolation string distinguishes cache entries. Existing modes keep pixel revision 3.
+
+On Windows CUDA compare three ways of rendering one 640 × 360 BGR16 moving world view from the same original X4. Start yaw at 82.5°, increase it by 0.25° per instant, use 90° stereographic projection and hold pitch and roll at zero. Use one decoded instant for all three variants, rotate their order each frame and reuse arrays. Time projection through host delivery including single-threaded OpenCV 5.1 `INTER_AREA` reduction for the 1280 × 720 variant. Exclude decoding. Each pass decoded 660 lens pictures, selected the same 330 distinct PTS and downloaded no full decoded pictures.
+
+First check every output against the separate 1280 × 720 BGR16 render reduced on the host. The largest difference was one 16-bit code and the mean absolute difference was 0.145 codes. The fused operation rounds once. The two-stage operation also rounds the intermediate. Then time three passes of 30 warmup and 300 measured instants without image comparisons.
+
+| Delivery | Median mean ms | Median p95 ms | Range of p95 ms | BGR payload per view |
+|---|---:|---:|---:|---:|
+| Single bilinear | 1.290 | 2.277 | 2.132–2.516 | 1,382,400 B |
+| Double resolution and host reduction | 4.432 | 5.835 | 5.071–6.159 | 5,529,600 B |
+| Native 2×2 bilinear | 2.049 | 3.336 | 2.687–3.779 | 1,382,400 B |
+
+Native 2×2 avoided 75% of the BGR transfer relative to double resolution, with lower p95 in every pair. Single bilinear was faster. The host averaged 29.95% CPU usage including 27.66% outside the process (peak interval 36.83%). Available memory stayed above 8.26 GiB, sampled GPU use peaked at 33%, and peak process RSS for all methods combined was 615.89 MiB. Keep these shared-load timings separate from end-to-end playback and export.
+
+Repeat the [12-frame reference check](#matched-reference-diagnostic) using the new mode. Windows CPU and CUDA agreed to three decimal places. On the original, BGR8 MAE versus the encoded reframe360 reference dropped from 2.873 to 2.201, temporal MAE from 3.835 to 2.855 and worst frame p95 from 10 to 7. On the LRV, MAE increased from 1.662 to 1.739, temporal MAE from 1.677 to 1.797 and worst frame p95 from 5 to 6. Do not select one filter for all sources from these short, camera-relative clips.
+
+Windows passed four CPU and seven CUDA CTests, the installed consumers with OpenCV required and disabled, and 312 synthetic Python tests with 11 skips in the CUDA environment. A separate local run passed eight fixture tests. It included CPU projection of downloaded NVDEC surfaces versus CUDA at first, middle and last instants for both X4 rates, their matching LRVs and one MAX original. The four additional 2×2 world views at each instant agreed within one BGR8 code. The regression checks cover CPU and CUDA equivalence. Physical motion accuracy remains open.
