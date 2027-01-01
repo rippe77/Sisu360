@@ -31,6 +31,14 @@ def seam(fields: list[str]) -> str:
     )
 
 
+def max_projection(fields: list[str]) -> str:
+    x, y, z, track, offset, u, v = fields
+    return (
+        f"    {{{{{literal(x)}, {literal(y)}, {literal(z)}}}, {track}, {offset}, "
+        f"{literal(u)}, {literal(v)}}},"
+    )
+
+
 def write_vectors(
     log: str, prefix: str, name: str, count: int, format_row: Callable[[list[str]], str]
 ) -> None:
@@ -51,3 +59,4 @@ if __name__ == "__main__":
     log = Path(sys.argv[1]).read_text(encoding="utf-8-sig")
     write_vectors(log, "SISU_POSE", "orientation", 180, pose)
     write_vectors(log, "SISU_SEAM", "seam", 240, seam)
+    write_vectors(log, "SISU_MAX", "max_projection", 96, max_projection)

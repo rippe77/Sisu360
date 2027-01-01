@@ -1,0 +1,31 @@
+// Signed cube corners and face interiors for the pinned reframe360 fork.
+namespace reframe360
+
+test "sisu360 golden MAX projection" {
+    provide { std.sys.SystemStdio } {
+        let rays: [Vec3; 12] = [
+            Vec3 { x: 1.0, y: 1.0, z: 1.0 },
+            Vec3 { x: 1.000000000001, y: 1.0, z: 1.0 },
+            Vec3 { x: 1.0, y: 1.000000000001, z: 1.0 },
+            Vec3 { x: 1.0, y: 1.0, z: 1.000000000001 },
+            Vec3 { x: 1.0, y: 1.0, z: 0.1 },
+            Vec3 { x: 0.1, y: 1.0, z: 1.0 },
+            Vec3 { x: 1.0, y: 0.1, z: 1.0 },
+            Vec3 { x: 1.0, y: 0.002, z: 0.083 },
+            Vec3 { x: 0.04, y: 1.0, z: 0.022 },
+            Vec3 { x: 0.6, y: 0.499, z: 1.0 },
+            Vec3 { x: 0.0, y: 1.0, z: 0.0 },
+            Vec3 { x: 0.0, y: 0.0, z: 1.0 },
+        ]
+        for sign in 0..8 {
+            let sx: f64 = if sign % 2 == 0 { 1.0 } else { -1.0 }
+            let sy: f64 = if sign / 2 % 2 == 0 { 1.0 } else { -1.0 }
+            let sz: f64 = if sign / 4 == 0 { 1.0 } else { -1.0 }
+            for base in rays {
+                let ray = Vec3 { x: base.x * sx, y: base.y * sy, z: base.z * sz }
+                let point = max_eac_point(ray)
+                std.sys.Stdio.eprintln("SISU_MAX,${ray.x},${ray.y},${ray.z},${point.face.top / MAX_CENTRE},${point.face.left},${point.u},${point.v}")
+            }
+        }
+    }
+}

@@ -1,6 +1,7 @@
 // Includes cases adapted from reframe360 orientation_tests.blood and max_tests.blood
 // (joshp123, MIT, rippe77 fork 9695556). See THIRD_PARTY_NOTICES.md.
 #include "reference_orientation.hpp"
+#include "project.cuh"
 #include "reference_trig.cuh"
 #include <algorithm>
 #include <cmath>
@@ -347,6 +348,28 @@ void camera_angles() {
     reject([] { reference_aim(std::numeric_limits<double>::max(), 0, 0); });
 }
 
+void max_projection_vectors() {
+    struct Vector {
+        Vec64 ray;
+        int track, offset;
+        double u, v;
+    };
+    constexpr Vector vectors[] = {
+#include "reference/max_projection_vectors.inc"
+    };
+    static_assert(std::size(vectors) == 96);
+    for (const auto& test : vectors) {
+        const auto point = eac_point(test.ray);
+        if (point.track != test.track || point.offset != test.offset ||
+            point.u != float(test.u) || point.v != float(test.v)) {
+            std::cerr << "MAX ray " << test.ray.x << ", " << test.ray.y << ", " << test.ray.z
+                      << " selected track " << point.track << " offset " << point.offset
+                      << " at " << point.u << ", " << point.v << '\n';
+            throw std::runtime_error("fork MAX projection vector differs");
+        }
+    }
+}
+
 void invalid() {
     MotionSample samples[] = {{0, {}, up}, {.01, {}, up}};
     const ReferenceOrientation track(samples, 0);
@@ -377,6 +400,7 @@ int main() try {
     fpv();
     fork_vectors();
     camera_angles();
+    max_projection_vectors();
     invalid();
     std::cout << "synthetic reference motion passed\n";
 } catch (const std::exception& e) {
