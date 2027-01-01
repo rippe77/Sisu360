@@ -1,0 +1,37 @@
+# Third-party notices
+
+Sisu360's own code is distributed under the [MIT license](LICENSE).
+
+## reframe360
+
+Port source: [rippe77/reframe360, local-render-speed, 969555648c4b95d203faa097dd96c83dc4bc9333](https://github.com/rippe77/reframe360/tree/969555648c4b95d203faa097dd96c83dc4bc9333/src).
+This fork includes [joshp123/reframe360, 2c32239a7b32960861e955cbecaba8f92b3b77f4](https://github.com/joshp123/reframe360/tree/2c32239a7b32960861e955cbecaba8f92b3b77f4).
+
+The camera projection conventions in `src/project.cuh` draw on `lens.blood`,
+`stitch.blood` and `view.blood`. The test-only patch in `tests/reference`
+includes context from `seam.blood` and `shot.blood`. The following notice
+applies to reframe360 and to portions translated or adapted from it.
+
+```text
+MIT License
+
+Copyright (c) 2026 joshp123
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

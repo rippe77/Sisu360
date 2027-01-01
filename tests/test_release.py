@@ -38,6 +38,8 @@ def test_release_record():
 def test_installed_license():
     package = distribution("sisu360")
     assert package.metadata["License-Expression"] == "MIT"
-    assert package.metadata.get_all("License-File") == ["LICENSE"]
-    path, = [f for f in package.files if str(f).endswith(".dist-info/licenses/LICENSE")]
-    assert path.read_text(encoding="utf-8") == read("LICENSE")
+    names = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+    assert sorted(package.metadata.get_all("License-File")) == names
+    for name in names:
+        path, = [f for f in package.files if str(f).endswith(f".dist-info/licenses/{name}")]
+        assert path.read_text(encoding="utf-8") == read(name)

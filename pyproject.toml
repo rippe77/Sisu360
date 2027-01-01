@@ -8,7 +8,7 @@ version = "0.1.0"
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.26"]
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 
 [project.optional-dependencies]
 opencv = ["opencv-python-headless>=5.1,<6"]

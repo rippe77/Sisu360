@@ -1,0 +1,162 @@
+diff --git a/src/seam.blood b/src/seam.blood
+index 67b97a1..4569cc8 100644
+--- a/src/seam.blood
++++ b/src/seam.blood
+@@ -42,2 +42,4 @@ pub struct Seam {
+     priv found: Vec<Disagreement>
++    priv trace: bool = false
++    priv last_choices: Vec<u64> = []
+ }
+@@ -93,2 +95,3 @@ pub fn Seam.compare(mut seam: Seam, pictures: LensPictures, settle_frames: f64)
+     }
++    if seam.trace { seam.last_choices = move choices }
+ }
+diff --git a/src/shot.blood b/src/shot.blood
+index 007bb65..603df20 100644
+--- a/src/shot.blood
++++ b/src/shot.blood
+@@ -393,5 +393,13 @@ pub fn next_source_frame(pictures: [Vec<Exposure>], done: u64, part: u64) -> u64
+ /// Finished pictures are written synchronously so cancellation and backpressure stay direct.
+-priv fn Shot.draw_all(shot: Shot, pictures: [Vec<Exposure>], light: std.sync.Mutex<Light>, move finished: std.bytes.Bytes, lens_px: u64, mut reader: FrameReader, mut writer: VideoWriter, report: u64 -> bool) needs { std.tasks.Tasks, std.sys.Process } fails { Problem } {
++priv fn Shot.draw_all(shot: Shot, pictures: [Vec<Exposure>], light: std.sync.Mutex<Light>, move finished: std.bytes.Bytes, lens_px: u64, mut reader: FrameReader, mut writer: VideoWriter, report: u64 -> bool) needs { std.tasks.Tasks, std.sys.Process, std.sys.Env, std.sys.Fs } fails { Problem } {
+     if pictures.is_empty() { return }
+     let stitcher = shot.clip.stitcher(lens_px, shot.lens_profile)
++    let trace = std.sys.Env.var("REFRAME360_RAW_DIR") ?? ""
++    let save_rgb = trace != "" && (std.sys.Env.var("REFRAME360_RAW_RGB") ?? "") == "1"
++    if trace != "" && stitcher.pair.take() is .Some(pair) {
++        pair.seam.trace = true
++        stitcher.pair = .Some(pair)
++    }
++    let left: u64 = 360
++    let budget: u64 = 536870912
+     let settle_frames = SEAM_SETTLE_SECONDS * shot.clip.frame_rate.per_second()
+@@ -411,4 +419,8 @@ priv fn Shot.draw_all(shot: Shot, pictures: [Vec<Exposure>], light: std.sync.Mut
+             let read: Result<(), Problem> = if next != exposure.frame { try reader.read(next, mut next_frame) } else { .Ok(()) }
+-            std.tasks.Task.join_ok(move drawing)
++            let pose = std.tasks.Task.join_ok(move drawing)
+             read?
++            if trace != "" && left > 0 {
++                trace_exposure(trace, shot.clip, exposure, pose, stitcher, done, part, is_last_part, is_new_frame, lens_px)?
++                left -= 1
++            }
+         }
+@@ -419,2 +431,10 @@ priv fn Shot.draw_all(shot: Shot, pictures: [Vec<Exposure>], light: std.sync.Mut
+             develop(light, mut finished)
++            if save_rgb && done < 360 && budget >= finished.len() {
++                let path = "$trace/frame-$done.rgb48le"
++                if std.sys.Fs.exists(path) ?? true { fail problem("Use a new empty directory for diagnostic RGB") }
++                std.sys.Fs.write_atomic(path, finished.view_of()) catch {
++                    std.sys.IoError { kind, .. } => fail problem("Cannot write diagnostic RGB: $kind"),
++                }
++                budget -= finished.len()
++            }
+             writer.add(finished.view_of(), done, report)?
+@@ -427,5 +447,6 @@ priv fn Shot.draw_all(shot: Shot, pictures: [Vec<Exposure>], light: std.sync.Mut
+
+-priv fn Shot.draw(shot: Shot, stitcher: Stitcher, recorded: LensPictures, exposure: Exposure, light: std.sync.Mutex<Light>) needs { std.tasks.Tasks } {
++priv fn Shot.draw(shot: Shot, stitcher: Stitcher, recorded: LensPictures, exposure: Exposure, light: std.sync.Mutex<Light>) -> FramePose needs { std.tasks.Tasks } {
+     let pose = shot.clip.pose(shot.track, exposure.frame)
+     light.with { mut falling => stitcher.expose(recorded, exposure.views, pose, shot.grade, 1, mut falling) }
++    pose
+ }
+diff --git a/src/trace.blood b/src/trace.blood
+new file mode 100644
+index 0000000..d9accf8
+--- /dev/null
++++ b/src/trace.blood
+@@ -0,0 +1,95 @@
++/// Private local diagnostic for ordinary, non-interpolated clip exports.
++/// Restrict data to relative timing, geometry and the actual seam decisions.
++namespace reframe360
++
++@derive(std.Json)
++priv struct TraceBin {
++    choice: u64
++    apart: f64
++    y: f64
++    cb: f64
++    cr: f64
++}
++
++@derive(std.Json)
++priv struct TraceCamera {
++    world_from_view: Vec<f64>
++    projection: str
++    centre_x: f64
++    centre_y: f64
++    focal: f64
++}
++
++@derive(std.Json)
++priv struct TraceExposure {
++    output: u64
++    part: u64
++    last_part: bool
++    source_frame: u64
++    new_source: bool
++    source_rate_num: u64
++    source_rate_den: u64
++    source_lens_px: u64
++    decode_px: u64
++    sensor_s: Vec<f64>
++    exposure_s: Vec<f64>
++    readout_s: f64
++    camera_from_world: Vec<f64>
++    views: Vec<TraceCamera>
++    seam: Vec<TraceBin>
++}
++
++priv fn trace_matrix(mut values: Vec<f64>, matrix: Mat3) {
++    for row in [matrix.x, matrix.y, matrix.z] {
++        values.push(row.x)
++        values.push(row.y)
++        values.push(row.z)
++    }
++}
++
++priv fn trace_exposure(folder: str, clip: Clip, exposure: Exposure, pose: FramePose, stitcher: Stitcher, output: u64, part: u64, last_part: bool, new_source: bool, decode_px: u64) needs { std.sys.Fs } fails { Problem } {
++    let path = "$folder/pose-$output-$part.json"
++    if std.sys.Fs.exists(path) ?? true { fail problem("Use a new empty directory for diagnostic poses") }
++    let source_frame = exposure.frame
++    let sensor_s: Vec<f64> = []
++    let exposure_s: Vec<f64> = []
++    let camera_from_world: Vec<f64> = []
++    for side in 0..2 {
++        sensor_s.push(clip.exposed_at(if clip.is_max() { 0 } else { side }, source_frame))
++        let durations = clip.recording.frame_exposures[side].view_of()
++        exposure_s.push(if durations.is_empty() { 0.0 } else { durations[std.num.min(source_frame, durations.len() - 1)] })
++        for row in 0..POSE_ROWS { trace_matrix(mut camera_from_world, pose.camera_from_world[side][row]) }
++    }
++    let views: Vec<TraceCamera> = []
++    for view in exposure.views {
++        if view is .Camera { world_from_view, projection, centre_x, centre_y, focal } {
++            let rotation: Vec<f64> = []
++            trace_matrix(mut rotation, world_from_view)
++            views.push(TraceCamera { world_from_view: rotation, projection: projection_name(projection), centre_x, centre_y, focal })
++        }
++    }
++    let seam: Vec<TraceBin> = []
++    if stitcher.pair is .Some(pair) {
++        for step in 0..pair.seam.found.len() {
++            let bin = pair.seam.found[step]
++            seam.push(TraceBin {
++                choice: pair.seam.last_choices[step]
++                apart: bin.apart
++                y: bin.colour.lane(0).to_f64()
++                cb: bin.colour.lane(1).to_f64()
++                cr: bin.colour.lane(2).to_f64()
++            })
++        }
++    }
++    let readout_s = if clip.max_lrv is .Some(_) { MAX_LRV_READOUT_S } else if clip.is_max() { 0.0 } else { clip.recording.readout_seconds }
++    let data = TraceExposure {
++        output, part, last_part, source_frame, new_source
++        source_rate_num: clip.frame_rate.frames
++        source_rate_den: clip.frame_rate.seconds
++        source_lens_px: clip.lens_px
++        decode_px, sensor_s, exposure_s, readout_s, camera_from_world, views, seam
++    }
++    std.sys.Fs.write_atomic(path, std.json.encode(data)) catch {
++        std.sys.IoError { kind, .. } => fail problem("Cannot write diagnostic pose: $kind"),
++    }
++}

@@ -44,9 +44,10 @@ def main():
         if not (build / path).is_file():
             parser.error(f"Missing {path}. Run CTest and cmake --install first.")
     source = Path(__file__).resolve().parents[1]
-    installed = build / "prefix/share/Sisu360/LICENSE"
-    if installed.read_bytes() != (source / "LICENSE").read_bytes():
-        parser.error("Incorrect installed Sisu360 license")
+    for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+        installed = build / "prefix/share/Sisu360" / name
+        if not installed.is_file() or installed.read_bytes() != (source / name).read_bytes():
+            parser.error(f"Missing or incorrect installed {name}")
     with TemporaryDirectory() as root:
         work = Path(root)
         check_consumer(build, work / "optional", required=False, disabled=True)

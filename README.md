@@ -334,7 +334,7 @@ For short, locally matched clips set `SISU360_ORIGINAL` and `SISU360_REFERENCE`,
 
 ## License and attribution
 
-Sisu360 is distributed under the [MIT License](LICENSE). Parts of its camera processing are based on [joshp123's work on reframe360](https://github.com/joshp123/reframe360) (© 2026 joshp123, MIT).
+Sisu360 is distributed under the [MIT License](LICENSE). Parts of its camera processing are based on [joshp123's work on reframe360](https://github.com/joshp123/reframe360) (© 2026 joshp123, MIT). See [third-party notices and source revisions](THIRD_PARTY_NOTICES.md).
 
 No camera media, third-party binaries, FFmpeg or NVIDIA SDK are bundled. Review the [FFmpeg licensing guidance](https://ffmpeg.org/legal.html) and the actual build configuration before distributing any package.
 

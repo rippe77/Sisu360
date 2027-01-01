@@ -1,1 +1,2 @@
 *.sh text eol=lf
+tests/reference/*.patch text eol=lf
