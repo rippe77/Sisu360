@@ -893,3 +893,11 @@ As a sensitivity check, temporary variants using one and four seconds of lag imp
 Repeat the Windows CUDA image comparison with revision 2 and revision 3. Use the same 88 confirmed bare X4 pairs, with motion, three timestamps (first, middle and last), three holds and four 320 × 180 analysis views per hold. Both versions accepted the same 83 proxies and rejected five mismatches. Every requested PTS matched, all 2,988 image pairs were byte-identical and no full-frame downloads occurred. Sampled background CPU usage averaged 22.23% and 23.25%. System disk reads differed substantially between passes. This comparison checks image stability only.
 
 A separate two-frequency experiment added a fourth-order recurrence for windows without enough supporting blocks. With a two-second lag the mixed-case worst forward error decreased to 31.81°, but two mixed cases regressed, one by 16.78°. Leave the experiment out of the estimator.
+
+## Sampling near edges and during reduction
+
+In `tests/test_interpolation.py`, sweep a 10-bit step from 128 to 896 in twelfths of a source pixel and measure BGR16 output in input codes. Bilinear stayed within the plateaus. Catmull-Rom overshot and undershot by 56.89 codes (2/27 of the step). Both plateaus leave room for ringing before the final output clamp.
+
+Use an equidistant horizontal center row covering 256 input samples with 64 outputs. A repeating four-sample stripe with input levels 272 and 752 covers exactly one period per output pixel. Pan through all 16 quarter-sample phases. The ideal area average stays at 512. The peak deviation was 240 codes with bilinear and 300 with cubic. Averaging four samples across each pixel reduced this deviation below 0.05 codes on the chart. The control uses a single horizontal row with constant vertical content.
+
+This synthetic worst case exposes temporal aliasing during reduction. Sharper interpolation alone cannot prevent it. Keep the point filters and bilinear default. Compare a bounded area filter with direct and supersampled delivery on moving textures, including seam and pole views, before adding a new filtering option. Account for extra source reads, temporary memory and kernel time.

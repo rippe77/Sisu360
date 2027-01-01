@@ -68,6 +68,42 @@ def test_smooth_detail(tmp_path):
     assert errors[1] < errors[0]
 
 
+def test_step_ringing(tmp_path):
+    # Keep both plateaus away from black and white so final clipping cannot
+    # hide ringing. The Catmull-Rom side lobe peaks 1/3 pixel from a knot.
+    lo, hi = 128, 896
+    y = np.tile(np.where(np.arange(128) < 64, lo, hi), (64, 1))
+    frame = y4m(tmp_path / "step.y4m", [y])
+    x = np.arange(62 * 12, 65 * 12 + 1) / 12
+    for mode, overshoot in (("bilinear", 0), ("cubic", (hi - lo) * 2 / 27)):
+        views = [s.View(1, 1, bits=16, yaw=(u - 63.5) * 360 / 128, interpolation=mode)
+                 for u in x]
+        luma = np.stack(frame.render_views(views))[:, 0, 0, 0] * (1023 / 65535)
+        np.testing.assert_allclose([lo - luma.min(), luma.max() - hi], overshoot, atol=.05)
+
+
+def test_downsampling_alias(tmp_path):
+    # The equidistant center row spans exactly 256 input samples. Each of
+    # its 64 outputs covers one complete period, independent of pan phase.
+    # An area filter would yield 512 at every phase. Current point filters
+    # interpolate near the center and can turn fine detail into flicker.
+    y = np.tile([272, 752, 752, 272], (512, 256))
+    frame = y4m(tmp_path / "period.y4m", [y])
+    for mode, amplitude in (("bilinear", 240), ("cubic", 300)):
+        def scan(width):
+            views = [s.View(width, 1, bits=16, fov=90, yaw=i * 360 / (4 * 1024),
+                            projection="fisheye", interpolation=mode) for i in range(16)]
+            return np.stack(frame.render_views(views))[:, 0, :, 0] * (1023 / 65535)
+
+        luma = scan(64)
+        np.testing.assert_allclose(luma.mean(axis=0), 512, atol=.05)
+        np.testing.assert_allclose(np.max(np.abs(luma - 512), axis=0), amplitude, atol=.05)
+        # Control using four subpixel samples per output. This chart has no
+        # vertical variation, so a horizontal box covers the complete period.
+        box = scan(256).reshape(16, 64, 4).mean(axis=-1)
+        np.testing.assert_allclose(box, 512, atol=.05)
+
+
 @pytest.mark.skipif(os.getenv("SISU360_TEST_CUDA") != "1", reason="optional NVDEC and CUDA")
 def test_cubic_device_parity(tmp_path):
     from test_decode_gpu import make_pair
