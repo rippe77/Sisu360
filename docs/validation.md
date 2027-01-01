@@ -834,3 +834,24 @@ Repeat the [Windows five-pair comparison](#paired-video-after-the-sdk-update) wi
 | Reference | 11.1761 | 5.1248 | 6.0513 | 2.181 |
 
 The median paired ratio was 2.36, with a median saving of 6.1883 seconds. Sisu360 delivered 23.42–31.13 fps through verification and used less than 578 MiB peak parent RSS. All five runs reported 240 lens pictures with no decoded-frame downloads. Separately comparing the last reference against a fresh output reproduced the earlier BGR8 differences (MAE 1.7233, worst frame p95 6, maximum 31, PSNR 40.16 dB). This confirms a repeatable advantage on this video-only camera-relative workload. Keep reference quality and full delivery with stabilized poses, audio and mixed cuts unverified.
+
+## Sustained CPU work distribution
+
+On Windows rerun the six-thread [retained LRV experiment](#checking-the-windows-slowdown) using the installed MSVC CUDA wheel on CPU with FFmpeg 9.1. Use four static 640 × 360 scout views at world hold, reuse host arrays and measure ten sets per interval. Take process CPU time and wall time around each interval. Separately sample the Windows aggregate processor performance counters about once per second. Keep processor and power settings unchanged. The final images matched the initial images exactly and no additional reads or decodes occurred.
+
+The first ten sets averaged 45.47 ms and used 5.95 CPU seconds per second of wall time. After the first 30 sets the ten-set averages ranged from 160.81 to 182.35 ms with 5.40–5.97 CPU seconds per second. Concurrent Windows samples reported aggregate clock rates from 1675 to 1900 MHz and a 100% performance limit. These machine-wide counters do not describe individual workers or establish why performance changed. The process kept consuming CPU time throughout. Test under sustained load on another machine and capture per-thread samples before drawing a conclusion about hardware or runtime scheduling.
+
+### OpenMP row assignment
+
+Use a temporary version of `aa6fe95` with the CPU projection loop in `src/render.cpp` changed from `schedule(static)` to `schedule(dynamic, 8)`. Keep the math and compiler options unchanged. The synthetic benchmark, pixel, seam, MAX and inspection subset passed 113 tests with six skips on both MSVC and GCC. Compare against the corresponding CPU-only package. Each process retains the first picture of the same X4 LRV, with six threads and the same four views as above. Exclude 30 warmup sets, time 300 sets and check the final BGR8 images against the other runs on the same host. Each pass decoded just one picture. Use a fresh process for each configuration. Each cell gives static / dynamic times in ms for one set.
+
+| Host | First | Mean | p50 | p95 |
+|---|---|---:|---:|---:|
+| Windows | Dynamic | 152.43 / 134.48 | 161.99 / 144.70 | 169.87 / 163.85 |
+| Windows | Static | 147.10 / 116.61 | 162.76 / 145.41 | 170.78 / 168.12 |
+| Windows | Dynamic | 131.37 / 142.39 | 162.89 / 152.75 | 172.14 / 166.45 |
+| WSL2 | Dynamic | 34.28 / 33.49 | 33.81 / 33.17 | 37.26 / 36.74 |
+| WSL2 | Static | 34.66 / 34.18 | 33.97 / 33.93 | 39.79 / 36.54 |
+| WSL2 | Dynamic | 35.67 / 34.33 | 34.69 / 33.80 | 42.88 / 38.61 |
+
+All final images matched within each platform. Dynamic assignment improved paired p95 in all six trials. One Windows mean regressed, the Linux p95 ranges overlapped and neither implementation met 33.3 ms p95 on this retained four-view workload. Keep static scheduling in the library. Revisit smaller tasks only with more host and workload evidence, including one large view and actual playback.
