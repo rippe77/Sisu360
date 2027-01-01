@@ -51,6 +51,36 @@ double dot(MotionQuaternion a, MotionQuaternion b) {
     return a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z;
 }
 
+// The heading filter runs at 10 Hz, so one interval can span more than
+// half a turn. Use native poses to recover whole turns only. Keep the
+// existing endpoint measurements when the turn is unambiguous.
+struct HeadingPath {
+    MotionQuaternion previous;
+    size_t next = 1;
+
+    double advance(MotionQuaternion current) {
+        // Vertical component and scalar of current * inverse(previous).
+        // Choose the shorter arc even when stored quaternion signs alternate.
+        const double y = current.y * previous.w - current.w * previous.y +
+                         current.x * previous.z - current.z * previous.x;
+        const double w = dot(current, previous);
+        previous = current;
+        return 2 * std::atan2(w < 0 ? -y : y, std::abs(w));
+    }
+
+    template <class Keys>
+    double unwrap(const Keys& keys, double time, MotionQuaternion current, double wrapped) {
+        double turn = 0;
+        while (next < keys.size() && keys[next].seconds < time)
+            turn += advance(keys[next++].pose);
+        turn += advance(current);
+        constexpr double cycle = 2 * std::numbers::pi;
+        if (std::abs(turn - wrapped) <= cycle * .5)
+            return wrapped;
+        return wrapped + cycle * std::round((turn - wrapped) / cycle);
+    }
+};
+
 // Hold the endpoint values beyond the clip for the two follow filters.
 // Gravity estimation instead uses only actual observations.
 template <typename Add> void gaussian(size_t count, double width, Add add) {
@@ -389,8 +419,9 @@ std::vector<MotionQuaternion> gravity_corrections(const std::vector<Bucket>& ste
             force = force + steps[j].force * weight;
             total += weight;
         }
-        check(total > 0 && force.dot(force) > total * total * .25f,
-              "unreliable local gravity direction");
+        // In sustained fast turns both squares can underflow in float.
+        const double length = std::hypot(double(force.x), double(force.y), double(force.z));
+        check(total > 0 && length > .5 * total, "unreliable local gravity direction");
         // Align relative to a fixed frame. Near upside-down, solving every bucket
         // independently would let tiny force changes turn the camera by half a revolution.
         if (result.empty())
@@ -439,7 +470,8 @@ MotionQuaternion MotionQuaternion::operator*(MotionQuaternion right) const {
 
 OrientationTrack::OrientationTrack(std::span<const MotionQuaternion> rotations,
                                    std::span<const Vec> up, double frame_s,
-                                   std::span<const Vec> rates) {
+                                   std::span<const Vec> rates)
+    : has_frame_attitude_(true) {
     check(!up.empty() && rotations.size() == up.size() && frame_s > 0 && frame_s <= bucket_s,
           "invalid frame attitude clock");
     check(rates.empty() || rates.size() == up.size(), "invalid MAX gyro sample count");
@@ -491,26 +523,7 @@ OrientationTrack::OrientationTrack(std::span<const MotionQuaternion> rotations,
         keys_[i].pose = lean * keys_[i].pose;
     }
 
-    // Carry yaw through either pole by the increment about world vertical.
-    // Reacquire the projected lens heading gradually once it is reliable.
-    auto previous = keys_.front().pose;
-    double yaw = heading;
-    std::vector<double> headings(size_t(keys_.back().seconds / bucket_s) + 1);
-    for (size_t i = 0; i < headings.size(); ++i) {
-        const auto current = rotation(std::min((double(i) + .5) * bucket_s, keys_.back().seconds));
-        const auto delta = current * MotionQuaternion{previous.w, -previous.x, -previous.y, -previous.z};
-        yaw += std::remainder(2 * std::atan2(delta.y, delta.w), 2 * std::numbers::pi);
-        const Vec ahead = current.matrix().c;
-        const double weight = std::clamp((std::hypot(ahead.x, ahead.z) - .25) / .35, 0., 1.);
-        const double error = std::remainder(std::atan2(ahead.x, ahead.z) - yaw, 2 * std::numbers::pi);
-        constexpr double limit = std::numbers::pi / 18;
-        yaw += weight * std::clamp(error, -limit, limit);
-        headings[i] = yaw;
-        previous = current;
-    }
-    followed_.resize(headings.size());
-    gaussian(headings.size(), heading_sigma_s / bucket_s,
-             [&](size_t i, size_t j, double weight) { followed_[i] += weight * headings[j]; });
+    smooth_heading(heading);
 }
 
 OrientationTrack::OrientationTrack(std::span<const MotionSample> samples, double first_exposure_s) {
@@ -595,7 +608,7 @@ OrientationTrack::OrientationTrack(std::span<const MotionSample> samples, double
     const Vec forward = camera_to_world(first_exposure_s).c;
     check(std::hypot(forward.x, forward.z) > 1e-6f, "first exposure has no horizontal heading");
     heading_ = ry(-std::atan2(forward.x, forward.z));
-    smooth_heading();
+    smooth_heading(std::atan2(forward.x, forward.z));
 }
 
 void OrientationTrack::smooth_fpv() {
@@ -629,18 +642,37 @@ void OrientationTrack::smooth_fpv() {
     }
 }
 
-void OrientationTrack::smooth_heading() {
+void OrientationTrack::smooth_heading(double initial) {
     const double origin = keys_.front().seconds;
     const double duration = keys_.back().seconds - origin;
     std::vector<double> yaw(size_t(duration / bucket_s) + 1);
-    double previous = 0;
+    double previous = initial;
+    bool recovering = false;
+    HeadingPath path{keys_.front().pose};
     for (size_t i = 0; i < yaw.size(); ++i) {
         const double t = std::min(origin + (double(i) + .5) * bucket_s, keys_.back().seconds);
-        const Vec forward = rotation(t).matrix().c;
-        if (std::hypot(forward.x, forward.z) < 1e-6f)
-            return; // No reliable heading when pointing straight up or down.
-        const double angle = std::atan2(double(forward.x), double(forward.z));
-        previous += std::remainder(angle - previous, 2 * std::numbers::pi);
+        const auto current = rotation(t);
+        const Vec forward = current.matrix().c;
+        const auto horizontal = std::hypot(forward.x, forward.z);
+        constexpr double cycle = 2 * std::numbers::pi;
+        if (has_frame_attitude_ || recovering || horizontal < .25f) {
+            // Near a pole the projected forward axis can flip by half a turn
+            // during pure pitch. Carry yaw using rotation about world vertical,
+            // then gradually reacquire the projected heading as in the MAX path.
+            const auto& p = path.previous;
+            const auto delta = current * MotionQuaternion{p.w, -p.x, -p.y, -p.z};
+            const double wrapped = std::remainder(2 * std::atan2(delta.y, delta.w), cycle);
+            previous += path.unwrap(keys_, t, current, wrapped);
+            const double weight = std::clamp((horizontal - .25) / .35, 0., 1.);
+            const double error = std::remainder(std::atan2(forward.x, forward.z) - previous, cycle);
+            constexpr double limit = std::numbers::pi / 18;
+            previous += weight * std::clamp(error, -limit, limit);
+            recovering = weight < 1 || std::abs(error) > limit;
+        } else {
+            const double angle = std::atan2(double(forward.x), double(forward.z));
+            const double wrapped = std::remainder(angle - previous, cycle);
+            previous += path.unwrap(keys_, t, current, wrapped);
+        }
         yaw[i] = previous;
     }
     followed_.resize(yaw.size());
@@ -673,6 +705,10 @@ Mat OrientationTrack::camera_to_world(double seconds, Hold hold) const {
     if (hold == Hold::fpv)
         return pose;
     check(hold == Hold::camera_heading && !followed_.empty(), "unreliable camera heading");
+    // IMU-only tracks have no bearing at the singular instant. Other
+    // timestamps remain usable even when a smoothing sample hits the pole.
+    check(has_frame_attitude_ || std::hypot(pose.c.x, pose.c.z) >= 1e-6f,
+          "unreliable camera heading");
     const double t = std::max(0., (seconds - keys_.front().seconds) / bucket_s - .5);
     const size_t a = std::min(size_t(t), followed_.size() - 1);
     const size_t b = std::min(a + 1, followed_.size() - 1);

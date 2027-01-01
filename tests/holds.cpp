@@ -32,18 +32,22 @@ void stationary() {
     within(angle(track.camera_to_world(t, Hold::fpv) * force, force), .001);
 }
 
-void vertical_heading() {
+void vertical_heading(double pole) {
     std::vector<MotionSample> samples;
-    constexpr float speed = float(std::numbers::pi / 2 / 1.05);
+    const float speed = float(std::numbers::pi / 2 / pole);
     for (int i = 0; i <= 230; ++i) {
         const double time = i * dt;
         const auto gravity = rx(-speed * float(time)) * up;
         samples.push_back({time, {speed, 0, 0}, gravity});
     }
     const OrientationTrack track(samples, 0);
-    within(angle(track.camera_to_world(1.05) * forward, up), .001);
+    within(angle(track.camera_to_world(pole) * forward, up), .001);
+    // Keep a pure pitch sweep free of artificial yaw before and after the
+    // singular point, even when it falls between 10 Hz bucket centers.
+    for (double t : {.1, pole - .05, pole + .05})
+        within(angle(track.camera_to_world(t, Hold::camera_heading).a, {1, 0, 0}), .01);
     try {
-        track.camera_to_world(1.05, Hold::camera_heading);
+        track.camera_to_world(pole, Hold::camera_heading);
     } catch (const std::invalid_argument&) {
         return;
     }
@@ -79,6 +83,57 @@ void follow() {
               << fpv_error << '\n';
     within(heading_error, .15);
     within(fpv_error, .15);
+}
+
+// At least half a turn between heading buckets, well under half a turn
+// between native poses. A smooth constant turn should have no residual yaw.
+void fast_turn(double speed) {
+    std::vector<MotionSample> samples;
+    std::vector<MotionQuaternion> attitudes;
+    std::vector<Vec> carried;
+    constexpr double frame_s = .04;
+    for (int i = 0; i <= 250; ++i) {
+        const double half = speed * i * frame_s / 2;
+        const double sign = i % 2 ? -1 : 1;
+        attitudes.push_back({sign * std::cos(half), 0, sign * std::sin(half), 0});
+        carried.push_back(up);
+    }
+    for (int i = 0; i <= 2000; ++i)
+        samples.push_back({i * dt, {0, float(speed), 0}, up});
+    const OrientationTrack frames(attitudes, carried, frame_s), imu(samples, 0);
+    // Include times halfway between 10 Hz bucket centers, away from both ends.
+    for (const auto* track : {&frames, &imu})
+        for (int i = 400; i <= 600; ++i)
+            within(angle(track->camera_to_world(i * .01, Hold::camera_heading).c, forward), .002);
+}
+
+void small_gravity_weights() {
+    // A stationary prelude keeps the ordinary gyro weighting active. Far into
+    // the turn, consistent gravity has a tiny but nonzero total weight.
+    constexpr double frame_s = .04;
+    const MotionQuaternion roll{std::cos(.16), 0, 0, std::sin(.16)};
+    std::vector<MotionQuaternion> attitudes;
+    std::vector<Vec> carried, rates;
+    for (int i = 0; i <= 3000; ++i) {
+        const double time = i * frame_s;
+        const double half = 2.5 * std::max(0., time - 3);
+        attitudes.push_back(roll * MotionQuaternion{std::cos(half), 0, std::sin(half), 0});
+        carried.push_back(roll.matrix() * up);
+        rates.push_back({0, time < 3 ? 0.f : 5.f, 0});
+    }
+    const OrientationTrack track(attitudes, carried, frame_s, rates);
+    within(angle(track.camera_to_world(60) * up, up), .001);
+    within(angle(track.camera_to_world(60).c, ry(5 * (60 - 3)) * forward), .001);
+
+    // Tiny weights must still reject conflicting gravity observations.
+    for (size_t i = carried.size() / 2; i < carried.size(); ++i)
+        carried[i] = carried[i] * -1;
+    try {
+        OrientationTrack(attitudes, carried, frame_s, rates);
+    } catch (const std::invalid_argument&) {
+        return;
+    }
+    throw std::runtime_error("inconsistent gravity was accepted");
 }
 
 void frame_turn(double pitch) {
@@ -169,8 +224,12 @@ void bank(bool pitch) {
 
 int main() try {
     stationary();
-    vertical_heading();
+    vertical_heading(1.05);
+    vertical_heading(1.055);
     follow();
+    for (int speed : {-1900, -1800, 1800, 1900})
+        fast_turn(speed * radians);
+    small_gravity_weights();
     frame_turn(0);
     frame_turn(90 * radians);
     frame_turn(-90 * radians);

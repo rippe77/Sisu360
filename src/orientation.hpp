@@ -61,10 +61,11 @@ class OrientationTrack {
     std::vector<Key> keys_;
     Mat heading_;
     std::vector<double> followed_;
+    bool has_frame_attitude_ = false;
     // Store only the normalized high-frequency residual, four floats per IMU sample.
     std::vector<std::array<float, 4>> fpv_;
     void smooth_fpv();
-    void smooth_heading();
+    void smooth_heading(double initial);
     MotionQuaternion rotation(double seconds, bool fpv = false) const;
 };
 } // namespace sisu360

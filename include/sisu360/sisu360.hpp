@@ -9,7 +9,7 @@
 namespace sisu360 {
 inline constexpr char version[] = "0.1.0";
 // Increment when rendering semantics change, independently of the package version.
-inline constexpr int pixel_revision = 3;
+inline constexpr int pixel_revision = 4;
 struct View {
     int width=1280, height=720;
     double yaw=0, pitch=0, roll=0, fov=90;
