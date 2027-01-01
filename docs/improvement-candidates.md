@@ -1,0 +1,43 @@
+# Improvement candidates
+
+The first target is a reproducible 1:1 port of the [reference fork](https://github.com/rippe77/reframe360/commit/969555648c4b95d203faa097dd96c83dc4bc9333). Keep the original result available when trying alternatives. Record a port mismatch in the [execution plan](superpowers/plans/2026-12-31-sisu360.md#algorithm-development-and-verification) and fix it in the compatibility path. Record a shared limitation or optimization idea here when first observed. A candidate is a question for a later experiment.
+
+For each new entry give the date, status, observation, evidence, possible consequence and next test. Distinguish real footage, synthetic controls and hypotheses. Add the outcome and reason when a candidate is tested or rejected. Keep private details and derived media local.
+
+## Numerical decisions at projection boundaries
+
+**Recorded 2027-01-01. Deferred.** A synthetic MAX Panini shot at 720 × 360 and a horizontal FOV of 128.56763054136823° reached exactly 5 pixels per degree in the fork. The MSVC standard library result was just under 5. The fork switched to cell interpolation, changing 12,777 pixels relative to the per-ray calculation. At a cube edge, even two adjacent floating-point values can select different faces.
+
+For the half-angle actually passed to cosine, the nearest binary64 value was the Windows result. Blood selected the next higher value. Across 4,096 evenly spaced FOVs each library was sometimes closer. This deliberate boundary case establishes sensitivity. Its incidence in footage is unknown.
+
+After parity, compare continuous zooms through the threshold with a direct per-ray control. Try a stable decision near the threshold and a consistent geometric rule for coincident faces. Measure temporal jumps, local edge displacement, fine texture and rendering time on both CPUs and CUDA. Keep the fork's decision for compatibility.
+
+## Fine moving objects at the lens seam
+
+**Recorded 2027-01-01. Deferred.** The [upstream and fork control](validation.md#upstream-control) lost a synthetic bright pole for two of 21 frames in one direction and one in the reverse direction. [Orbis improved a region average](validation.md#synthetic-comparison-of-reframe360-and-orbis-core) but also lost contrast. The peak column at the crossing was 144.4 for reframe360 and 162.6 for direct Orbis, against 220 in the ideal image.
+
+Try an occlusion-aware choice between the two lenses in a separate experiment. Measure missed and duplicated objects, position, contrast, background detail and flicker in both directions. Include new widths and depths, low-texture scenes, color changes and a real crossing. A higher average SSIM alone cannot settle this choice.
+
+## Long turns and acceleration
+
+**Recorded 2027-01-01. Deferred.** The [300-second analytic controls](validation.md#long-motion-controls) exposed a large heading error in upstream, the MAX-capable fork and the port. The fork reached a 164.44° forward p95 error in the biased world-periodic acceleration case. The gravity fit also inferred a bias with a perfect gyro. Uniform turns can separately look stationary to the bias estimator. These are constructed counterexamples. Real prevalence is unknown.
+
+Isolate those two effects. Compare known bias, disabled correction and a confidence-weighted estimate. Measure horizon error, yaw drift, response to deliberate turns and recovery after acceleration. Verify long real shots with independent static landmarks and retain the mixed-acceleration control that also challenged the native solver.
+
+## Dark areas after strong lens reduction
+
+**Recorded 2027-01-01. Deferred.** The [FFmpeg 9.1 area controls](validation.md#x4-lens-reduction) produced a 10-bit luma of 67 in the upper rows of an 8-bit full-range black image at 16× reduction and 64 in the final two rows. At 128× the values were 91 and 64. The reference mode preserves this rounding. The 128× case is a synthetic filter stress test.
+
+Compare a single final rounding and explicit range conversion on near-black ramps, uniform patches and dark footage. Check all rows and chroma planes, especially the join between lenses. Compare the resulting seam decisions and temporal brightness at actual preview sizes. Keep the original FFmpeg controls for compatibility.
+
+## Virtual shutter and bright edges
+
+**Recorded 2027-01-01. Hypothesis.** The fork clips each converted sample to the display range, squares it and averages before taking the square root. This is an approximation to averaging light. The port must reproduce the sample order, clipping, weighting and final RGB48 quantization.
+
+After the [shot comparisons](superpowers/plans/2026-12-31-sisu360.md#c3-port-the-reference-seam), compare transfer-aware accumulation on a synthetic moving light with known radiance and matched real highlights. Track clipping, color shifts, edge visibility and runtime. Check that the input transfer function is known before drawing conclusions.
+
+## Repeated input work
+
+**Recorded 2027-01-01. Deferred.** The [input byte counters](validation.md#ffmpeg-input-bytes-for-four-simultaneous-views) and [bounded packet dispatch experiment](validation.md#bounded-packet-dispatch-experiment) separate repeated demux work from projection cost. Skipped and repeated source pictures in a retimed shot can create different costs again.
+
+Once the shot sequence is qualified, compare sequential decoding, selective seeking and packet sharing on the same requested picture indices. Count demux bytes, decoded surfaces, transfers and seam updates as well as time and peak memory. Require identical input selections, seam history and output pixels. Repeat under comparable host load before selecting an optimization.
