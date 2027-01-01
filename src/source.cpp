@@ -393,6 +393,10 @@ struct Source::Impl {
         require(opt.lens=="auto" || opt.lens=="bare" || opt.lens=="guard" || opt.lens=="nd","unknown lens profile");
         require(opt.seam == "fixed" || opt.seam == "reframe", "unknown seam mode");
         i.seam = opt.seam;
+        const bool reference = opt.orientation == "reframe";
+        require(reference || opt.orientation == "native", "unknown orientation mode");
+        require(!reference || opt.motion, "reframe orientation requires motion");
+        i.orientation = opt.orientation;
         i.proxy=!opt.proxy.empty();
         i.tracks=tracks[0].inspect(i.proxy?opt.proxy:path,0,headers_only);
         i.stream_probes = tracks[0].probed;
@@ -483,19 +487,20 @@ struct Source::Impl {
             i.mode = "stitched";
             i.capabilities.emplace_back("camera");
         } else if (i.layout == "max_eac") {
-            m->max_motion = validate_max(*tracks[0].format, *s, *tracks[1].stream, opt.motion);
+            m->max_motion = validate_max(*tracks[0].format, *s, *tracks[1].stream, opt.motion,
+                                         reference);
             if (!headers_only)
                 check(av_seek_frame(tracks[0].format, s->index, i.start_pts, AVSEEK_FLAG_BACKWARD),
                       "rewind MAX strip");
             i.model = "GoPro MAX";
             if (m->max_motion) {
                 i.imu = true;
-                i.motion_frames = static_cast<int64_t>(m->max_motion->track.size());
+                i.motion_frames = static_cast<int64_t>(m->max_motion->frames());
                 i.motion_step_pts = m->max_motion->ticks;
                 i.warnings.emplace_back("Experimental MAX stabilization. Sensor alignment unverified.");
                 if (!m->max_motion->gyro_weighted)
                     i.warnings.emplace_back("No MAX gyro data. Gravity is weighted uniformly.");
-                if (m->max_motion->track.size() <
+                if (m->max_motion->frames() <
                     size_t(std::min(s->nb_frames, tracks[1].stream->nb_frames))) {
                     i.duration = m->max_motion->end_pts() * double(i.num) / i.den;
                     i.warnings.emplace_back("Last MAX frame omitted because it lacks orientation.");
@@ -531,6 +536,8 @@ struct Source::Impl {
                                           : "Unverified model, mode, rate, lens or layout.");
         }
         if (opt.motion && !m->max_motion) {
+            require(!reference || opt.lens == "bare",
+                    "reframe orientation requires explicit bare X4 lenses");
             require(x4_motion_profile, "unverified motion profile");
             if (i.tracks == 2) {
                 const auto* other = tracks[1].stream;

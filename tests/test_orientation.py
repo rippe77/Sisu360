@@ -22,6 +22,17 @@ def test_requires_motion_data(tmp_path):
     for action in (s.inspect, s.open):
         with pytest.raises(ValueError, match="motion"):
             action(p, layout="equirect", motion=True)
+        with pytest.raises(ValueError, match="unknown orientation"):
+            action(p, layout="equirect", orientation="unknown")
+        with pytest.raises(ValueError, match="requires motion"):
+            action(p, layout="equirect", orientation="reframe")
+    with s.open(p, layout="equirect") as source:
+        assert source.info.orientation == "native"
+        frame = source.next()
+        with pytest.raises(ValueError, match="size"):
+            frame._poses(s.View(0, 1))
+        with pytest.raises(ValueError, match="motion"):
+            frame._poses(s.View(31, 17, stabilization="world"))
 
 
 def native_video(tmp_path_factory, rate, timescale):
@@ -139,6 +150,40 @@ def test_motion_records(tmp_path, video, change):
                 action(path, lens="bare", motion=True)
 
 
+@pytest.mark.parametrize("change", ["ok", "one_table"])
+def test_reference_rows(tmp_path, video, change):
+    path = tmp_path / "synthetic.mp4"
+    path.write_bytes(video + trailer(change))
+    for action in (s.inspect, s.open):
+        with pytest.raises(ValueError, match="explicit"):
+            action(path, motion=True, orientation="reframe")
+    options = dict(lens="bare", motion=True, orientation="reframe", seam="reframe")
+    info = s.inspect(path, **options)
+    assert info.orientation == "reframe" and info.motion_frames == 3
+    view = s.View(65, 37, yaw=12, stabilization="world", interpolation="reframe")
+    with s.open(path, **options) as src:
+        assert src.info.orientation == "reframe"
+        for i in (0, 2, 1):
+            held = src.seek_pts(i * info.motion_step_pts)
+            before = src.decoded, src.seam_updates
+            pose = held._poses(view)
+            assert pose.shape == (2, 17, 3, 3)
+            # Constant 125 deg/s yaw. Odd frames have 4 ms more exposure,
+            # and the second sensor's midpoint leads by 900 microseconds.
+            times = (i * 100100 // 3) * 1e-6 - (i % 2)*.002 + np.arange(-8, 9)*.001
+            rear = times if change == "one_table" else times - .0009
+            expected = 12 - 125*np.stack([times, rear])
+            angle = np.degrees(np.arctan2(pose[..., 0, 2], pose[..., 2, 2]))
+            np.testing.assert_allclose(angle, expected, rtol=0, atol=1e-5)
+            np.testing.assert_allclose(np.linalg.det(pose), 1, atol=3e-7, rtol=0)
+            np.testing.assert_array_equal(held._poses(s.View(1, 1))[1, 12], np.eye(3))
+            render = held.render(view)
+            assert (src.decoded, src.seam_updates) == before
+    pose.fill(0)
+    assert held._poses(view)[0, 0, 1, 1] == pytest.approx(1)
+    np.testing.assert_array_equal(render, held.render(view))
+
+
 def test_reversed_order_does_not_grant_native_capabilities(tmp_path, video):
     path = tmp_path / "reversed.mp4"
     path.write_bytes(video + trailer("ok", order=2))
@@ -191,6 +236,14 @@ def test_experimental_24_proxy(tmp_path, video24):
         append_camera(proxy, {24: 1_100_000, 80: None}, side=3840)
         if frames == 3:
             assert any("24 fps" in w for w in check_holds(path, proxy))
+            options = dict(lens="bare", motion=True, orientation="reframe")
+            with s.open(path, **options) as original, s.open(path, proxy=proxy, **options) as lrv:
+                for i in (1, 2, 0):
+                    a, b = original.seek_pts(i*1000), lrv.seek_pts(i*1000)
+                    assert a.pts == b.pts == i*1000
+                    for hold in HOLDS:
+                        view = s.View(31, 17, yaw=-23, pitch=5, roll=-19, stabilization=hold)
+                        np.testing.assert_array_equal(a._poses(view), b._poses(view))
         else:
             with pytest.raises(ValueError, match="proxy timeline mismatch"):
                 s.open(path, proxy=proxy, lens="bare", motion=True)

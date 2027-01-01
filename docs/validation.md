@@ -1224,3 +1224,42 @@ For the [synthetic driver](../examples/compare_seam.py), add `--case all --seam 
 | Pole | .63017 | .63125 | .63095 | .63083 |
 
 Direct rays, cells and the deployed reference each missed the moving pole in 2 of 21 frames. Each saw one run in the other 19, with up to 15 pixels of position error. The center peaks were 144.95, 145.14 and 144.43 respectively against 220. This failure blocks promotion. Keep the port unchanged for comparison when testing a separate correction.
+
+With `--yaw -90 --direction -1`, all 112 frames rendered. Cells and deployed ProRes each missed 1 of 21 pole frames with 15.5 px maximum position error on the remainder. The raw and deployed center peaks were 144.39 and 143.74. The largest absolute band SSIM difference between the two encoded paths across the nine scenes was below .0007.
+
+### Reference orientation
+
+The [fork comparison](../tests/reference/reframe360-9695556.md#compare-the-installed-wheel) uses the same Windows settings, yaw, FOV, eight frames from the start and unencoded 16-bit channel comparison as the cell experiment. Test three bare X4 originals A–C, their three LRVs and three original MAX recordings. Keep cell sampling and the seam fixed, then select `orientation="reframe"` for the stabilized holds. For `camera` the solver has no effect. All 36 input and hold combinations passed the timing and geometry checks on each backend. The 288 comparisons per backend reuse the same 72 decoded instants across four holds. Each row gives the worst of three per-clip mean absolute differences, worst nearest-rank p95 and maximum single-channel difference on a 0–255 scale. Angle is the largest difference in degrees after composing all camera-from-view matrices, including readout.
+
+| Input | Hold | CPU MAE | CUDA MAE | p95 either | CPU maximum | CUDA maximum | Angle either |
+|---|---|---:|---:|---:|---:|---:|---:|
+| X4 | camera | .00156 | .00150 | .00778 | .144 | .132 | .0000025 |
+| X4 | world | .00213 | .00206 | .00778 | .128 | .132 | .0000031 |
+| X4 | camera_heading | .00215 | .00209 | .00778 | .152 | .132 | .0000033 |
+| X4 | fpv | .00154 | .00149 | .00778 | .128 | .128 | .0000026 |
+| LRV | camera | .00092 | .00090 | .00389 | .074 | .070 | .0000025 |
+| LRV | world | .00109 | .00107 | .00389 | .066 | .082 | .0000031 |
+| LRV | camera_heading | .00109 | .00108 | .00389 | .078 | .062 | .0000033 |
+| LRV | fpv | .00092 | .00090 | .00389 | .074 | .074 | .0000026 |
+| MAX | camera | .00037 | .00039 | .00389 | .019 | .019 | .0000025 |
+| MAX | world | .00054 | .00053 | .00389 | .105 | .105 | .0000030 |
+| MAX | camera_heading | .00052 | .00052 | .00389 | .195 | .031 | .0000040 |
+| MAX | fpv | .00044 | .00044 | .00389 | .051 | .051 | .0000027 |
+
+Across each backend's 23,040 X4 angular records, all five fields matched exactly. In the 216 CPU control comparisons with `--orientation native`, X4 world and heading differed from the fork by up to .769° and .753° respectively, with worst original MAE 29.48 and 29.42. FPV stayed within .0000026° on X4. For MAX the worst native angle was .000107°, yet isolated pixels differed by up to 61.5 levels. Check cube-face transitions independently. Neither solver has independent ground truth on these recordings. The reference trace identifies source indices and rates. Independent matching of the original file and native timeline is still required.
+
+#### Long motion controls
+
+Build `cmake --build build/release --target imu_stress` and run the executable once without arguments and once with `--reframe`. The two invocations use identical 200 Hz observations and analytic truth. Each row covers 18 combinations of duration (76, 180 and 300 s), motion amplitude (.2 and .65 rad) and gyro bias (zero or opposite signs at .004 rad/s per axis). Values are the largest per-run nearest-rank p95 angular error in degrees across each set of 18, Windows MSVC Release. Forward error measures the optical axis with respect to truth. It includes tilt.
+
+| Acceleration | Native horizon | Fork port horizon | Native forward | Fork port forward |
+|---|---:|---:|---:|---:|
+| None, faster turns | .0010 | .148 | .134 | 16.01 |
+| None | .0013 | .166 | .150 | 33.33 |
+| Camera periodic | 1.389 | 1.775 | 1.092 | 61.44 |
+| Camera mixed | 1.748 | 1.735 | 82.07 | 62.06 |
+| World periodic | .865 | 1.144 | 2.888 | 164.44 |
+
+The port also classifies two seconds of perfectly uniform gyro yaw as evidence for stationary bias. The synthetic CTest checks this behavior and a separate 59.5 s forward error of 9.033°. These negative controls measure reproduction. The world-hold drift disqualifies automatic selection based on matching short images. The native solver still has a severe failure in the mixed-acceleration case. Retain both implementations for controlled tests.
+
+A separate test fed the same 60,001 timestamps and C++ float vectors to the unmodified Blood `OrientationTrack.solve` at `9695556`. With .2 rad amplitude, .1 rad/s yaw frequency and bias (−.004, +.004, −.004) rad/s, the 300 s clean forward p95 and maximum were 33.32966° and 35.26623°. With zero bias, the maximum was .00023°. With world-periodic acceleration the corresponding p95 and maximum were 164.44251° and 179.08362° with bias, and 153.28144° and 165.63292° with zero bias. The fork reproduces the large error on the same samples. These adversarial synthetic results do not describe the prevalence of drift in camera footage.

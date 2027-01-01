@@ -1,5 +1,5 @@
 #pragma once
-#include "orientation.hpp"
+#include "orientation_solver.hpp"
 #include <array>
 #include <filesystem>
 #include <iosfwd>
@@ -49,13 +49,13 @@ class X4Motion {
   private:
     using Times = std::vector<std::array<double, 2>>;
     X4Motion(std::int64_t start, std::uint64_t ticks, double readout, bool shared, Times centers,
-             std::span<const MotionSample> samples);
+             std::span<const MotionSample> samples, bool reference);
     std::int64_t start_;
     std::uint64_t ticks_;
     double readout_;
     bool shared_;
     Times centers_;
-    OrientationTrack track_;
+    OrientationSolver track_;
 };
 
 std::shared_ptr<const X4Motion> read_x4_motion(const std::filesystem::path&, const Info&,

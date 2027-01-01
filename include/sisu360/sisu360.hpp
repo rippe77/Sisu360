@@ -25,6 +25,8 @@ struct Options {
     bool motion = false;
     // Experimental "reframe" matching requires a confirmed bare X4.
     std::string seam = "fixed";
+    // Alternative "reframe" orientation requires motion=true.
+    std::string orientation = "native";
 };
 struct Info {
     std::string layout, model, color, calibration, backend, fallback, lens;
@@ -42,6 +44,7 @@ struct Info {
     // The operator selected this Insta360 profile. Flags alone cannot verify optics.
     bool lens_explicit = false;
     std::string seam = "fixed";
+    std::string orientation = "native";
 };
 struct Image {
     int width, height, bits;

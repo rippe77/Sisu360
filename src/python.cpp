@@ -135,7 +135,7 @@ PYBIND11_MODULE(_sisu360,m) {
         FIELD(firmware) FIELD(mode) FIELD(calibration_id) FIELD(capabilities) FIELD(warnings)
         FIELD(primaries) FIELD(transfer) FIELD(matrix) FIELD(range) FIELD(source_bits)
         FIELD(stream_probes) FIELD(motion_frames) FIELD(motion_step_pts) FIELD(lens_explicit)
-        FIELD(seam);
+        FIELD(seam) FIELD(orientation);
 #undef FIELD
     py::class_<Frame>(m,"Frame")
         .def_property_readonly("pts",&Frame::pts)
@@ -149,6 +149,11 @@ PYBIND11_MODULE(_sisu360,m) {
             seam_values(frame, {bins.mutable_data(), seam_steps * 5});
             return bins;
         }, "Diagnostic copy of discrete choices, radians and P010 offsets in azimuth order.")
+        .def("_poses", [](const Frame& frame, const View& view) {
+            py::array_t<double> rotations({2, 17, 3, 3});
+            pose_values(frame, view, {rotations.mutable_data(), 2 * 17 * 9});
+            return rotations;
+        }, "view"_a, "Camera-from-view matrices by lens and readout row, for local comparisons.")
         .def("render_into", &render_into, "view"_a, "out"_a.noconvert(),
              "Write to an exclusive, writable, owning, C-contiguous HxWx3 NumPy array. "
              "Use native uint8 or uint16 matching the view. This operation holds the GIL. "
@@ -175,16 +180,18 @@ PYBIND11_MODULE(_sisu360,m) {
              py::return_value_policy::reference_internal)
         .def("__exit__", [](PythonSource& s, py::args) { s.close(); });
     m.def("inspect",[](std::filesystem::path path, std::string layout, std::string backend,
-                       std::string lens, std::filesystem::path proxy, bool motion, std::string seam) {
+                       std::string lens, std::filesystem::path proxy, bool motion, std::string seam,
+                       std::string orientation) {
         py::gil_scoped_release release;
-        return sisu360::inspect(path, {layout, backend, lens, proxy, motion, seam});
+        return sisu360::inspect(path, {layout, backend, lens, proxy, motion, seam, orientation});
     }, "path"_a, "layout"_a="auto", "backend"_a="cpu", "lens"_a="auto", "proxy"_a="",
-       "motion"_a=false, "seam"_a="fixed");
+       "motion"_a=false, "seam"_a="fixed", "orientation"_a="native");
     m.def("open", [](std::filesystem::path path, std::string layout, std::string backend,
-                     std::string lens, std::filesystem::path proxy, bool motion, std::string seam) {
+                     std::string lens, std::filesystem::path proxy, bool motion, std::string seam,
+                     std::string orientation) {
         py::gil_scoped_release release;
         return std::make_unique<PythonSource>(
-            sisu360::open(path, {layout, backend, lens, proxy, motion, seam}));
+            sisu360::open(path, {layout, backend, lens, proxy, motion, seam, orientation}));
     }, "path"_a, "layout"_a="auto", "backend"_a="cpu", "lens"_a="auto", "proxy"_a="",
-       "motion"_a=false, "seam"_a="fixed");
+       "motion"_a=false, "seam"_a="fixed", "orientation"_a="native");
 }

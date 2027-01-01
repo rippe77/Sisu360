@@ -215,6 +215,28 @@ Keep the default camera-relative mode for ordinary opens. For a confirmed bare X
 
 Set `View.stabilization` in C++ or pass `stabilization=` to the Python view constructor. `camera` uses camera coordinates without rolling correction. `world` levels against estimated gravity with zero yaw at the first exposed frame. `camera_heading` follows a smoothed horizontal heading. `fpv` removes high-frequency rotation using the raw gyro and retains banking. The latter three modes compensate sensor readout. They currently share the same conservative gravity and initial-heading requirements. Use `--stabilization` in the benchmark and comparison tools to select a matching mode.
 
+For comparison with the pinned fork, choose `Options::orientation = "reframe"`
+with `motion = true`. The default solver is `"native"`. Choose the seam and
+interpolation separately. Include `Info.orientation` in rendered cache keys.
+The experimental solver reproduces the fork's gyro bias estimate, leveling,
+heading and FPV filters, including [known drift](docs/validation.md#reference-orientation).
+X4 comparisons require an explicitly confirmed bare lens. Original MAX
+uses the recorded attitude with one center pose across both EAC strips.
+
+```python
+import sisu360
+
+view = sisu360.View(640, 360, yaw=90, fov=50, bits=16,
+                    stabilization="world", interpolation="reframe")
+with sisu360.open(path, lens="bare", motion=True, orientation="reframe",
+                  seam="reframe") as source:
+    image = source.next().render(view)
+```
+
+For an original MAX omit the lens and seam arguments. Neither comparison
+requires an external renderer at runtime. To test against real fork output,
+follow the [local comparison procedure](tests/reference/reframe360-9695556.md#compare-the-installed-wheel).
+
 `Info.imu` reports a loaded trajectory. Experimental holds remain absent from the advertised capabilities until the X4 lag, horizon, drift, lens timing and visual comparisons are independently verified. An absent rear exposure table uses the common front timing with a warning. A malformed table fails. The assumed 0.5 ms lag needs an X4 measurement. At 24/1, motion requires an explicit bare profile. Inspection advertises no new capability. An explicit profile that conflicts with the accessory flags produces a warning. A proxy with different timing remains ineligible.
 
 Use `python examples/imu_drift.py --lens bare --frames 21 --stride 6` on a local stationary scene with distant features to estimate residual motion. Set `SISU360_ORIGINAL` and optionally `SISU360_PROXY` with `--proxy`. OpenCV and NumPy are required. The report measures rotation relative to the first render. Inspect the accepted fraction and endpoint agreement before interpreting it.

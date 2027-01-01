@@ -359,7 +359,7 @@ struct Timeline {
         }
     }
 
-    std::shared_ptr<const MaxMotion> finish() {
+    std::shared_ptr<const MaxMotion> finish(bool reference) {
         const size_t count = attitudes.size();
         require(!packets.empty() && count + 1 >= frames, "incomplete MAX attitude");
         check_shutter(count + 1 == frames);
@@ -368,7 +368,7 @@ struct Timeline {
         carried_up.resize(usable);
         const auto rates = gyro.finish(usable, period_s);
         return std::make_shared<MaxMotion>(MaxMotion{
-            ticks, !rates.empty(), OrientationTrack(attitudes, carried_up, period_s, rates)});
+            ticks, !rates.empty(), make_orientation(reference, attitudes, carried_up, period_s, rates)});
     }
 };
 
@@ -406,7 +406,7 @@ std::size_t MaxMotion::index(std::int64_t pts) const {
 }
 
 std::shared_ptr<const MaxMotion> validate_max(AVFormatContext& input, const AVStream& upper,
-                                             const AVStream& lower, bool motion) {
+                                             const AVStream& lower, bool motion, bool reference) {
     check_strip(upper, false);
     check_strip(lower, true);
     require(upper.codecpar->color_range == lower.codecpar->color_range &&
@@ -472,6 +472,6 @@ std::shared_ptr<const MaxMotion> validate_max(AVFormatContext& input, const AVSt
             "incomplete GPMF track");
     for (size_t j = 0; j < flags.size(); ++j)
         input.streams[j]->discard = flags[j];
-    return timeline->finish();
+    return timeline->finish(reference);
 }
 }

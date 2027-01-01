@@ -100,6 +100,7 @@ Vec axes(const char* src, float unit) {
 X4Motion X4Motion::read(std::istream& file, const MotionInput& m, const Info& info,
                         std::int64_t frames) {
     const auto ticks = ticks_per_frame(info, m.rate);
+    const bool reference = info.orientation == "reframe";
     const double period = double(m.rate.den) / m.rate.num;
     validate(m, frames, period);
     const float gyro_unit = float(m.dps) * rad / 32768;
@@ -115,7 +116,10 @@ X4Motion X4Motion::read(std::istream& file, const MotionInput& m, const Info& in
         else
             check(stamp > previous && stamp - previous < 50'000, "invalid IMU timestamp");
         previous = stamp;
-        const double seconds = double(stamp - origin) * 1e-6;
+        // A sample exactly on a 100 ms boundary must enter the same gravity
+        // interval as in the selected solver's original reader.
+        const double elapsed = double(stamp - origin);
+        const double seconds = reference ? elapsed / 1e6 : elapsed * 1e-6;
         // Bound the solver's time-domain buffers independently of the IMU byte count.
         check(seconds <= double(frames) * period + 60, "excessive IMU duration");
         samples.push_back({seconds, axes(p + 14, gyro_unit), axes(p + 8, force_unit)});
@@ -175,13 +179,14 @@ X4Motion X4Motion::read(std::istream& file, const MotionInput& m, const Info& in
         check(n == centers.size(), "incomplete exposure coverage");
     }
     return X4Motion(info.start_pts, ticks, readout, m.shared_shutter(), std::move(centers),
-                    samples);
+                    samples, reference);
 }
 
 X4Motion::X4Motion(std::int64_t start, std::uint64_t ticks, double readout, bool shared,
-                   Times centers, std::span<const MotionSample> samples)
+                   Times centers, std::span<const MotionSample> samples, bool reference)
     : start_(start), ticks_(ticks), readout_(readout), shared_(shared),
-      centers_(std::move(centers)), track_(samples, centers_.front()[0]) {}
+      centers_(std::move(centers)),
+      track_(make_orientation(reference, samples, centers_.front()[0])) {}
 
 double X4Motion::center(std::int64_t pts, int side) const {
     check(side == 0 || side == 1, "invalid lens index");
@@ -192,10 +197,12 @@ double X4Motion::center(std::int64_t pts, int side) const {
 }
 
 void X4Motion::pose_rows(std::int64_t pts, Mat (&rows)[2][17], Hold hold) const {
-    for (int side = 0; side < 2; ++side) {
-        const double mid = center(pts, side);
-        for (int row = 0; row <= 16; ++row)
-            rows[side][row] = track_.pose_at(mid, row / 16., readout_, hold);
-    }
+    std::visit([&](const auto& track) {
+        for (int side = 0; side < 2; ++side) {
+            const double mid = center(pts, side);
+            for (int row = 0; row <= 16; ++row)
+                rows[side][row] = track.pose_at(mid, row / 16., readout_, hold);
+        }
+    }, track_);
 }
 } // namespace sisu360

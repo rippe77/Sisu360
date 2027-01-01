@@ -317,6 +317,22 @@ struct FrameAccess {
     static const FrameData& get(const Frame& frame) { return frame.data(); }
 };
 
+void pose_values(const Frame& frame, const View& view, std::span<double> values) {
+    row_size(view);
+    require(values.size() == 2 * 17 * 9, "incorrect rotation count");
+    const Job j = prepare(FrameAccess::get(frame), view);
+    for (const auto& lens : j.pose) {
+        for (const auto& row : lens) {
+            const Mat p = j.rolling ? row * j.view : j.view;
+            // Row-major camera-from-view matrices, including the virtual aim.
+            for (float v : {p.a.x, p.b.x, p.c.x, p.a.y, p.b.y, p.c.y, p.a.z, p.b.z, p.c.z}) {
+                values.front() = v;
+                values = values.subspan(1);
+            }
+        }
+    }
+}
+
 void seam_values(const Frame& frame, std::span<double> values) {
     const auto& data = FrameAccess::get(frame);
     require(data.corrections && values.size() == seam_steps * 5, "no reference seam");

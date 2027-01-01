@@ -399,21 +399,26 @@ def moving_chart(root, strips, change):
     return path
 
 
-def test_max_attitude(tmp_path, strips):
+@pytest.mark.parametrize("solver", ["native", "reframe"])
+def test_max_attitude(tmp_path, strips, solver):
     path = moving_chart(tmp_path, strips, "")
     world = s.View(1, 1, stabilization="world")
     initial = s.inspect(path)
     assert not initial.imu and initial.motion_frames == initial.motion_step_pts == 0
-    checked = s.inspect(path, backend="cuda", motion=True)
+    checked = s.inspect(path, backend="cuda", motion=True, orientation=solver)
     assert checked.imu and not checked.backend and not checked.capabilities
     assert (checked.motion_frames, checked.motion_step_pts) == (6, 3600)
-    with s.open(path, motion=True) as source:
+    with s.open(path, motion=True, orientation=solver) as source:
+        assert source.info.orientation == checked.orientation == solver
         assert source.info.imu and source.decoded == 0
         assert (source.info.motion_frames, source.info.motion_step_pts) == (6, 3600)
         for i, face in enumerate((1, 2, 4, 0, 5, 3)):
             frame = source.next()
             assert frame.pts == i * 3600 and source.decoded == 2 * (i + 1)
             _, expected = probe(face, 0.5, 0.5, False)
+            pose = frame._poses(world)
+            np.testing.assert_array_equal(pose, np.broadcast_to(pose[0, 8], pose.shape))
+            np.testing.assert_allclose(pose[0, 8, :, 2], FACES[face][0], atol=2e-5, rtol=0)
             np.testing.assert_allclose(frame.render(world)[0, 0], expected, atol=0.51, rtol=0)
         assert source.next() is None
         # A seek between pictures uses the selected frame's own attitude.
