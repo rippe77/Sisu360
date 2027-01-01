@@ -471,3 +471,95 @@ With `4e97c9c` on Debian 13 under WSL2, add `--cuda-memory-usage=true` to each N
 | CUDA to device | 2,728,704 | 0 |
 
 The difference is exactly one packed 320 × 180 BGR8 output. The host path allocated and released the output 12 times at a reused address. The device path held one allocation throughout. These counts cover CUDA device and array events reported by Nsight. Driver internals, static allocations, unused pool reservations, unreported decoder storage and host memory are outside the total. Measure timing separately with tracing disabled.
+
+## Profile gate verification
+
+On `4e97c9c`, MSVC CPU passed 232 Python checks with 29 skips. On Debian 13 under WSL2, GCC CPU with the driverless check passed 242 with 19 skips. Both CPU CTest builds and the Linux sanitizer build passed four tests each. Each installed CUDA wheel passed 250 synthetic Python tests with 11 skips, followed by nine local X4 and MAX checks. Both CUDA builds passed seven CTests. The independent installed OpenCV consumer returned PTS 0, two views, one picture decoded and gray mean 34.4469 on both systems. The Windows installed SisuCutAI bridge and preview tests passed 31 checks. See [the full header inventory](support.md#x4-evidence) for the distinction between paired metadata and pixel evidence.
+
+The subsequent nine allocation tests passed locally on Windows and Linux. [Manual run 53061714772](https://github.com/rippe77/Sisu360/actions/runs/53061714772) on `916a02e` passed GCC, Clang, MSVC and clang-cl with CUDA compilation requested on the primary pair. GPU execution was local. The optional hosted GPU job was skipped.
+
+## Moving CUDA views from 360p to 2160p
+
+Windows x64, MSVC 19.44, NVCC 12.8, FFmpeg 8.1.4, RTX A1000 Laptop 6 GB, installed wheel from `4e97c9c`. Use the same previously accessed 30000/1001 bare X4 pair with each configuration in a fresh process. Vary width across 640, 1280, 1920 and 3840 and views across 1, 2 and 4. Repeat with `--proxy` and the matching LRV. Run the entire matrix three times, reversing order in the second round. The example uses PowerShell.
+
+```powershell
+$env:OMP_NUM_THREADS = '6'
+python examples/bench.py $env:SISU360_ORIGINAL --backend cuda --lens bare --projection stereographic --stabilization world --reuse-output --warmup 30 --frames 300 --pattern moving --views 1 --width 1920 --json
+```
+
+All views use 90° horizontal FOV, pitch zero, bilinear sampling and BGR8 output, with yaw increasing one degree per instant from starting directions 90° apart. The four moving views differ from the fixed `--analysis` preset. Each set includes synchronous selection, rendering and delivery to host memory. Report the throughput range, median and worst run p95 for a set, medians of the stage p50s and maximum process peak RSS. All times are milliseconds. Stage percentiles cannot be added.
+
+| Source | Views | Size | Sets/s | p95 | Worst p95 | Decode p50 | Render p50 | RSS MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Original | 1 | 360p | 118.61–125.76 | 10.89 | 10.99 | 7.28 | 1.17 | 566.17 |
+| Original | 1 | 720p | 110.87–117.23 | 11.90 | 12.02 | 7.32 | 1.63 | 568.55 |
+| Original | 1 | 1080p | 101.48–106.28 | 12.80 | 12.95 | 7.35 | 2.33 | 571.74 |
+| Original | 1 | 2160p | 66.88–68.75 | 20.12 | 20.38 | 7.48 | 5.95 | 589.64 |
+| Original | 2 | 360p | 114.02–119.95 | 11.62 | 11.70 | 7.31 | 1.44 | 567.34 |
+| Original | 2 | 720p | 103.06–107.22 | 12.67 | 12.75 | 7.42 | 2.32 | 571.40 |
+| Original | 2 | 1080p | 83.90–85.85 | 16.13 | 16.20 | 7.69 | 3.65 | 577.84 |
+| Original | 2 | 2160p | 43.07–43.77 | 29.88 | 30.11 | 8.26 | 16.92 | 613.29 |
+| Original | 4 | 360p | 105.01–110.19 | 12.76 | 13.04 | 7.32 | 1.97 | 569.52 |
+| Original | 4 | 720p | 80.38–84.40 | 16.41 | 17.28 | 7.72 | 3.73 | 576.53 |
+| Original | 4 | 1080p | 60.80–64.24 | 21.59 | 21.67 | 7.57 | 6.44 | 589.68 |
+| Original | 4 | 2160p | 23.60–24.90 | 49.68 | 50.11 | 8.55 | 34.99 | 661.43 |
+| LRV | 1 | 360p | 1052.75–1074.65 | 1.15 | 1.16 | 0.66 | 0.24 | 212.91 |
+| LRV | 1 | 720p | 1095.31–1120.69 | 1.15 | 1.19 | 0.25 | 0.62 | 215.03 |
+| LRV | 1 | 1080p | 649.94–727.44 | 1.61 | 1.86 | 0.12 | 1.23 | 218.09 |
+| LRV | 1 | 2160p | 198.66–206.18 | 5.48 | 5.50 | 0.16 | 4.80 | 236.52 |
+| LRV | 2 | 360p | 1096.15–1105.52 | 1.22 | 1.26 | 0.40 | 0.46 | 213.54 |
+| LRV | 2 | 720p | 717.06–728.99 | 1.55 | 1.58 | 0.13 | 1.21 | 217.73 |
+| LRV | 2 | 1080p | 353.04–372.19 | 3.08 | 3.27 | 0.15 | 2.56 | 224.03 |
+| LRV | 2 | 2160p | 78.40–80.42 | 19.42 | 19.66 | 0.28 | 10.13 | 259.97 |
+| LRV | 4 | 360p | 955.00–964.76 | 1.18 | 1.21 | 0.12 | 0.89 | 214.99 |
+| LRV | 4 | 720p | 355.03–370.98 | 2.97 | 3.10 | 0.14 | 2.58 | 222.77 |
+| LRV | 4 | 1080p | 181.99–189.56 | 5.88 | 5.95 | 0.16 | 5.27 | 235.77 |
+| LRV | 4 | 2160p | 32.30–32.55 | 39.07 | 39.38 | 0.75 | 33.66 | 307.28 |
+
+All 72 runs delivered all requested sets. With warmup, each decoded 660 original lens pictures or 330 packed LRV pictures. Rendering triggered no further decodes. There were no full decoded frame downloads. The original source spent more median time in selection than in output for one 1080p view. Output dominated for four 2160p views, which move 99,532,800 bytes of packed BGR per set. Even the LRV missed the 33.3 ms p95 budget for that size and count despite exceeding 30 sets/s. Upscaling a proxy cannot recover original detail. The timings exclude opening, UI work, encoding and audio. They do not establish stabilization accuracy or reference quality.
+
+## X4 GPU allocations and transfers
+
+An independent Nsight Systems 2026.5.2 pass on Debian 13 under WSL2 used the installed `4e97c9c` CUDA build on the same laptop with GCC 14.2, NVCC 13.1 and FFmpeg 7.1.6. Use the same input, projection, hold, warmup and frame counts as the [Windows matrix](#moving-cuda-views-from-360p-to-2160p). The single view uses moving 1080p. For four views use `--analysis --width 640` with the default fixed pattern, 110° FOV and pitch −5°. Each row includes 30 warmup and 300 timed sets. Profile each process individually with the [allocation flags](#peak-live-cuda-allocations), using only local traces. For these individual SQLite exports, call `peak_device_bytes` from `tests/check_transfers.py` on a read-only connection. The three-mode CLI checks specific synthetic transfer sizes.
+
+| Input | Views | Live device and array peak, bytes | Host image copies | Lens status copies |
+|---|---|---:|---|---|
+| Original | Moving | 454,487,044 | 330 × 6,220,800 | 330 × 4 |
+| Original | Analysis | 448,957,444 | 1,320 × 691,200 | 1,320 × 4 |
+| LRV | Moving | 27,945,988 | 330 × 6,220,800 | 330 × 4 |
+| LRV | Analysis | 22,416,388 | 1,320 × 691,200 | 1,320 × 4 |
+
+For both inputs the difference between peaks is exactly the difference between one 1080p and one 360p output. All four traces contained only these image and status copies from device to host. Original decode counts stayed at 660 and LRV counts at 330. No additional decode occurred during rendering. These observations apply to the measured single-source runs. The driver and pool can reserve additional memory. Exclude profiler runs from throughput and host memory comparisons.
+
+## Retained-frame ray table experiment
+
+A temporary diagnostic build from `4e97c9c` on Debian 13 under WSL2 compared a single cached unit-ray table to recomputation on the retained frame at one second in the same X4 original and LRV. Use the existing `ray` function, cache its three floats per pixel before view rotation, and key the table by width, height, projection and FOV scale. Use either the table lookup or direct calculation in the same pixel writer, selected at compile time. Hold each key constant during a sweep. A 1920 × 1080 table requires 24,883,200 bytes. The diagnostic reserved space for one table up to that size.
+
+Use 110° FOV, pitch −5°, world stabilization, bilinear sampling, BGR8 and one full yaw sweep per run. Discard ten paired warmup views including table creation. Alternate order within the pair and reverse the starting order in round two of three. Measure 300 paired angles per round with CUDA events around projection and 40 per round with a monotonic CPU clock and six OpenMP threads. Exclude decoding, job preparation, device transfers and comparison. All output bytes matched at both 640 × 360 and 1920 × 1080, including warmup.
+
+| 1080p input and projector | Direct p50 ms | Cached p50 ms | Direct p95 range ms | Cached p95 range ms |
+|---|---:|---:|---:|---:|
+| Original CUDA stereographic | 0.639 | 0.646 | 0.747–0.909 | 0.758–0.904 |
+| Original CUDA fisheye | 0.700 | 0.670 | 0.981–1.019 | 0.831–0.935 |
+| LRV CUDA stereographic | 0.676 | 0.676 | 0.958–0.971 | 0.775–0.955 |
+| LRV CUDA fisheye | 0.708 | 0.677 | 0.837–1.008 | 0.796–0.983 |
+| Original CPU stereographic | 78.74 | 74.75 | 86.72–140.29 | 86.13–139.47 |
+| Original CPU fisheye | 85.76 | 75.76 | 88.59–92.68 | 80.54–82.79 |
+| LRV CPU stereographic | 75.43 | 70.95 | 81.86–82.76 | 77.01–78.48 |
+| LRV CPU fisheye | 82.39 | 71.87 | 86.22–93.94 | 75.17–84.94 |
+
+The table shows median run midpoint samples and ranges of nearest-rank p95. Fisheye saves trigonometry. Stereographic CUDA results do not justify adding a persistent table. Keep recomputation for the general path. Before adopting any cache, repeat on sequential CPU fisheye with changing FOV, multiple callers and end-to-end memory accounting. The temporary experiment has no production cache or public API.
+
+## Bounded packet dispatch experiment
+
+A second temporary build based on `4e97c9c` ran on the same Debian 13 WSL2 host, reading the confirmed original through a read-only Windows file mount. Keep both FFmpeg contexts for inspection and preserve two concurrent decoders. Compare their existing independent readers with one shared `av_read_frame` call site protected by a mutex. Move a packet for the other video stream to its queue using `av_packet_move_ref`. Reject overflow before a third pending packet. Scope this experiment to sequential playback from the beginning with matched clocks. Independent keyframe seeking would require separate resynchronization logic.
+
+Each run rendered 30 warmup and 300 timed 1080p stereographic world views at one degree per frame with a reused BGR8 buffer. Alternate order within the three pairs. Compare PTS and a CRC32 over every output after timing each frame. All 330 timestamps and checksums matched the first run in every repetition, each with 660 decoded pictures and zero decoded frame downloads. The maximum queue depth observed was one. Read `AVIOContext::bytes_read` after opening and at completion. The difference measures bytes returned by FFmpeg I/O, independent of OS cache hits.
+
+| First | Independent selection p95 ms | Shared selection p95 ms | Independent delivered p95 ms | Shared delivered p95 ms |
+|---|---:|---:|---:|---:|
+| Independent | 27.68 | 31.45 | 29.93 | 34.75 |
+| Shared | 34.54 | 30.99 | 43.00 | 34.41 |
+| Independent | 39.78 | 33.32 | 53.40 | 37.05 |
+
+The two independent readers consumed 606,489,753 bytes in total per run. Shared dispatch consumed 304,560,109 bytes. Latency ranges overlap, and excluding CRC time still leaves intervening work between requests. Keep independent readers. Revisit dispatch on a native filesystem and on Windows with sustained and random requests, unequal keyframe intervals, corruption and bounded recovery before changing the decoder.
