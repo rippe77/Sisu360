@@ -658,3 +658,19 @@ Build the CPU and CUDA variants from separate tracked exports of `b1424da` with 
 Both systems passed CPU installation, replacement with CUDA, CPU rollback, removal, fresh CUDA installation and removal in disposable environments without OpenCV, SisuCutAI or reframe360. The two CUDA installations per system decoded the same PTS once on each backend. The two 160 × 90 BGR8 images agreed within one code. The NVDEC host path downloaded one input picture and the device path downloaded none. Each installation also passed the CPU sphere and the installed files matched their wheels. Both wheels were version 0.1.0. A real version upgrade and rollback with historical consumer projects remain open.
 
 As a negative control on Windows, supply the CPU wheel as a CUDA candidate with the CUDA wheel as the previous build. The candidate failed the device projection probe. The GPU-enabled baseline was reinstalled, its files and CPU sphere passed, and the script still returned failure.
+
+## Paired video after the SDK update
+
+Repeat the [prefetched video test](#prefetched-video-versus-reframe360) on Windows with the CUDA wheel from `402e791`, the benchmark at `b1424da` and the unchanged legacy camera path in SisuCutAI `d2b4f0d`. Pin FFmpeg and ffprobe to the same 9.1 Windows SDK for both commands, including the reference tool override. Use one previously accessed X4 original, 120 frames at 30000/1001, bare lenses, camera-relative linear yaw, stereographic 1080p, NVDEC and NVENC. Time reframe360 from the running consumer with its codec capabilities already checked. Include Python startup for each Sisu360 invocation. Both paths verify their MP4. No other camera or build job ran concurrently.
+
+| First | Reference s | Sisu360 s | Saved s | Paired ratio |
+|---|---:|---:|---:|---:|
+| Reference | 12.1796 | 6.9537 | 5.2259 | 1.752 |
+| Sisu360 | 12.8375 | 4.3131 | 8.5244 | 2.976 |
+| Reference | 11.6912 | 4.8963 | 6.7949 | 2.388 |
+| Sisu360 | 11.4759 | 4.3602 | 7.1157 | 2.632 |
+| Reference | 12.3388 | 5.3199 | 7.0189 | 2.319 |
+
+The median paired ratio was 2.39 and the median saving was 7.0189 seconds. Sisu360 delivered 17.26–27.82 fps through verification. Source opening through encoder close took 1.86–2.50 seconds. Per-frame p95 for input wait, projection and pipe submission together ranged from 12.15 to 17.02 ms. These intervals exclude encoder drain and verification. Each run decoded 240 lens pictures with no full-input downloads. Peak Sisu360 parent RSS was below 577 MiB, excluding the encoder and verifier.
+
+A separate `--compare` pass against the last reference output verified every PTS and measured BGR8 MAE 1.7233, worst frame p95 6, maximum 31 and PSNR 40.16 dB. This measures a difference between two encoded videos. Local optics and color still need independent evaluation. Keep world stabilization, cold access, audio and full consumer export open.
