@@ -19,7 +19,8 @@ struct Corner {
 S360_HD inline void locate(const Job& j, int x, int y, Corner& result) {
     const Vec p = direction(j, x, y);
     const Blend b = correction(j, p);
-    result = {{lens_point(j, p, 0, b.shift.apart), lens_point(j, p, 1, -b.shift.apart)},
+    result = {{lens_point(j, p, 0, b.shift.apart, b.front > 0 || b.beside_band),
+               lens_point(j, p, 1, -b.shift.apart, b.front < 1 || b.beside_band)},
               b.front, b.shift.colour};
 }
 
@@ -50,6 +51,19 @@ S360_HD inline T step(T a, T b, T c, T d, int x, float down) {
     return value;
 }
 
+// A cell can blend the edge of one sensor past its last pixel. Only
+// allow that filter extension if the requested ray actually has coverage.
+S360_HD inline bool covered(const Job& j, int x, int y) {
+    const Vec p = direction(j, x, y);
+    const float apart = correction(j, p).shift.apart;
+    for (int k = 0; k < 2; ++k) {
+        const auto point = lens_point(j, p, k, k ? -apart : apart);
+        if (point.visible && inside_lens(point.u, point.v, j.surface[k].height))
+            return true;
+    }
+    return false;
+}
+
 S360_HD inline bool draw(const Job& j, const Corner* points, int x, int y, uint8_t* out) {
     const auto& a = points[0];
     const auto& b = points[1];
@@ -68,14 +82,17 @@ S360_HD inline bool draw(const Job& j, const Corner* points, int x, int y, uint8
         const auto& q = b.lens[k];
         const auto& r = c.lens[k];
         const auto& t = d.lens[k];
-        // Never interpolate across a hole in calibrated sensor coverage.
-        // The exact ray can use the other lens or report an uncovered ray.
+        // A folded or undefined ray cannot provide a position for interpolation.
         if (!(p.visible && q.visible && r.visible && t.visible))
             return write_pixel<false>(j, x, y, out);
         const auto& s = j.surface[k];
+        const float col = step(p.u, q.u, r.u, t.u, dx, down);
+        const float row = step(p.v, q.v, r.v, t.v, dx, down);
+        if (!inside_lens(col, row, s.height) && !covered(j, x, y))
+            return false;
         const float edge = float(s.height - 8);
-        const float u = bounded(step(p.u, q.u, r.u, t.u, dx, down), 2.f, edge);
-        const float v = bounded(step(p.v, q.v, r.v, t.v, dx, down), 2.f, edge);
+        const float u = bounded(col, 2.f, edge);
+        const float v = bounded(row, 2.f, edge);
         const int offset = s.width == s.height ? 0 : k * s.height;
         color = color + pixel(s, u, v, offset, s.height, false, k ? shift * -1.f : shift) * weight;
     }

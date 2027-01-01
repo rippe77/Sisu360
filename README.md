@@ -196,8 +196,10 @@ Set `view.interpolation = "reframe"` in C++ or pass `interpolation="reframe"`
 to `sisu360.View` to reproduce the fork's 8 × 8 cells on CPU or CUDA. This
 requires the experimental seam on X4. On MAX EAC, leave `seam="fixed"`.
 The cell path interpolates sampling positions, lens weights and color offsets.
-It uses exact rays across cube edges and for small MAX views. On X4 it falls
-back to an exact ray if a required corner falls outside calibrated coverage.
+It uses exact rays across cube edges and for small MAX views. On X4 a cell
+can include a corner beyond a sensor edge. The renderer keeps its projected
+position for interpolation and checks the actual ray before extending an
+edge sample. A ray outside both lenses still fails the view.
 To isolate the effect of cell interpolation on X4, keep the same seam and
 select `interpolation="cubic"` for direct per-pixel projection.
 

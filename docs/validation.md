@@ -1355,4 +1355,21 @@ Run the [lossless pole chart](../tests/reference/reframe360-9695556.md#trace-the
 
 Add only the [analytic test](../tests/reference/imu_analytic_tests.blood) to the disposable upstream tree. In the 300 s world-periodic case with bias the original solver's forward p95 and maximum were 164.44250° and 179.08359°. Without bias they were 153.28138° and 165.63287°. The clean unbiased maximum was .000031°. These agree with the fork's analytic test. This is a counterexample under constructed motion, not a measured error on a real recording.
 
-The owner accepts the current reframe360 quality as the baseline. Reproduce these behaviors in the port. Any improvement is a separate future decision. The [wide X4 discrepancy](#moving-views) is specific to the port and remains unresolved. The Windows CPU wheel at `87fbbe8` passed 401 tests with 25 optional skips. The last manual four-compiler matrix above predates the new shot boundary.
+The owner accepts the current reframe360 quality as the baseline. Reproduce these behaviors in the port. Any improvement is a separate future decision. The [wide X4 discrepancy](#moving-views) is specific to the port and was open at that point. The Windows CPU wheel at `87fbbe8` passed 401 tests with 25 optional skips. The last manual four-compiler matrix above predates the new shot boundary.
+
+### X4 cell edges
+
+Replaying the [moving views](#moving-views) at pixel revision 7 reproduced the large X4 error. At 260° the worst pixels matched the exact-ray control. A single projected corner outside one sensor made Sisu360 abandon the entire cell. The fork interpolates even a zero-weight corner, refines its readout row only near the blend or for positive weight, and extends the edge when sampling. The [synthetic regression](../tests/test_reference_seam.py) uses a 641 × 33 view and both seams. Keeping the corner coordinates fixed the inner samples. Extending an edge sample when the actual ray has coverage fixed the remaining samples. A separate gap test still rejects uncovered rays.
+
+Pixel revision 8 on Windows used the same trajectory, output size and 16 native source frames for each projection. Pair take A and MAX 1 with `world`, B and MAX 2 with `camera_heading`, C and MAX 3 with `fpv`. Include the three paired LRVs. Each installed backend produced 576 frames across 36 comparisons. All 46,080 X4 angular records matched per backend. The table gives the largest absolute channel difference across both CPU and CUDA/NVDEC on a 0–255 scale, calculated from ungraded RGB48 before encoding.
+
+| Projection | X4 originals | X4 LRVs | MAX originals |
+|---|---:|---:|---:|
+| Rectilinear | .300 | .101 | .023 |
+| Panini | .393 | .105 | .043 |
+| Fisheye | .272 | .097 | .023 |
+| Stereographic | .268 | .086 | .027 |
+
+Worst window MAE was .002408 and maximum angular difference was .00001271°. These comparisons check the intended native indices, decode sizes and view geometry. They predate independent verification of the fork's decoded source buffers. They establish the effect of this correction on the tested views. Exact bytes, encoded delivery and untested modes require separate evidence.
+
+MSVC Release passed six CPU and nine CUDA CTests, synthetic sphere, both standalone installed consumers with and without OpenCV and the focused CUDA tests. The CPU wheel passed 403 tests with 25 optional skips.

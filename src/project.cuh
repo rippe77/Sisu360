@@ -135,7 +135,8 @@ S360_HD inline LensPoint project_lens(const Lens& l, Vec direction) {
     const Vec p = l.transform * direction;
     return project_aligned(l, p.x, p.y, p.z);
 }
-S360_HD inline LensPoint lens_point(const Job& j, Vec direction, int k, float apart) {
+S360_HD inline LensPoint lens_point(const Job& j, Vec direction, int k, float apart,
+                                   bool refine = true) {
     const auto& s = j.surface[k];
     const auto& lens = j.lens[k];
     const auto& poses = j.pose[k];
@@ -145,7 +146,7 @@ S360_HD inline LensPoint lens_point(const Job& j, Vec direction, int k, float ap
     };
     const Vec middle = j.rolling ? poses[8] * direction : direction;
     auto point = project_lens(lens, apart ? shifted(middle) : middle);
-    if (j.rolling) {
+    if (j.rolling && refine) {
         // The sensor row determines the exposure time, which in turn moves that row.
         // Start from the middle and refine twice, independently for each lens.
         for (int pass = 0; pass < 2; ++pass) {
@@ -158,17 +159,19 @@ S360_HD inline LensPoint lens_point(const Job& j, Vec direction, int k, float ap
             point = project_lens(lens, shifted(first + (second - first) * (row - a)));
         }
     }
-    // Test the final sensor position in lens-local coordinates, before any
-    // clamping for filter taps or offset into a packed proxy.
-    point.visible = point.visible && point.u >= 0 && point.u < s.height &&
-                    point.v >= 0 && point.v < s.height;
+    // A projectable cell corner can fall beyond the image. Keep the finite
+    // coordinates until the sample position is known.
+    point.visible = point.visible && finite_coordinate(point.u) && finite_coordinate(point.v);
     return point;
+}
+S360_HD inline bool inside_lens(float u, float v, int side) {
+    return u >= 0 && u < side && v >= 0 && v < side;
 }
 S360_HD inline bool lens_pixel(const Job& j, Vec direction, int k, Vec& color,
                               SeamShift shift = {}) {
     const auto& s = j.surface[k];
     const auto point = lens_point(j, direction, k, shift.apart);
-    if (!point.visible)
+    if (!point.visible || !inside_lens(point.u, point.v, s.height))
         return false;
     color = pixel(s, point.u, point.v, s.width == s.height ? 0 : k * s.height, s.height, false,
                   shift.colour);
@@ -183,6 +186,7 @@ S360_HD inline float smooth_step(float value) {
 struct Blend {
     float front;
     SeamShift shift;
+    bool beside_band;
 };
 
 // reframe360 LensPair.corner and Seam.at. The front and rear corrections
@@ -204,7 +208,7 @@ S360_HD inline Blend correction(const Job& j, Vec p) {
         shift.apart = (a.apart + (b.apart - a.apart) * t) * -scale;
         shift.colour = (a.colour + (b.colour - a.colour) * t) * -scale;
     }
-    return {front, shift};
+    return {front, shift, fabsf(angle) < 2 * half_width};
 }
 
 S360_HD inline bool corrected_pixel(const Job& j, Vec p, Vec& color) {

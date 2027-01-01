@@ -26,8 +26,8 @@ were compared to a local instrumented build before encoding. The
 of these takes. [MAX face selection](validation.md#max-cell-boundaries)
 was also checked in later windows. These comparisons do not extend the
 capability list. The [pole and long-run drift tests](validation.md#upstream-control)
-reproduce limitations of the reference. Check the [wide X4 differences](validation.md#moving-views)
-separately before claiming parity.
+reproduce limitations of the reference. The [X4 cell edge correction](validation.md#x4-cell-edges)
+reduces the largest local differences. Exact output parity remains under test.
 The same comparisons on Linux hardware remain open.
 
 ## Motion coverage

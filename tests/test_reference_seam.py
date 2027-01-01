@@ -16,12 +16,12 @@ from test_lens import lens, packed
 from test_time import encode, inspect_frames
 
 
-def calibrated(path, order=1):
-    lens = [1, 48, 48, 64, 64, 0, 0, 90] + [0] * 8 + [256, 128, 0]
+def calibrated(path, order=1, focal=48):
+    lens = [1, focal, focal, 64, 64, 0, 0, 90] + [0] * 8 + [256, 128, 0]
     return append_camera(path, {54: "_".join(map(str, [2] + lens * 2)), 80: order}, side=128)
 
 
-def clip(tmp_path, count=18):
+def clip(tmp_path, count=18, *, focal=48):
     # The geometry is constant. A step change in the two lens levels exposes
     # the complete temporal history on either side of the centre pixel.
     path = tmp_path / "history.y4m"
@@ -32,7 +32,7 @@ def clip(tmp_path, count=18):
             y = [80, 160] if i < 2 else [160, 80] if i < 12 else [96, 128]
             row = bytes([y[0]]) * side + bytes([y[1]]) * side
             file.write(b"FRAME\n" + row * side + bytes([128]) * side**2)
-    return calibrated(path), fps
+    return calibrated(path, focal=focal), fps
 
 
 def test_history_and_retention(tmp_path):
@@ -136,6 +136,29 @@ def test_cell_interpolation(tmp_path):
     assert not np.array_equal(image, frame.render(s.View(83, 13, yaw=90, fov=40, bits=16,
                                                           interpolation="cubic")))
     np.testing.assert_array_equal(image, frame.render(view))
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_zero_weight_corner_outside_sensor(tmp_path, side):
+    # One equatorial cell starts at 90 degrees. Its far front-lens
+    # coordinate is outside the sensor and has zero weight. The first
+    # three inner samples still fall on both sensors. The other four
+    # blend a clamped front sample with a covered rear sample.
+    path, _ = clip(tmp_path, count=3, focal=60)
+    with s.open(path, lens="bare", seam="reframe") as src:
+        frame = src.seek_pts(2)
+    view = s.View(641, 33, yaw=90*side, fov=260, projection="stereographic",
+                  interpolation="reframe", bits=16)
+    strip = frame.render(view)[16, 320 + side*np.arange(8), 0]
+    theta = 2*np.arctan(2*np.arange(9)*np.tan(np.deg2rad(65))/641)
+    distance = 60*np.tan(np.pi/4 + theta/2)
+    assert distance[3] < 64 < distance[5] < distance[8]
+    t = np.arange(8) / 8
+    front = .5*(1-t)
+    fade = theta[8] / .4363
+    shift = (80 - 160/6)*.5*(1 - t*fade**2*(3 - 2*fade))
+    expected = ((160 + shift)*front + (80 - shift)*(1-front) - 16)*65535/219
+    np.testing.assert_allclose(strip, expected, atol=.6, rtol=0)
 
 
 def test_incomplete_cell_coverage(tmp_path):
