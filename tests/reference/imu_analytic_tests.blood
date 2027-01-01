@@ -1,0 +1,90 @@
+namespace reframe360
+
+/// Independent f64 version of four 300 second trajectories in tests/imu_stress.cpp.
+priv fn analytic_imu(periodic: bool, bias: Vec3) -> (Recording, Vec<Quat>) {
+    let motion: Vec<MotionSample> = Vec.with_capacity(60_001)
+    let truth: Vec<Quat> = Vec.with_capacity(60_001)
+    for i in 0..60_001 {
+        let t = i.to_f64() / 200.0
+        let yaw = Quat.about_y(1.65 * (0.1 * t).sin())
+        let pitch = Quat.about_x(0.2 * (0.7 * t).sin())
+        let roll = Quat.about_z(0.2 * (0.4 * t).sin())
+        let pose = yaw.after(pitch).after(roll)
+        let dy = Vec3 { x: 0.0, y: 0.165 * (0.1 * t).cos(), z: 0.0 }
+        let dp = Vec3 { x: 0.14 * (0.7 * t).cos(), y: 0.0, z: 0.0 }
+        let dr = Vec3 { x: 0.0, y: 0.0, z: 0.08 * (0.4 * t).cos() }
+        let rate = roll.inverse().apply(pitch.inverse().apply(dy).plus(dp)).plus(dr)
+        let acceleration = if periodic {
+            Vec3 { x: (0.2 * t).sin(), y: (3.0 * t).sin(), z: (0.6 * t).sin() }.scaled(0.05)
+        } else { ZERO }
+        let force = pose.inverse().apply(UP.plus(acceleration))
+        motion.push(MotionSample { time: t, turn_rate: rate.plus(bias), force })
+        truth.push(pose)
+    }
+    let recording = Recording {
+        camera: "synthetic", recorded_at: "", colour_mode: "", calibration: [[], []]
+        window_side: 1.0, cover_scale: 1.0, front_track: 0, readout_seconds: 0.0
+        motion, frame_times: [[0.0], [0.0]], frame_exposures: [[0.005], [0.005]]
+    }
+    (recording, truth)
+}
+
+priv fn analytic_stats(move values: Vec<f64>) -> str {
+    let n = values.len()
+    values.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    assert values[0] >= 0.0 && values[n - 1] <= 180.0
+    "${values[n - n / 20 - 1]},${values[n - 1]}"
+}
+
+/// Inspect the same bias passes independently without modifying the solver.
+priv fn analytic_bias(recording: Recording) -> (f64, u64) {
+    let motion = recording.motion.view_of()
+    let assumed = ZERO
+    let still: u64 = 0
+    for _ in 0..2 {
+        let steps = slow_steps(motion, integrate_gyro(motion, assumed))
+        for segment in 0..steps.len() / 10 {
+            if motionless_reading(steps[segment * 10..segment * 10 + 10]) is .Some(_) { still += 1 }
+        }
+        assumed = assumed.plus(gyro_error_left(steps, assumed))
+    }
+    (assumed.y, still)
+}
+
+test "world stress with analytic motion and world acceleration" {
+    provide { std.sys.SystemStdio } {
+        std.sys.Stdio.eprintln("periodic,bias_y,fitted_y,still,horizon_p95,horizon_max,forward_p95,forward_max")
+        for periodic in [false, true] {
+            for bias in [Vec3 { x: -0.004, y: 0.004, z: -0.004 }, ZERO] {
+                let (recording, truth) = analytic_imu(periodic, bias)
+                let (fitted, still) = analytic_bias(recording)
+                // Negative controls for this revision, independent of output quality.
+                assert still == 0
+                if periodic {
+                    assert fitted < -0.009 && fitted > -0.011
+                } else if bias.y == 0.0 {
+                    assert fitted.abs() < 0.000001
+                } else {
+                    assert fitted > 0.0018 && fitted < 0.002
+                }
+                let track = OrientationTrack.solve(recording, .World, 1.2)
+                let horizon: Vec<f64> = []
+                let forward: Vec<f64> = []
+                for i in 0..truth.len() {
+                    let actual = track.at(i.to_f64() / 200.0)
+                    horizon.push(angle_between(actual.apply(truth[i].inverse().apply(UP)), UP))
+                    forward.push(angle_between(actual.apply(FORWARD), truth[i].apply(FORWARD)))
+                }
+                let last = forward[forward.len() - 1]
+                if periodic {
+                    assert last > 130.0
+                } else if bias.y == 0.0 {
+                    assert last < 0.001
+                } else {
+                    assert last > 35.0 && last < 36.0
+                }
+                std.sys.Stdio.eprintln("$periodic,${bias.y},$fitted,$still,${analytic_stats(move horizon)},${analytic_stats(move forward)}")
+            }
+        }
+    }
+}
