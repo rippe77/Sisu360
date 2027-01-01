@@ -99,8 +99,14 @@ workload. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] [Share adjacent X4 CUDA corners](../../validation.md#shared-corners-in-single-sample-x4-projection)
      in single-sample projection. Exact results hold and kernel time
      improved by 1.3% at 2160p and 1.8% in the measured LRV preview.
-   - [ ] Profile per-pixel interpolation and lens sample reads within
-     the CUDA kernel before choosing the next optimization.
+   - [x] [Remove the per-thread launch parameter copy](../../validation.md#one-read-only-job-per-cuda-grid)
+     from single-sample CUDA reference projection. Verify exact pixels and
+     compare the original-only export and LRV preview to the NVDEC fork.
+   - [ ] Profile the remaining CUDA arithmetic and single- and multi-sample
+     exposure costs. Repeat the matched timings for four analysis views,
+     fine stills and longer preview and export runs. Measure the now larger
+     share of decode, output staging and encode time before choosing the
+     next optimization.
 4. [ ] **Fix isolated correctness issues with regressions.** Preserve a
    second lens failure even when the first reaches EOF. Keep exact PTS
    and the documented recovery contract. Make automatic decoder selection

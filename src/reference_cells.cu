@@ -3,10 +3,19 @@
 #include "exposure.hpp"
 #include <cuda_runtime.h>
 
+#if defined(__NVCC__) && defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 700
+#define S360_GRID_CONSTANT __grid_constant__
+#else
+#define S360_GRID_CONSTANT
+#endif
+
 namespace sisu360 {
 namespace {
+// Device helpers take the job by reference. Keep one read-only launch
+// parameter for the grid to avoid a copy of the job on every thread's stack.
 template <class Point, int CellsAcross = 1>
-__global__ void project_cells(const Job job, uint8_t* data, size_t pitch, unsigned* uncovered) {
+__global__ void project_cells(const S360_GRID_CONSTANT Job job, uint8_t* data, size_t pitch,
+                              unsigned* uncovered) {
     __shared__ Point points[CellsAcross][4];
     const int left = blockIdx.x * (grid::size * CellsAcross), top = blockIdx.y * grid::size;
     const int x = left + threadIdx.x, y = top + threadIdx.y;

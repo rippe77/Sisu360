@@ -2020,6 +2020,63 @@ The changed CUDA translation units compiled on Linux with GCC 14.2
 and NVCC 13.1. The repeated timings and this revision's GPU runtime
 checks were on Windows.
 
+### One read-only job per CUDA grid
+
+NVCC 12.8 compiled the single-sample reference projector with a 3,824-byte
+per-thread stack frame for X4 and a 3,904-byte frame for MAX. The device
+sampling helpers take the address of the by-value `Job`. On supported
+NVCC targets, `__grid_constant__` allows these helpers to read the launch
+parameter directly. The respective stack frames shrank to 88 and 160
+bytes. The compiler retains the ordinary declaration below compute
+capability 7.0. Sampling, pixel arithmetic and launch dimensions are
+identical.
+
+On an RTX A1000 Laptop GPU on Windows, Nsight Compute 2026.4.1 collected
+the following counters on the first frame of the same original 2160p
+X4 shot. Clock and cache controls were disabled for both captures.
+Local store sectors count requests at the L1/TEX interface.
+
+| Metric | Baseline | Shared launch parameter |
+|---|---:|---:|
+| Kernel duration | 230.96 ms | 30.04 ms |
+| Local load sectors | 25,973,857 | 3,110,396 |
+| Local store sectors | 971,653,905 | 3,240,353 |
+| DRAM write bytes | 10.42 GB | 16.82 MB |
+| Registers per thread | 106 | 106 |
+
+Repeat without kernel replay using the CUDA event timing from the
+[shot driver](../tests/reference/reframe360-9695556.md#time-a-matched-reference-preview).
+Use the same 30000/1001 fps bare X4 original and companion throughout.
+Alternate the previous and candidate builds in three draw pairs per
+output. All BGR16 draws matched byte for byte. The original started at
+20.25 source frames and the LRV at 62.75, both at 2× and with zero
+shutter. Aggregate CPU usage outside the test process ranged from
+about 17–33% across the draw comparisons. The results are medians.
+
+| Output | Baseline kernel | Candidate kernel | Baseline exposure | Candidate exposure |
+|---|---:|---:|---:|---:|
+| 2160p original, 8 frames | 1.799 s | 0.232 s | 1.932 s | 0.347 s |
+| 960 × 540 LRV, 24 frames | 0.346 s | 0.046 s | 0.400 s | 0.101 s |
+
+Run three alternating NVDEC reference and CUDA candidate H.264 NVENC
+pairs per size with `--bgr-pipe --stage-timing --host-load`. The encoded
+frames matched on decoded pixels and PTS in every pair. Median end-to-end
+time was 2.83 s for the fork and 1.69 s for Sisu360 at 2160p, and 1.05 s
+and 0.66 s for LRV preview. System CPU load including the tested process
+was 27–44% on the fork runs and 17–30% on the paired Sisu360 runs.
+An independent pre-encoder comparison matched all 32 X4 pictures at
+both depths, including the source and pose checks, and six replay
+requests. Eight MAX pictures at 960 × 540 and three replay requests also
+matched at both depths on an approved original. These timings cover the
+short video-only X4 workloads above.
+
+Windows CUDA passed all 12 CTests, 122 installed-wheel tests with one
+optional skip, and the separate installed CMake consumer with and without
+OpenCV. A Debian 13 container under WSL2 also passed all 12 CUDA CTests
+and both installed CMake consumers with GCC 14.2 and NVCC 13.1. A minimal
+launch compiled for both 6.1 and 8.6 with NVCC 12.8 to check the annotation
+guard. Runtime measurements were on compute capability 8.6.
+
 ### MAX reference sensor validation
 
 The reference path now requires the raw gyro and accelerometer channels
