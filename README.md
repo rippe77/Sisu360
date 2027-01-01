@@ -231,6 +231,14 @@ no additional pictures. The rate measures view sets delivered to the host
 per second on that picture. Omit `--retain-first` to measure playback.
 Use separate invocations for stride or random-seek comparisons.
 
+To exercise zoom, add `--projection fisheye --fov-sweep 70 110` and compare
+against the same command with a fixed 90° horizontal FOV. The sweep starts
+at 70° on request zero, reaches 110° at request 30 and repeats every 60
+requests, including warmup. Moving yaw is independent. A random-seek pass
+restarts at request zero and replay uses the same angles. The JSON report
+includes the start angle and the sweep parameters. The fixed four-view
+`--analysis` preset does not allow a sweep.
+
 ### Input bytes
 
 Use `source.demux_bytes()` in C++ or `source.demux_bytes` in Python to read

@@ -87,6 +87,7 @@ def test_stages_and_warmup(command):
     assert result["backend"] == "cpu" and result["layout"] == "equirect"
     assert result["decoded_frame_downloads"] == result["expected_host_output_downloads"] == 0
     assert result["pattern"] == "fixed" and result["views"] == 2
+    assert result["fov"] == 90 and "fov_sweep" not in result
     assert result["open_ms"] > 0 and result["seek0_ms"] > 0
     assert result["peak_rss_bytes"] > 0
     assert result["seeks"] is None and "gpu_profile" not in result
@@ -107,6 +108,43 @@ def test_moving_and_cold_seeks(command):
     assert seeks["decoded"] >= 4 and seeks["render_decodes"] == 0
     for stage in ("open", "seek", "render", "total"):
         assert seeks[stage]["p95_ms"] >= seeks[stage]["p50_ms"] > 0
+
+
+@pytest.mark.parametrize("pattern", ["fixed", "moving"])
+def test_fov_sweep_tracks_request_index(monkeypatch, pattern):
+    monkeypatch.setattr("sisu360.View", lambda *args, **kwargs: kwargs)
+    args = SimpleNamespace(pattern=pattern, width=96, height=54, yaw=[0, 90], pitch=0,
+                           fov=80, fov_sweep=(80, 140), bits=8, projection="fisheye",
+                           stabilization="camera")
+    views_at = runpy.run_path(str(BENCH))["views_at"]
+    for i, fov in [(0, 80), (1, 82), (29, 138), (30, 140), (31, 138), (60, 80), (1, 82)]:
+        views = views_at(args, i)
+        offset = i if pattern == "moving" else 0
+        assert [v["yaw"] for v in views] == [offset, 90 + offset]
+        assert [v["fov"] for v in views] == [fov, fov]
+
+
+def test_fov_sweep_replay_and_retention(command):
+    options = ["--projection", "fisheye", "--fov-sweep", "90", "220", "--pattern", "moving",
+               "--views", "2", "--reuse-output", "--warmup", "1"]
+    row = stats(command, *options, "--frames", "2", "--compare-stride", "2",
+                "--seek-seed", "42", "--seeks", "3", "--compare-seeks")
+    assert row["fov"] == 90 and row["fov_sweep"] == dict(
+        low=90, high=220, waveform="triangle", period_requests=60)
+    assert row["ordered_seeks"]["matched"] == 2 and row["seeks"]["retained"]["matched"] == 3
+    kept = stats(command, *options, "--frames", "61", "--retain-first")
+    assert kept["complete"] and kept["decoded"] == 1 and kept["demux_bytes"]["timed"] == 0
+
+
+@pytest.mark.parametrize("bounds", [
+    ["90", "90"], ["110", "90"], ["4", "90"], ["90", "146"], ["nan", "90"], ["90", "inf"],
+    ["90", "221", "--projection", "fisheye"], ["90", "120", "--analysis"],
+])
+def test_invalid_fov_sweep(monkeypatch, capsys, bounds):
+    monkeypatch.setattr(sys, "argv", [str(BENCH), "unused", "--fov-sweep", *bounds])
+    with pytest.raises(SystemExit) as failure:
+        runpy.run_path(str(BENCH))["main"]()
+    assert failure.value.code == 2 and "error: --fov-sweep" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("extra", [[], ["--reuse-output", "--bits", "16"]])

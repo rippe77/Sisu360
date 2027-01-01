@@ -22,6 +22,8 @@ from time import perf_counter as clock
 import numpy as np
 import sisu360 as s
 
+FOV_SWEEP_PERIOD = 60
+
 
 def peak_rss_bytes():
     if sys.platform == "win32":
@@ -51,10 +53,17 @@ def summarize(samples_ms):
 
 def views_at(args, index):
     offset = index if args.pattern == "moving" else 0
+    fov = args.fov
+    if getattr(args, "fov_sweep", None):
+        # Use the same request index for warmup, timed views and exact replay.
+        low, high = args.fov_sweep
+        half = FOV_SWEEP_PERIOD // 2
+        step = half - abs(index % FOV_SWEEP_PERIOD - half)
+        fov = ((half - step) * low + step * high) / half
     interpolation = getattr(args, "interpolation", "bilinear")
     options = {"interpolation": interpolation} if interpolation != "bilinear" else {}
     return [s.View(args.width, args.height, yaw=yaw + offset, pitch=args.pitch,
-                   fov=args.fov, projection=args.projection, stabilization=args.stabilization,
+                   fov=fov, projection=args.projection, stabilization=args.stabilization,
                    bits=args.bits, **options)
             for yaw in args.yaw]
 
@@ -292,6 +301,9 @@ def benchmark(args, *, mark=None):
         render_decodes=int(render_decodes.sum()), open_ms=opened, seek0_ms=first_seek,
         decode=summarize(decode), render=summarize(render), **total,
         fps=1000 / total["mean_ms"], peak_rss_bytes=peak, seeks=seeks,
+        **({"fov_sweep": dict(low=args.fov_sweep[0], high=args.fov_sweep[1],
+                              waveform="triangle", period_requests=FOV_SWEEP_PERIOD)}
+           if args.fov_sweep else {}),
         **({"ordered_seeks": ordered} if ordered else {}),
         **gpu_summary(gpu_samples),
         **({"reuse_output": True} if args.reuse_output else {}),
@@ -332,6 +344,9 @@ def main():
                    help="seek once before warmup and time only delivery from the first picture")
     p.add_argument("--pattern", choices=("fixed", "moving"), default="fixed",
                    help="moving adds one degree of yaw per request")
+    p.add_argument("--fov-sweep", type=float, nargs=2, metavar=("LOW", "HIGH"),
+                   help="vary horizontal FOV linearly from LOW to HIGH and back every "
+                        f"{FOV_SWEEP_PERIOD} requests including warmup, independently of yaw")
     p.add_argument("--seek-seed", type=int, help="also measure seeded cold random seeks")
     p.add_argument("--compare-seeks", action="store_true",
                    help="repeat the same seeks on one open source and verify timestamps and images")
@@ -362,6 +377,17 @@ def main():
     args.height = args.width * 9 // 16
     args.yaw = [0, 90, 180, -90] if args.analysis else [90 * i for i in range(args.views)]
     args.pitch, args.fov = (-5, 110) if args.analysis else (0, 90)
+    if args.fov_sweep:
+        if args.analysis:
+            p.error("--fov-sweep cannot be combined with --analysis")
+        # Validate both extrema even if the run ends before reaching HIGH.
+        limits = {"rectilinear": 145, "panini": 175, "fisheye": 220, "stereographic": 340}
+        if args.projection not in limits:
+            p.error("--fov-sweep requires a known projection")
+        low, high = args.fov_sweep
+        if not 5 <= low < high <= limits[args.projection]:
+            p.error(f"--fov-sweep requires 5 <= LOW < HIGH <= {limits[args.projection]}")
+        args.fov = low
     try:
         result = run_diagnostic(benchmark, args, track_passes=True)
     except (ValueError, RuntimeError) as error:
@@ -375,6 +401,8 @@ def main():
           "decoded", result["decoded"], "fps", round(result["fps"], 2))
     if args.retain_first:
         print("Retained first picture. Throughput measures view sets per second without decoding.")
+    if args.fov_sweep:
+        print("Horizontal FOV sweep", result["fov_sweep"])
     if not result["complete"]:
         print("short input, requested", args.frames, "measured", result["frames"])
     print("p50/p95 ms for decode, render+deliver, total")
