@@ -55,6 +55,14 @@ workload. See the [execution plan](2026-12-31-sisu360.md), the
    counts for the same PTS, the following PTS and a 2× shot inside a GOP.
    Report preroll separately from selected frames. Retain the existing
    correctness regressions for backwards seeks.
+   - [x] Reuse an exact held Source picture pair and read Shot advances of
+     up to four source pictures without reseeking. The MAX two-track GOP
+     test checks seek and decode counts, identical pictures and backward
+     recovery. The X4 seam test checks an exact repeat and next picture
+     with no redundant decode or seam work.
+   - [ ] Reuse forward Source progress while preserving its historical seam
+     reconstruction and VFR floor selection. Check the Shot bound on
+     matched retimed preview and export before tuning it.
 3. [ ] **Separate measured costs on the exact presets.** Extend the
    [first preview timing](../../validation.md#first-matched-timing-of-the-reference-preview-path)
    to analysis views, fine stills, moving preview and original-only export.

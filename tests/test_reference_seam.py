@@ -127,6 +127,13 @@ def test_history_and_retention(tmp_path):
         np.testing.assert_array_equal(src.seek_pts(10).render(view), expected[10])
     with s.open(path, **options) as fresh:
         np.testing.assert_array_equal(fresh.seek_pts(15).render(view), expected[15])
+    with s.open(path, **options) as fresh:
+        held = fresh.seek_pts(0)
+        assert (fresh.seeks, fresh.decoded, fresh.seam_updates) == (1, 1, 1)
+        np.testing.assert_array_equal(fresh.seek_pts(held.pts).render(view), expected[0])
+        assert (fresh.seeks, fresh.decoded, fresh.seam_updates) == (1, 1, 1)
+        np.testing.assert_array_equal(fresh.next().render(view), expected[1])
+        assert (fresh.seeks, fresh.decoded, fresh.seam_updates) == (1, 2, 2)
     views = [s.View(128, 96, yaw=yaw) for yaw in (0, 90, 180, -90)]
     saved = frames[2].render_views(views)
     with ThreadPoolExecutor(4) as pool:

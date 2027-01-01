@@ -155,12 +155,13 @@ def compare_images(args, folder, shot, byte_shot, observe=None):
             replay.append((output, actual))
         if observe:
             observe(actual, None)
+    decoder = shot._decoder_counts()
     for index, expected in reversed(replay):
         require(np.array_equal(shot.render(index), expected), f"out-of-order mismatch at output {index}")
     return dict(frames=args.frames, samples=samples, exposure_groups=groups, new_sources=new_sources,
                 x4_clock_checks=checked_times, max_pose_deg=worst, pixels=pixels,
                 differing_rgb48=pixels16, differing_bgr8=pixels8, max_rgb48_code=maximum,
-                replayed=len(replay))
+                replayed=len(replay), decoder_before_replay=decoder)
 
 
 def compare(args):

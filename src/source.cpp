@@ -73,7 +73,7 @@ struct Track {
     AVStream* stream=nullptr;
     bool draining=false, device=false, probed=false;
     bool keep_device = false, decoder_failed = false;
-    uint64_t decoded = 0, downloads = 0;
+    uint64_t decoded = 0, downloads = 0, seeks = 0;
     Picture pending;
     int64_t previous = AV_NOPTS_VALUE;
     ~Track() {
@@ -144,6 +144,7 @@ struct Track {
     void seek(int64_t pts) {
         pending.reset();
         previous = AV_NOPTS_VALUE;
+        ++seeks;
         check(av_seek_frame(format,stream->index,pts,AVSEEK_FLAG_BACKWARD),"seek");
         // Some damaged HEVC parameter sets survive avcodec_flush_buffers and
         // prevent the next clean keyframe from decoding even at the origin.
@@ -401,6 +402,7 @@ struct Source::Impl {
     // Enforce a limit before advancing either decoder. Retained frames own
     // their surfaces independently and can still be rendered after close.
     std::array<std::weak_ptr<const FrameData>, 8> resident_frames;
+    std::weak_ptr<const FrameData> last_frame;
     using Snapshot = std::shared_ptr<const seam::Result>;
     std::map<int64_t, Snapshot> checkpoints;
     Snapshot previous_seam;
@@ -757,11 +759,25 @@ struct Source::Impl {
         return d;
     }
 
-    Frame shot_picture(int64_t index, bool adjacent) {
+    Frame shot_picture(int64_t index, std::optional<int64_t> previous) {
         const auto pts = shot_pts(index);
-        auto ticks = seek_ticks(pts);
+        const auto ticks = seek_ticks(pts);
         require(ticks.has_value(), "shot exposure outside video timeline");
-        auto picture = read_pair(adjacent ? std::nullopt : ticks);
+        std::shared_ptr<FrameData> picture;
+        // Keep short forward retimes in the current decoder. Bound the work
+        // independently of the size of the file and of its keyframe interval.
+        // Discard the skipped pictures without updating the shot's seam.
+        constexpr int max_forward_steps = 4;
+        if (previous && index - *previous <= max_forward_steps) {
+            for (auto next = *previous + 1; next <= index; ++next) {
+                picture.reset();
+                picture = read_pair();
+                require(picture && picture->pts == shot_pts(next),
+                        "missing exact source picture for shot exposure");
+            }
+        } else {
+            picture = read_pair(ticks);
+        }
         require(picture && picture->pts == pts, "missing exact source picture for shot exposure");
         if (!spots.empty())
             correct(*picture);
@@ -838,6 +854,10 @@ struct Source::Impl {
 
     std::optional<Frame> read(std::optional<int64_t> target = {}) {
         if (!target && ended) return {};
+        if (target) {
+            const auto held = last_frame.lock();
+            if (held && held->pts == *target) return Frame(held);
+        }
         auto slot = resident_frames.end();
         if (m->info.backend == "cuda") {
             slot = std::find_if(resident_frames.begin(), resident_frames.end(),
@@ -846,6 +866,7 @@ struct Source::Impl {
                 throw std::runtime_error("CUDA retained frame limit reached");
         }
         ended = true; // An error must never leave a partially advanced pair usable.
+        last_frame.reset();
         std::optional<Ticks> ticks;
         if (target) {
             for (auto& track : tracks) track.pending.reset();
@@ -863,6 +884,7 @@ struct Source::Impl {
         } else {
             ended = false;
         }
+        last_frame = d;
         return Frame(d);
     }
     std::optional<Frame> seek(double t) {
@@ -912,9 +934,8 @@ struct Shot::Impl {
         if (current && index < *current)
             reset();
         auto decode = [&](int64_t next) {
-            const bool adjacent = current && next == *current + 1;
             held.reset();
-            held = source->shot_picture(next, adjacent);
+            held = source->shot_picture(next, current);
             current = next;
         };
         if (source->spots.empty()) {
@@ -993,6 +1014,12 @@ void detail::ShotAccess::render(Shot& shot, int output_index, void* dst, size_t 
     shot.impl_->render(plan, dst, stride, bytes, nullptr, observe);
 }
 
+detail::ShotAccess::DecoderCounts detail::ShotAccess::decoder_counts(const Shot& shot) {
+    const auto& source = *shot.state().source;
+    return {source.tracks[0].seeks + source.tracks[1].seeks,
+            source.tracks[0].decoded + source.tracks[1].decoded, source.updates};
+}
+
 #ifdef SISU360_CUDA
 void render_shot_device(Shot& shot, int output_index, const DeviceTarget& target) {
     const auto plan = shot.samples(output_index);
@@ -1008,6 +1035,10 @@ const Info& Source::info() const {require(bool(impl_),"closed source");return im
 uint64_t Source::decoded() const {
     info();
     return impl_->tracks[0].decoded + impl_->tracks[1].decoded;
+}
+uint64_t Source::seeks() const {
+    info();
+    return impl_->tracks[0].seeks + impl_->tracks[1].seeks;
 }
 uint64_t Source::downloads() const {
     info();

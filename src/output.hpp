@@ -9,8 +9,12 @@ namespace sisu360 {
 class Shot;
 namespace detail {
 struct ShotAccess {
+    struct DecoderCounts {
+        uint64_t seeks, decoded, seam_updates;
+    };
     using Observer = std::function<void(const Frame&, std::span<const View>)>;
     static void render(Shot&, int, void*, size_t stride, size_t bytes, const Observer&);
+    static DecoderCounts decoder_counts(const Shot&);
 };
 } // namespace detail
 // Internal diagnostic for comparing the two optical projections before blending.

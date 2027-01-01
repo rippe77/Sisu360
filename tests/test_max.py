@@ -456,17 +456,21 @@ def motion_packet(offset, change):
     return field(b"DEVC", b"\0", payload)
 
 
-def moving_chart(root, strips, change):
+def moving_chart(root, strips, change, *, inter_frames=False):
     packet = root / "attitude.bin"
     frames = 10 if change.startswith("tail") else 6
     packets = [motion_packet(k, change) for k in range(0, frames - 1, 3)]
     assert len({len(p) for p in packets}) == 1
     packet.write_bytes(packets[0] if change == "short" else b"".join(packets))
     path = root / "moving.360"
+    codec = ["-c:v", "copy"]
+    if inter_frames:
+        encoders = subprocess.check_output(["ffmpeg", "-v", "error", "-encoders"])
+        codec = lossless_hevc(encoders) + ["-g", "60", "-threads", "2"]
     ffmpeg("-stream_loop", str(frames // 2 - 1), "-i", strips[0],
            "-stream_loop", str(frames - 1), "-i", strips[1],
            "-f", "data", "-raw_packet_size", str(len(packets[0])), "-i", packet,
-           "-map", "0:v", "-map", "1:v", "-map", "2:0", "-c", "copy", "-tag:d", "gpmd",
+           "-map", "0:v", "-map", "1:v", "-map", "2:0", *codec, "-c:d", "copy", "-tag:d", "gpmd",
            "-bsf:d", "setts=pts=N*10800:dts=N*10800:duration=10800",
            "-video_track_timescale", "90000", "-movflags", "write_colr", "-f", "mov", path)
     return path

@@ -33,6 +33,7 @@ class PythonSource {
     explicit PythonSource(Source value) : source(std::move(value)) {}
     Info info() { return call(&Source::info); }
     uint64_t decoded() { return call(&Source::decoded); }
+    uint64_t seeks() { return call(&Source::seeks); }
     uint64_t downloads() { return call(&Source::downloads); }
     uint64_t seam_updates() { return call(&Source::seam_updates); }
     uint64_t demux_bytes() { return call(&Source::demux_bytes); }
@@ -102,6 +103,13 @@ class PythonShot {
     Info info() { return call(&Shot::info); }
     int frame_count() { return call(&Shot::frame_count); }
     std::vector<ShotSample> samples(int index) { return call(&Shot::samples, index); }
+
+    py::dict decoder_counts() {
+        std::lock_guard lock(mutex);
+        const auto counts = detail::ShotAccess::decoder_counts(shot);
+        return py::dict("seeks"_a = counts.seeks, "decoded"_a = counts.decoded,
+                        "seam_updates"_a = counts.seam_updates);
+    }
 
     py::array render(int index) {
         const auto plan = samples(index);
@@ -229,7 +237,8 @@ PYBIND11_MODULE(_sisu360,m) {
         .def("samples", &PythonShot::samples, "output_index"_a)
         .def("render", &PythonShot::render, "output_index"_a)
         .def("render_into", &PythonShot::render_into, "output_index"_a, "out"_a.noconvert())
-        .def("_verify", &PythonShot::verify, "output_index"_a, "source_digests"_a);
+        .def("_verify", &PythonShot::verify, "output_index"_a, "source_digests"_a)
+        .def("_decoder_counts", &PythonShot::decoder_counts);
     m.def("open_shot",
           [](std::filesystem::path path, ShotSpec spec, std::string backend, std::string lens,
              std::filesystem::path proxy, bool preview, int start_frame,
@@ -320,6 +329,7 @@ PYBIND11_MODULE(_sisu360,m) {
     py::class_<PythonSource>(m, "Source")
         .def_property_readonly("info", &PythonSource::info)
         .def_property_readonly("decoded", &PythonSource::decoded)
+        .def_property_readonly("seeks", &PythonSource::seeks)
         .def_property_readonly("downloads", &PythonSource::downloads)
         .def_property_readonly("seam_updates", &PythonSource::seam_updates)
         .def_property_readonly("demux_bytes", &PythonSource::demux_bytes)

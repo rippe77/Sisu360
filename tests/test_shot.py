@@ -8,6 +8,7 @@ import pytest
 import sisu360 as s
 
 from test_max import moving_chart, strip, strips  # noqa: F401
+from test_time import inspect_frames
 
 
 def key(frame, value):
@@ -88,6 +89,35 @@ def test_shot_combines_selected_source_groups(tmp_path, strips, backend):
     request.stabilization = "camera_heading"
     with pytest.raises(ValueError, match="1.2 seconds"):
         s.open_shot(path, request)
+
+
+@pytest.mark.parametrize("backend", [
+    "cpu", pytest.param("cuda", marks=pytest.mark.skipif(
+        os.getenv("SISU360_TEST_CUDA") != "1", reason="optional NVDEC and CUDA")),
+])
+def test_short_forward_retime_decodes_one_gop_once(tmp_path, strips, backend):
+    path = moving_chart(tmp_path, strips, "tail", inter_frames=True)
+    frames = inspect_frames(path)["frames"]
+    assert [frame["pict_type"] for frame in frames].count("I") == 2  # one per lens
+    request = spec(1)
+    request.source_time_s = [key(0, 1 / 25), key(2, 5 / 25)]
+    shot = s.open_shot(path, request, backend=backend)
+    selections = [shot.samples(i)[0].source_frame for i in range(3)]
+    assert selections == [1, 3, 5]
+    with s.open(path, motion=True, orientation="reframe", backend=backend) as source:
+        for i, index in enumerate(selections):
+            sample, = shot.samples(i)
+            actual = shot.render(i)
+            assert shot._decoder_counts() == {
+                "seeks": 2, "decoded": 2 * (index + 1), "seam_updates": 0,
+            }
+            np.testing.assert_array_equal(shot.render(i), actual)
+            assert shot._decoder_counts()["decoded"] == 2 * (index + 1)
+            pts = source.info.start_pts + index * source.info.motion_step_pts
+            np.testing.assert_array_equal(actual, source.seek_pts(pts).render(sample.view))
+    np.testing.assert_array_equal(shot.render(0), s.open_shot(path, request, backend=backend).render(0))
+    assert shot._decoder_counts()["seeks"] == 4
+
 
 @pytest.mark.parametrize("backend", [
     "cpu", pytest.param("cuda", marks=pytest.mark.skipif(

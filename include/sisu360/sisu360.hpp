@@ -103,6 +103,8 @@ public:
     void close();
     const Info& info() const;
     uint64_t decoded() const;
+    // Demuxer seek attempts summed across all video tracks.
+    uint64_t seeks() const;
     // Number of successful explicit transfers of decoded hardware frames to host.
     uint64_t downloads() const;
     // Successful overlap measurements, including replay. On CUDA each
