@@ -78,6 +78,11 @@ public:
     const Info& info() const;
     Image render(const View&) const;
     void render_into(const View&, void* dst, size_t stride, size_t bytes) const;
+    // One source picture, 1..64 equally weighted reframe views in shutter
+    // order. All views share output size, depth, projection and stabilization.
+    Image render_exposure(std::span<const View> views) const;
+    void render_exposure_into(std::span<const View> views, void* dst, size_t stride,
+                              size_t bytes) const;
 };
 // Serialize access to a source, including close. A frame retains its metadata
 // after the source closes. Copy the Source::info() result if needed beyond close.

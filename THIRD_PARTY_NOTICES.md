@@ -14,6 +14,8 @@ The optical mapping, overlap grid and blend in `src/metadata.cpp`, `src/render.c
 The shot-wide lens size selection in `src/render.cpp` follows `clip.blood`
 and `view.blood`. The area filter in `src/reduction.cuh` was implemented
 independently against measured FFmpeg output.
+The virtual shutter accumulation in `src/grid.cuh` and `src/render.cpp`
+follows `Light.develop` and `graded_light` in `stitch.blood`.
 The matching algorithm in `src/seam.cpp`
 and `src/seam.hpp` is translated from `seam.blood` with the temporal update
 from `shot.blood`. The experimental motion solver in

@@ -16,4 +16,6 @@ struct DeviceTarget {
 // Available in CUDA builds for device-resident frames. Writes packed BGR8 or BGR16,
 // leaves row padding intact and waits for completion before returning.
 void render_device(const Frame& frame, const View& view, const DeviceTarget& target);
+void render_exposure_device(const Frame& frame, std::span<const View> views,
+                            const DeviceTarget& target);
 } // namespace sisu360

@@ -1,0 +1,76 @@
+#include "exposure_fixture.hpp"
+#include <algorithm>
+#include <cstring>
+#include <iostream>
+
+namespace {
+using namespace sisu360;
+
+Picture plane(uint8_t luma) {
+    auto f = picture();
+    f->format = AV_PIX_FMT_YUV420P;
+    f->width = 256;
+    f->height = 128;
+    f->color_range = AVCOL_RANGE_MPEG;
+    f->colorspace = AVCOL_SPC_BT709;
+    check(av_frame_get_buffer(f.get(), 32), "allocate synthetic plane");
+    for (int i = 0; i < 3; ++i)
+        std::memset(f->data[i], i ? 128 : luma, size_t(f->linesize[i]) * (i ? 64 : 128));
+    return f;
+}
+
+template <class F> void reject(F attempt) {
+    try {
+        attempt();
+    } catch (const std::invalid_argument&) {
+        return;
+    }
+    throw std::runtime_error("invalid exposure accepted");
+}
+
+void exercise(int bits) {
+    const auto source = test::dual_metadata(128);
+    const auto a = test::dual_picture(source, plane(65));
+    const auto b = test::dual_picture(source, plane(197));
+    const auto other = test::dual_picture(test::dual_metadata(128), plane(197));
+    const View v{11, 5, 0, 0, 0, 60, "rectilinear", "camera", bits, "reframe"};
+    const View pair[]{v, v};
+    const View single[]{v};
+    const auto image = a.render_exposure(pair);
+    require(image.pixels == a.render(v).pixels, "sample replication changed the picture");
+    const auto stride = image.stride + 3;
+    const auto bytes = stride * v.height - 3;
+    std::vector<uint8_t> data(bytes + 3, 0x7d);
+    reject([&] { a.render_exposure_into(pair, data.data(), stride, bytes - 1); });
+    reject([&] { a.render_exposure({}); });
+    reference::Exposure result(v, 3, data.data(), stride, bytes);
+    result.add(a, pair);
+    require(std::all_of(data.begin(), data.end(), [](auto c) { return c == 0x7d; }),
+            "partial exposure reached output");
+    reject([&] { result.add(other, single); });
+    result.add(b, single);
+    reject([&] { result.add(a, single); });
+    const float x = 49.f / 219, y = 181.f / 219;
+    const auto code = uint16_t(std::sqrt((x * x + x * x + y * y) * (1.f / 3)) * 65535 + .5f);
+    const auto expected = bits == 16 ? code : (code + 128) / 257;
+    for (int row = 0; row < v.height; ++row) {
+        const auto* line = data.data() + row * stride;
+        for (size_t offset = 0; offset < image.stride; offset += bits / 8) {
+            uint16_t value = 0;
+            std::memcpy(&value, line + offset, bits / 8);
+            require(value == expected, "incorrect multi-picture exposure");
+        }
+        for (size_t offset = image.stride; offset < stride; ++offset)
+            require(line[offset] == 0x7d, "overwrote exposure padding");
+    }
+}
+} // namespace
+
+int main() try {
+    exercise(8);
+    exercise(16);
+    std::cout << "synthetic exposure passed\n";
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

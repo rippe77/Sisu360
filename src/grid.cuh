@@ -94,7 +94,7 @@ S360_HD inline bool covered(const Job& j, int x, int y) {
     return false;
 }
 
-S360_HD inline bool draw(const Job& j, const Corner* points, int x, int y, uint8_t* out) {
+S360_HD inline bool sample(const Job& j, const Corner* points, int x, int y, Vec& color) {
     const auto& a = points[0];
     const auto& b = points[1];
     const auto& c = points[2];
@@ -113,12 +113,12 @@ S360_HD inline bool draw(const Job& j, const Corner* points, int x, int y, uint8
         const auto& t = d.lens[k];
         // A singular or non-finite corner cannot provide an interpolation position.
         if (!(p.visible && q.visible && r.visible && t.visible))
-            return write_pixel<false>(j, x, y, out);
+            return single_pixel(j, x, y, color);
         const auto& s = j.surface[k];
         const float col = step(p.u, q.u, r.u, t.u, dx, down);
         const float row = step(p.v, q.v, r.v, t.v, dx, down);
         if (!finite_coordinate(col) || !finite_coordinate(row))
-            return write_pixel<false>(j, x, y, out);
+            return single_pixel(j, x, y, color);
         const bool extended = a.extended[k] || b.extended[k] || c.extended[k] || d.extended[k];
         if ((extended || !inside_lens(col, row, s.height)) && !covered(j, x, y))
             return false;
@@ -129,21 +129,70 @@ S360_HD inline bool draw(const Job& j, const Corner* points, int x, int y, uint8
         const Vec sample = reference::Region{s, offset}.interior(u, v);
         recorded = recorded + (sample + (k ? shift * -1.f : shift)) * weight;
     }
-    store_color(j, reference::to_bgr(recorded), out);
+    color = reference::to_bgr(recorded);
     return true;
 }
 
-S360_HD inline bool draw(const Job& j, const FacePoint* points, int x, int y, uint8_t* out) {
+S360_HD inline bool sample(const Job& j, const FacePoint* points, int x, int y, Vec& color) {
+    if (j.small)
+        return single_pixel(j, x, y, color);
     FacePoint p = points[0];
     for (int i = 1; i < 4; ++i) {
         if (points[i].track != p.track || points[i].offset != p.offset)
-            return write_pixel<false>(j, x, y, out);
+            return single_pixel(j, x, y, color);
     }
     const float down = float(y % size) / size;
     const float across = float(x % size) / size;
     p.u = mix(mix(p.u, points[2].u, down), mix(points[1].u, points[3].u, down), across);
     p.v = mix(mix(p.v, points[2].v, down), mix(points[1].v, points[3].v, down), across);
-    store_color(j, sample_eac(j, p), out);
+    color = sample_eac(j, p);
     return true;
 }
+
+template <class Point>
+S360_HD inline bool draw(const Job& j, const Point* points, int x, int y, uint8_t* out) {
+    Vec color;
+    if (!sample(j, points, x, y, color))
+        return false;
+    store_color(j, color, out);
+    return true;
+}
+
+// reframe360 stitch.blood clips each sample after the seam and colour
+// transform. Retain the ordered sum even when a new source frame is needed.
+struct Light {
+    Vec levels{};
+
+    S360_HD void add(Vec color) {
+        const float b = bounded(color.x, 0.f, 1.f);
+        const float g = bounded(color.y, 0.f, 1.f);
+        const float r = bounded(color.z, 0.f, 1.f);
+        levels = levels + Vec{b * b, g * g, r * r};
+    }
+
+    S360_HD Vec develop(float share) const {
+        const Vec mean = levels * share;
+        return {std::sqrt(mean.x), std::sqrt(mean.y), std::sqrt(mean.z)};
+    }
+};
+
+// The last group writes to the final target. Earlier groups keep their
+// sum unscaled, including when a source picture contributes just one view.
+struct Pass {
+    Vec* levels;
+    float share;
+    bool resume;
+
+    S360_HD Light start(size_t index) const {
+        return resume ? Light{levels[index]} : Light{};
+    }
+
+    S360_HD void finish(const Job& j, int x, int y, const Light& light, uint8_t* output,
+                        size_t pitch) const {
+        if (share != 0)
+            store_color(j, light.develop(share), output + y * pitch + x * 3 * (j.bits / 8));
+        else
+            levels[y * j.width + x] = light.levels;
+    }
+};
 } // namespace sisu360::grid

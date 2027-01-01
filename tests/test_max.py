@@ -183,6 +183,13 @@ def test_reframe_cells(tmp_path, strips, backend):
                 view = s.View(width, 93, yaw=89, pitch=3, roll=5, fov=50,
                               interpolation="reframe", bits=16)
                 np.testing.assert_array_equal(frame.render(view), host.render(view))
+            # Cross the small-view threshold inside one virtual shutter.
+            for bits in (8, 16):
+                samples = [s.View(641, 93, yaw=72 + i, pitch=-17, fov=fov,
+                                  projection="panini", interpolation="reframe", bits=bits)
+                           for i, fov in enumerate((135, 32, 87, 160, 97))]
+                np.testing.assert_array_equal(frame.render_exposure(samples),
+                                              host.render_exposure(samples))
         # A cell straddles the boundary between the front and right
         # faces. Their chroma markers must stay distinct right up to the join.
         edge = s.View(642, 83, yaw=45, fov=50, interpolation="reframe")

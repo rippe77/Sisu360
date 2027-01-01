@@ -1,0 +1,43 @@
+#pragma once
+#include "math.hpp"
+#include "sisu360/sisu360.hpp"
+
+#ifdef SISU360_CUDA
+#include <cuda.h>
+#endif
+
+namespace sisu360 {
+struct DeviceTarget;
+struct Metadata;
+
+#ifdef SISU360_CUDA
+namespace grid {
+struct Pass;
+}
+void expose_cuda(std::span<Job>, grid::Pass, std::shared_ptr<Vec>&, CUcontext, CUstream,
+                 void* output, size_t pitch, const DeviceTarget*);
+void launch_exposure(const Job& first, const Job* jobs, int count, grid::Pass, uint8_t* output,
+                     size_t pitch, unsigned* uncovered, CUstream);
+#endif
+
+namespace reference {
+// A synchronous render operation. Submit consecutive views of one decoded
+// picture per call. Only a change of source picture needs a full light buffer.
+class Exposure {
+  public:
+    Exposure(const View& view, size_t samples, void* output, size_t pitch, size_t bytes,
+             const DeviceTarget* device = nullptr);
+    void add(const Frame&, std::span<const View>);
+
+  private:
+    View format_;
+    size_t count_ = 0, total_;
+    void* output_;
+    size_t pitch_, bytes_;
+    const DeviceTarget* device_;
+    std::shared_ptr<const Metadata> source_;
+    std::vector<Vec> levels_;
+    std::shared_ptr<Vec> device_levels_;
+};
+} // namespace reference
+} // namespace sisu360

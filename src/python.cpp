@@ -145,6 +145,19 @@ PYBIND11_MODULE(_sisu360,m) {
         .def_property_readonly("seconds",&Frame::seconds)
         .def_property_readonly("time_base",[](const Frame& f){return py::make_tuple(f.info().num,f.info().den);})
         .def("render",&render)
+        .def("render_exposure", [](const Frame& frame, std::vector<View> views) {
+            require(!views.empty() && views.size() <= 64, "expected 1 to 64 shutter samples");
+            return render_image(views.front(), [&](auto... target) {
+                frame.render_exposure_into(views, target...);
+            });
+        }, "views"_a, "Combine 1 to 64 reframe views of this picture before quantization.")
+        .def("render_exposure_into", [](const Frame& frame, std::vector<View> views, py::array out) {
+            require(!views.empty() && views.size() <= 64, "expected 1 to 64 shutter samples");
+            write_output(views.front(), out, [&](auto... target) {
+                frame.render_exposure_into(views, target...);
+            });
+        }, "views"_a, "out"_a.noconvert(),
+        "Write one shutter exposure with the same target requirements as render_into.")
         .def("_lens_samples", &lens_samples, "view"_a,
              "Unblended front and rear BGR float samples. Missing rays are NaN.")
         .def("_matches_source", [](const Frame& frame, const py::bytes& expected) {

@@ -1,4 +1,5 @@
 #include "detail.hpp"
+#include "exposure.hpp"
 #include "motion.hpp"
 #include "reference_orientation.hpp"
 #include "max.hpp"
@@ -139,10 +140,22 @@ struct PreparedView {
     PreparedView& operator=(const PreparedView&) = delete;
 };
 
-PreparedView::PreparedView(const FrameData& data, const View& v, bool uncorrected) {
-    const auto& info = data.meta->info;
+void configure_camera(Job& j, const View& v) {
     require(std::isfinite(v.yaw) && std::isfinite(v.pitch) && std::isfinite(v.roll),
             "invalid angle");
+    j.projection = projection_index(v);
+    const float half = float(v.fov) * rad / 2;
+    j.scale = (j.projection == 3 ? half : tanf(j.projection == 0 ? half : half / 2)) / v.width;
+    j.view = ry(radians(v.yaw)) * rx(radians(v.pitch)) * rz(radians(v.roll));
+    if (j.cells) {
+        j.focal = reference_focal(v, j.projection);
+        j.precise_view = reference_aim(v.yaw, v.pitch, v.roll);
+        j.small = j.layout == 2 && j.focal * pi64 / 180 < 5;
+    }
+}
+
+PreparedView::PreparedView(const FrameData& data, const View& v, bool uncorrected) {
+    const auto& info = data.meta->info;
     auto& j = job;
     j.supersample = v.interpolation == "bilinear_2x2";
     j.cells = v.interpolation == "reframe";
@@ -151,20 +164,14 @@ PreparedView::PreparedView(const FrameData& data, const View& v, bool uncorrecte
     j.bits = v.bits;
     j.width = v.width;
     j.height = v.height;
-    j.projection = projection_index(v);
-    float half = float(v.fov) * rad / 2;
-    j.scale = (j.projection == 3 ? half : tanf(j.projection == 0 ? half : half / 2)) / v.width;
     j.layout = info.layout == "insta" ? 1 : info.layout == "max_eac" ? 2 : 0;
     if (j.cells) {
         require(j.layout == 2 || (data.corrections && info.height / info.reframe_divisor >= 10),
                 "reframe interpolation requires MAX EAC or a reframe seam");
-        j.focal = reference_focal(v, j.projection);
-        j.precise_view = reference_aim(v.yaw, v.pitch, v.roll);
-        j.small = j.layout == 2 && j.focal * pi64 / 180 < 5;
         if (j.layout == 1)
             j.optics = &optics.emplace();
     }
-    j.view = ry(radians(v.yaw)) * rx(radians(v.pitch)) * rz(radians(v.roll));
+    configure_camera(j, v);
     if (v.stabilization != "camera") {
         require(data.meta->motion || data.meta->max_motion, "motion not requested");
         Hold hold;
@@ -247,6 +254,52 @@ void render_cells(const Job& j, void* dst, size_t stride) {
         }
     }
     require(!uncovered, "uncovered ray in lens projection");
+}
+
+template <class Point>
+void expose_cpu(std::span<const Job> jobs, grid::Pass pass, void* dst, size_t pitch) {
+    const auto& first = jobs.front();
+    constexpr int size = grid::size;
+    int uncovered = 0;
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) reduction(| : uncovered) if (first.width * first.height >= 64000)
+#endif
+    for (int top = 0; top < first.height; top += size) {
+        const int rows = std::min(first.height - top, size);
+        for (int left = 0; left < first.width; left += size) {
+            const int columns = std::min(first.width - left, size);
+            grid::Light tile[size][size]{};
+            if (pass.resume)
+                for (int dy = 0; dy < rows; ++dy)
+                    for (int dx = 0; dx < columns; ++dx)
+                        tile[dy][dx] = pass.start((top + dy) * first.width + left + dx);
+            for (const auto& job : jobs) {
+                Point points[4];
+                if (!job.small)
+                    for (int i = 0; i < 4; ++i)
+                        grid::corner(job, left, top, i, points);
+                for (int dy = 0; dy < rows; ++dy) {
+                    for (int dx = 0; dx < columns; ++dx) {
+                        Vec colour;
+                        if (grid::sample(job, points, left + dx, top + dy, colour))
+                            tile[dy][dx].add(colour);
+                        else
+                            uncovered = 1;
+                    }
+                }
+            }
+            for (int dy = 0; dy < rows; ++dy)
+                for (int dx = 0; dx < columns; ++dx)
+                    pass.finish(first, left + dx, top + dy, tile[dy][dx],
+                                static_cast<uint8_t*>(dst), pitch);
+        }
+    }
+    require(!uncovered, "uncovered ray in lens projection");
+}
+
+const View& first_view(std::span<const View> views) {
+    require(!views.empty() && views.size() <= 64, "expected 1 to 64 shutter samples");
+    return views.front();
 }
 
 template <bool Supersample>
@@ -450,6 +503,87 @@ void Frame::render_into(const View& v, void* dst, size_t stride, size_t bytes) c
     else
         render_cpu<false>(j, dst, stride);
 }
+
+reference::Exposure::Exposure(const View& view, size_t samples, void* output, size_t pitch,
+                              size_t bytes, const DeviceTarget* device)
+    : format_(view), total_(samples), output_(output), pitch_(pitch), bytes_(bytes), device_(device) {
+    require(samples >= 1 && samples <= 64, "expected 1 to 64 shutter samples");
+    require(view.interpolation == "reframe", "exposure requires reframe interpolation");
+    validate_target(view, output, pitch, bytes);
+}
+
+void reference::Exposure::add(const Frame& frame, std::span<const View> views) {
+    require(!views.empty() && views.size() <= total_ - count_, "invalid exposure sample count");
+    const auto& data = FrameAccess::get(frame);
+    require(!source_ || source_ == data.meta, "different sources in exposure");
+    for (const auto& v : views)
+        require(v.width == format_.width && v.height == format_.height && v.bits == format_.bits &&
+                    v.projection == format_.projection && v.stabilization == format_.stabilization &&
+                    v.interpolation == "reframe",
+                "inconsistent exposure views");
+#ifndef SISU360_CUDA
+    require(!device_, "CUDA build required");
+#endif
+    if (total_ == 1) {
+#ifdef SISU360_CUDA
+        if (device_)
+            render_device(frame, views.front(), *device_);
+        else
+#endif
+            frame.render_into(views.front(), output_, pitch_, bytes_);
+        count_ = 1;
+        return;
+    }
+    const PreparedView first(data, views.front());
+    // Each group shares one pose table and seam. Keep first alive through
+    // the synchronous launch so every copied optics pointer remains valid.
+    std::vector<Job> jobs(views.size(), first.job);
+    for (size_t i = 1; i < jobs.size(); ++i)
+        configure_camera(jobs[i], views[i]);
+    const bool final = count_ + views.size() == total_;
+    grid::Pass pass{nullptr, final ? 1.f / float(total_) : 0.f, count_ > 0};
+#ifdef SISU360_CUDA
+    if (device_ || data.pic[0]->format == AV_PIX_FMT_CUDA) {
+        const auto& device = cuda_source(data);
+        expose_cuda(jobs, pass, device_levels_, device.cuda_ctx, device.stream, output_, pitch_,
+                    device_);
+    } else
+#endif
+    {
+        if (!final && !count_)
+            levels_.resize(size_t(format_.width) * format_.height);
+        pass.levels = levels_.data();
+        if (first.job.layout == 1)
+            expose_cpu<grid::Corner>(jobs, pass, output_, pitch_);
+        else
+            expose_cpu<FacePoint>(jobs, pass, output_, pitch_);
+    }
+    source_ = data.meta;
+    count_ += views.size();
+}
+
+Image Frame::render_exposure(std::span<const View> views) const {
+    const auto& v = first_view(views);
+    Image result{v.width, v.height, v.bits, row_size(v), {}};
+    result.pixels.resize(result.stride * result.height);
+    render_exposure_into(views, result.data(), result.stride, result.pixels.size());
+    return result;
+}
+
+void Frame::render_exposure_into(std::span<const View> views, void* dst, size_t stride,
+                                 size_t bytes) const {
+    reference::Exposure exposure(first_view(views), views.size(), dst, stride, bytes);
+    exposure.add(*this, views);
+}
+
+#ifdef SISU360_CUDA
+void render_exposure_device(const Frame& frame, std::span<const View> views,
+                            const DeviceTarget& target) {
+    reference::Exposure exposure(first_view(views), views.size(), target.data, target.pitch,
+                                 target.bytes, &target);
+    exposure.add(frame, views);
+}
+#endif
 
 void pose_values(const Frame& frame, const View& view, std::span<double> values) {
     row_size(view);

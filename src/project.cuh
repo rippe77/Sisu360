@@ -363,11 +363,22 @@ S360_HD inline void store_color(const Job& j, Vec color, uint8_t* out) {
     }
 }
 
+// Evaluate the colour before quantization so multiple shutter samples
+// can contribute to one exposure without a BGR round trip.
+S360_HD inline bool single_pixel(const Job& j, int x, int y, Vec& color) {
+    if (j.cells && j.layout == 2) {
+        color = sample_eac(j, reference_eac(j, x, y));
+        return true;
+    }
+    const float u = float(2 * x + 1 - j.width), v = float(2 * y + 1 - j.height);
+    return project(j, j.view * ray(j, u * j.scale, v * j.scale), color);
+}
+
 template <bool Supersample>
 S360_HD inline bool write_pixel(const Job& j, int x, int y, uint8_t* out) {
-    const float u = float(2 * x + 1 - j.width), v = float(2 * y + 1 - j.height);
     Vec color{};
     if constexpr (Supersample) {
+        const float u = float(2 * x + 1 - j.width), v = float(2 * y + 1 - j.height);
         // The centers of the four pixels in a double-resolution render.
         // Each ray has its own sensor row, lens coverage and seam weights.
         for (int k = 0; k < 4; ++k) {
@@ -381,9 +392,7 @@ S360_HD inline bool write_pixel(const Job& j, int x, int y, uint8_t* out) {
                                 bounded(sample.z, 0.f, 1.f)};
         }
         color = color * .25f;
-    } else if (j.cells && j.layout == 2) {
-        color = sample_eac(j, reference_eac(j, x, y));
-    } else if (!project(j, j.view * ray(j, u * j.scale, v * j.scale), color)) {
+    } else if (!single_pixel(j, x, y, color)) {
         return false;
     }
     store_color(j, color, out);

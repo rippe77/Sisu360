@@ -348,6 +348,14 @@ timing can also cause disparity. See the [validation notes](docs/validation.md#f
 ### Reusable NumPy output
 
 Use `frame.render_into(view, out)` when the caller can reuse host memory.
+
+Use `frame.render_exposure(views)` to combine up to 64 ordered, equally weighted
+`reframe` views from one decoded picture. Each view must specify the same size,
+bit depth, projection and stabilization. Aim and FOV may vary. The method sums
+squared display levels after clipping, develops the mean and quantizes once.
+`frame.render_exposure_into(views, out)` accepts the same reusable target as
+`render_into`. CUDA builds also offer `render_exposure_device` in the optional
+device header.
 The call returns `None` and completes before the next statement. Supply
 a writable, owning, C-contiguous array of shape `(height, width, 3)` with
 native `numpy.uint8` or `numpy.uint16` matching the view. Slices and

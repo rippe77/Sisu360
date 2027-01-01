@@ -514,6 +514,12 @@ def test_cuda_overlap(tmp_path):
                 assert delta.max() <= (1 if expected.dtype == np.uint8 else 257)
                 assert np.percentile(delta, 99) <= 1
         assert host.seam_updates == device.seam_updates == 6
+        # A partial tile must join the other threads at each barrier.
+        for bits in (8, 16):
+            samples = [s.View(87, 19, yaw=60 + i, pitch=i/4, roll=-i/3, fov=50 + i,
+                              interpolation="reframe", bits=bits) for i in range(64)]
+            np.testing.assert_array_equal(a.render_exposure(samples), b.render_exposure(samples))
+        assert host.seam_updates == device.seam_updates == 6
         # A non-aligned row exercises the padding before the double-precision
         # cell table. The status word remains separate from the table upload.
         profiled = s.View(161, 91, yaw=90, fov=260, projection="stereographic",

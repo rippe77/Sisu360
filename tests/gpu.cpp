@@ -1,4 +1,5 @@
 #include <sisu360/cuda.hpp>
+#include "exposure_fixture.hpp"
 #include <cuda_runtime_api.h>
 #include <algorithm>
 #include <cmath>
@@ -148,6 +149,64 @@ void trace(const std::filesystem::path& path, std::string_view mode) {
           "unexpected decode or full-frame download count");
 }
 
+void shutter_target(const Frame& first, const Frame& second, const Frame& host,
+                    const Frame& other) {
+    const auto source = test::dual_metadata(256);
+    const auto cpu = test::dual_metadata(256);
+    const auto a = test::dual_picture(source, FrameAccess::get(first).pic[0]);
+    const auto b = test::dual_picture(source, FrameAccess::get(second).pic[0]);
+    const auto c = test::dual_picture(cpu, FrameAccess::get(host).pic[0]);
+    const auto d = test::dual_picture(cpu, FrameAccess::get(other).pic[0]);
+    for (int bits : {8, 16}) {
+        View v{97, 55, 87, 3, 5, 95, "rectilinear", "camera", bits, "reframe"};
+        View views[]{v, v, v};
+        views[1].yaw += 6;
+        views[2].yaw += 9;
+        auto expected = c.render_exposure(views);
+        check(expected.pixels == a.render_exposure(views).pixels, "host exposure mismatch");
+        const auto pitch = expected.stride + 7, bytes = pitch * v.height;
+        void* data = nullptr;
+        cuda_check(cudaMalloc(&data, bytes));
+        std::unique_ptr<void, decltype(&cudaFree)> allocation(data, cudaFree);
+        cudaStream_t stream{};
+        cuda_check(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+        std::unique_ptr<std::remove_pointer_t<cudaStream_t>, decltype(&cudaStreamDestroy)> owner(
+            stream, cudaStreamDestroy);
+        const DeviceTarget target{data, pitch, bytes - 7, 0, stream};
+        auto verify = [&] {
+            cuda_check(cudaStreamQuery(stream));
+            std::vector<uint8_t> result(bytes);
+            cuda_check(cudaMemcpy(result.data(), data, bytes, cudaMemcpyDeviceToHost));
+            for (int y = 0; y < v.height; ++y) {
+                const auto* row = result.data() + pitch * y;
+                check(!std::memcmp(row, expected.data() + y * expected.stride, expected.stride),
+                      "device exposure mismatch");
+                for (auto k = expected.stride; k < pitch; ++k)
+                    check(row[k] == 0x7d, "device exposure overwrote padding");
+            }
+        };
+        cuda_check(cudaMemsetAsync(data, 0x7d, bytes, stream));
+        render_exposure_device(a, views, target);
+        verify();
+        try {
+            auto invalid = target;
+            ++invalid.device;
+            render_exposure_device(a, views, invalid);
+            throw std::runtime_error("exposure accepted wrong device");
+        } catch (const std::invalid_argument&) {
+        }
+        // Three source groups, uneven weights, no reset on a change of picture.
+        reference::Exposure gpu(v, 7, data, pitch, target.bytes, &target);
+        reference::Exposure ref(v, 7, expected.data(), expected.stride, expected.pixels.size());
+        for (auto* pair : {&gpu, &ref}) {
+            pair->add(pair == &gpu ? a : c, views);
+            pair->add(pair == &gpu ? b : d, {views, 1});
+            pair->add(pair == &gpu ? b : d, views);
+        }
+        verify();
+    }
+}
+
 void run(const std::filesystem::path& path) {
     Options options;
     options.layout = "equirect";
@@ -180,6 +239,7 @@ void run(const std::filesystem::path& path) {
           "NVDEC reference did not download each decoded frame");
     source.close();
     reference.close();
+    shutter_target(first, second, host, other);
     check(first.render(sample).pixels == before.pixels, "retained frame changed after close");
     compare(sample, other.render(sample), second.render(sample));
     for (auto projection : {"rectilinear", "panini", "stereographic", "fisheye"}) {

@@ -1,4 +1,5 @@
-#include "project.cuh"
+#include "grid.cuh"
+#include "exposure.hpp"
 #include "reduction.cuh"
 #include "gpu_profile.hpp"
 #include <algorithm>
@@ -193,8 +194,8 @@ void gather_cuda(const Surface& front, const Surface& back, const seam::Spot* gr
     check_cuda(copied, "download seam samples");
 }
 
-void project_cuda(const Job& job, CUcontext context, CUstream input, const DeviceTarget& target) {
-    CurrentContext current(context);
+namespace {
+CUstream target_stream(CUcontext context, CUstream input, const DeviceTarget& target) {
     CUdevice device;
     CUcontext owner;
     CUdeviceptr base;
@@ -215,7 +216,82 @@ void project_cuda(const Job& job, CUcontext context, CUstream input, const Devic
         throw std::invalid_argument("CUDA stream capture is unsupported");
     if (input != stream)
         check_cuda(cudaStreamSynchronize(input), "wait for decoded surface");
+    return stream;
+}
+} // namespace
+
+void project_cuda(const Job& job, CUcontext context, CUstream input, const DeviceTarget& target) {
+    CurrentContext current(context);
+    const auto stream = target_stream(context, input, target);
     launch(job, target.data, target.pitch, stream);
+}
+
+void expose_cuda(std::span<Job> jobs, grid::Pass pass, std::shared_ptr<Vec>& levels,
+                 CUcontext context, CUstream input, void* output, size_t pitch,
+                 const DeviceTarget* target) {
+    CurrentContext current(context);
+    const auto stream = target ? target_stream(context, input, *target) : input;
+    const auto& first = jobs.front();
+    const auto* host_optics = first.optics;
+    const size_t row = size_t(first.width) * 3 * (first.bits / 8);
+    const bool download = !target && pass.share != 0;
+    check_cuda(cudaGetLastError(), "previous CUDA exposure operation");
+    if (pass.share == 0 && !levels) {
+        Vec* image;
+        check_cuda(cudaMalloc(&image, size_t(first.width) * first.height * sizeof(Vec)),
+                   "allocate exposure accumulator");
+        levels.reset(image, [context](Vec* ptr) {
+            if (cuCtxPushCurrent(context) == CUDA_SUCCESS) {
+                cudaFree(ptr);
+                CUcontext previous;
+                cuCtxPopCurrent(&previous);
+            }
+        });
+    }
+    pass.levels = levels.get();
+
+    // Descriptors share one sensor pose, projection parameters and colour
+    // corrections for each selected picture. Only the last pass needs BGR.
+    static_assert(alignof(Job) >= alignof(CellOptics));
+    static_assert(std::is_trivially_copyable_v<Job>);
+    const size_t bytes = jobs.size_bytes() + scratch_bytes(first) +
+                         (download ? row * first.height : 0);
+    uint8_t* storage;
+    check_cuda(cudaMalloc(&storage, bytes), "allocate exposure workspace");
+    std::unique_ptr<void, decltype(&cudaFree)> workspace(storage, cudaFree);
+    auto* descriptors = reinterpret_cast<Job*>(storage);
+    auto* optics = reinterpret_cast<CellOptics*>(storage + jobs.size_bytes());
+    unsigned* uncovered = host_optics ? reinterpret_cast<unsigned*>(optics + 1) : nullptr;
+    auto* pixels = target ? static_cast<uint8_t*>(target->data)
+                          : storage + jobs.size_bytes() + scratch_bytes(first);
+    unsigned missing = 0;
+    try {
+        if (host_optics) {
+            check_cuda(cudaMemsetAsync(uncovered, 0, sizeof(unsigned), stream), "clear lens status");
+            check_cuda(cudaMemcpyAsync(optics, host_optics, sizeof(CellOptics), cudaMemcpyHostToDevice,
+                                       stream), "upload exposure optics");
+            for (auto& job : jobs)
+                job.optics = optics;
+        }
+        check_cuda(cudaMemcpyAsync(descriptors, jobs.data(), jobs.size_bytes(),
+                                   cudaMemcpyHostToDevice, stream), "upload exposure views");
+        launch_exposure(first, descriptors, int(jobs.size()), pass, pixels,
+                        target ? target->pitch : row, uncovered, stream);
+        check_cuda(cudaGetLastError(), "launch shutter exposure");
+        if (uncovered)
+            check_cuda(cudaMemcpyAsync(&missing, uncovered, sizeof(missing), cudaMemcpyDeviceToHost,
+                                       stream), "read exposure coverage");
+        if (download)
+            check_cuda(cudaMemcpy2DAsync(output, pitch, pixels, row, row, first.height,
+                                         cudaMemcpyDeviceToHost, stream), "download exposure");
+    } catch (...) {
+        // The views, optics, status and caller's target may all be in flight.
+        cudaStreamSynchronize(stream);
+        throw;
+    }
+    check_cuda(cudaStreamSynchronize(stream), "complete shutter exposure");
+    if (missing)
+        throw std::invalid_argument("uncovered ray in lens projection");
 }
 
 void project_cuda_to_host(const Job& job, CUcontext context, CUstream input, void* dst,
