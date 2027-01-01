@@ -855,3 +855,25 @@ Use a temporary version of `aa6fe95` with the CPU projection loop in `src/render
 | WSL2 | Dynamic | 35.67 / 34.33 | 34.69 / 33.80 | 42.88 / 38.61 |
 
 All final images matched within each platform. Dynamic assignment improved paired p95 in all six trials. One Windows mean regressed, the Linux p95 ranges overlapped and neither implementation met 33.3 ms p95 on this retained four-view workload. Keep static scheduling in the library. Revisit smaller tasks only with more host and workload evidence, including one large view and actual playback.
+
+## CPU placement and concurrent load
+
+Use an instrumented copy of `0de8810` on Windows with the same six-thread retained-frame workload. Sample wall time, thread CPU time and logical processor at the boundaries of each 60-row assignment. Use the Windows CPU set efficiency classes on this host. Compare the first 30 sets (120 views) with the remaining 300 sets (1,200 views). All six workers each processed 60 rows per view. One picture was decoded, no more input was read, and the final four images matched the initial four.
+
+- During warmup, 715 of 720 assignments started on class 1 processors. Afterwards 6,763 of 7,200 started on class 0. Across the run, the median time per assignment was 11.40 ms for class 1 starts and 40.54 ms for class 0 starts. A worker could migrate during an assignment.
+- After warmup, the median last worker start was only 0.02 ms after dispatch. The median fastest worker finished its own rows in 38.67 ms and the median view took 54.31 ms. The caller accumulated 0.61 CPU seconds per second of elapsed time against 0.88–0.89 for the other workers.
+
+Concurrent development and VM activity were reported on this machine. These samples associate a change in processor placement with a slowdown. They cannot isolate the effects of scheduling, power limits, clock rates or other work. Keep platform defaults and static OpenMP scheduling. Repeat with matched background load before comparing optimizations.
+
+With `827bec9`, check `--host-load` on the same X4 LRV with **continuous** CPU delivery, two threads, three warmup and 30 measured sets of four 640 × 360 world views. On Windows, psutil 7.2.2 and nvidia-ml-py 13.620.70 recorded nine snapshots in 8.59 s. Process CPU time was 16.95 s, system busy time 32.42% and estimated load outside the process 25.46% of machine capacity (peak interval 33.94%). Available memory reached a minimum of 7.89 GiB. System disk counters increased by 43.91 MB read and 11.05 MB written. Sampled GPU use peaked at 27% during this CPU run. The process peaked at 100.45 MiB RSS, decoded 33 pictures with no render decodes and averaged 261.89 ms per set with p95 438.94 ms. This checks monitoring under shared load. Neither the thread count nor the access pattern matches the placement run.
+
+## Reader selection on guest storage
+
+Repeat [the single-stream experiment](#selecting-a-single-stream-per-ffmpeg-reader) using the same two `81c2ea1` builds and the same approved clip copied byte-for-byte to a disposable, offline Linux container's overlay filesystem under WSL2. Check the copy before timing. No input crossed the Windows bind mount during the measured passes. This tests guest storage on the same computer, with other work present. A standalone Linux host remains untested.
+
+| Workload | Median mean ms | Median p95 ms | Range of p95 ms |
+|---|---:|---:|---:|
+| Sequential | 10.03 / 10.53 | 11.67 / 12.46 | 11.66–12.85 / 11.77–12.57 |
+| Retained random seeks | 93.01 / 96.52 | 160.16 / 162.33 | 159.21–170.97 / 156.86–175.81 |
+
+Values are baseline / single stream. All 1,440 images and their PTS matched in the parity pass, with 660 sequential and 694 random lens decodes. AVIO bytes again fell by 50% and 49%. The latency ranges overlap here. The advantage on a Windows mount under WSL2 did not persist on guest storage. Keep independent readers unchanged and distinguish AVIO traffic from disk traffic in future experiments.
