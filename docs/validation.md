@@ -639,3 +639,9 @@ On the same Windows GPU and FFmpeg 9.1 SDK as [the gyro checks](#cross-platform-
 Selection includes skipping pictures. Opening, hashing, warmup and closing are outside both latency distributions. The decode columns deduct warmup. All 720 timed PTS pairs and 2,880 delivered image pairs matched. Neither method downloaded decoded pictures or decoded while rendering. Median process peaks ranged from 569 to 572 MiB for the original and 216 to 218 MiB for the LRV. These peaks include both passes.
 
 On this input continuous reading won at strides 1 and 5. At stride 15 on the LRV, seeking improved the mean but increased p95. At stride 30, seeking won on both metrics. Repeat with other starting offsets, GOPs and variable presentation clocks before deriving a scheduling rule. The fixed pass order can favor the second pass in a warm filesystem cache. These are analysis timings, separate from preview and export.
+
+## CUDA seam regression
+
+With `SISU360_TEST_CUDA=1`, `tests/test_seam.py` compares a losslessly encoded HEVC version of the [two-lens chart](#synthetic-lens-seams) on CUDA to the original uncompressed Y4M on CPU. Windows used libkvazaar and Debian used libx265. Each pass covers a 1080p distant line, nine target positions and two parallax controls, in both seam directions. Each CUDA render pair must use the same picture. The decoded count was 12 with zero decoded-frame downloads per interpolation mode.
+
+Bilinear and cubic luma passed on both systems with the RTX A1000 Laptop GPU. Every BGR16 channel differed by at most one source code (257 output levels). The 99th percentile was at most one output level for each comparison. These limits test the synthetic geometry and CPU/GPU agreement. Physical lens quality, occlusion handling and held-out moving subjects remain open.

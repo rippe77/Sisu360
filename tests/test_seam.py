@@ -1,5 +1,9 @@
 """Known synthetic geometry at both lens seams. No physical camera qualification."""
 
+import os
+import shutil
+import subprocess
+
 import numpy as np
 import pytest
 import sisu360 as s
@@ -38,7 +42,7 @@ def chart_coordinates(sign, fx, fy, cx, cy, roll, radial):
 
 
 @pytest.fixture(scope="module")
-def frames(tmp_path_factory):
+def chart(tmp_path_factory):
     path = tmp_path_factory.mktemp("seams") / "chart.y4m"
     sensors = [chart_coordinates(sign, *lens) for sign, lens in zip((1, -1), LENSES)]
     with path.open("wb") as file:
@@ -61,8 +65,17 @@ def frames(tmp_path_factory):
             images[index] = np.exp(-.5*((y - SLOPE*(side*x - shift))/8)**2)
             write(images)
 
+    return path
+
+
+def calibrated(path):
     front, rear = (calibration(*lens) for lens in LENSES)
-    append_camera(path, {54: "_".join(map(str, [2] + front + rear))}, side=SIZE)
+    return append_camera(path, {54: "_".join(map(str, [2] + front + rear))}, side=SIZE)
+
+
+@pytest.fixture(scope="module")
+def frames(chart):
+    path = calibrated(shutil.copyfile(chart, chart.with_name("calibrated.y4m")))
     with s.open(path, lens="bare", backend="cpu") as source:
         count = 1 + len(POSITIONS) + 2
         decoded = [source.next() for _ in range(count)]
@@ -135,3 +148,43 @@ def test_known_parallax(frames, mode):
         centers.append([centroid(weights(im)[:, 94:98]) for im in pair])
     disparity = (np.array(centers[1]) - centers[0]) / SLOPE
     np.testing.assert_allclose(disparity, 20, atol=.5, rtol=0)
+
+
+@pytest.fixture(scope="module")
+def hevc_chart(chart):
+    # NVDEC needs a compressed input. Keep the CPU oracle on the original Y4M.
+    encoders = subprocess.check_output(["ffmpeg", "-v", "error", "-encoders"])
+    if b"libx265 " in encoders:
+        codec = ["-c:v", "libx265", "-preset", "ultrafast", "-x265-params",
+                 "lossless=1:pools=2:bframes=0:log-level=error"]
+    elif b"libkvazaar " in encoders:
+        codec = ["-c:v", "libkvazaar", "-kvazaar-params",
+                 "preset=ultrafast,lossless=1,threads=2,gop=0"]
+    else:
+        pytest.skip("Synthetic CUDA seam check needs a lossless HEVC encoder")
+    path = chart.with_suffix(".mp4")
+    subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", chart, "-frames:v",
+                    str(len(POSITIONS) + 3), *codec, "-color_range", "pc", "-bsf:v",
+                    "hevc_metadata=video_full_range_flag=1", "-video_track_timescale", "25", path],
+                   check=True)
+    return calibrated(path)
+
+
+@pytest.mark.skipif(os.getenv("SISU360_TEST_CUDA") != "1", reason="optional NVDEC and CUDA")
+@pytest.mark.parametrize("mode", ["bilinear", "cubic"])
+def test_cuda_matches_chart(hevc_chart, frames, mode):
+    with s.open(hevc_chart, lens="bare", backend="cuda") as source:
+        for i, cpu_frame in enumerate(frames):
+            device_frame = source.next()
+            assert device_frame.pts == cpu_frame.pts
+            size = (1920, 1080) if i == 0 else (192, 112)
+            expected = render_pair(cpu_frame, mode, *size)
+            actual = render_pair(device_frame, mode, *size)
+            for image, reference in zip(actual, expected, strict=True):
+                # An 8-bit source code spans 257 levels in the 16-bit output.
+                assert image.min() > 0
+                error = np.abs(image.astype(np.int32) - reference)
+                assert error.max() <= 257
+                assert np.percentile(error, 99) <= 1
+        assert source.next() is None
+        assert source.decoded == len(frames) and source.downloads == 0
