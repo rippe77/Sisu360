@@ -96,8 +96,11 @@ workload. See the [execution plan](2026-12-31-sisu360.md), the
      accounted for about 90% of the 2160p CUDA draw.
    - [x] [Separate CUDA kernel and delivery time](../../validation.md#cuda-kernel-and-delivery-within-an-exposure).
      The kernel accounted for about 95% of 2160p exposure time.
-   - [ ] Test sharing corners between adjacent X4 CUDA cells. Keep the
-     interpolation order and compare exact output and kernel time.
+   - [x] [Share adjacent X4 CUDA corners](../../validation.md#shared-corners-in-single-sample-x4-projection)
+     in single-sample projection. Exact results hold and kernel time
+     improved by 1.3% at 2160p and 1.8% in the measured LRV preview.
+   - [ ] Profile per-pixel interpolation and lens sample reads within
+     the CUDA kernel before choosing the next optimization.
 4. [ ] **Fix isolated correctness issues with regressions.** Preserve a
    second lens failure even when the first reaches EOF. Keep exact PTS
    and the documented recovery contract. Make automatic decoder selection

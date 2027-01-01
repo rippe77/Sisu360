@@ -1994,6 +1994,32 @@ for Sisu360 CUDA and 2.74 s for the NVDEC fork. In two further exact
 were 3.26 s for Sisu360 and 2.76 s for the fork. Sisu360 spent 0.41 s
 in decode and 1.81 s in exposure on that path.
 
+### Shared corners in single-sample X4 projection
+
+The updated CUDA launch covers two horizontal cells per block and
+computes their six distinct corners. Each cell samples with its
+original four positions and the same interpolation order.
+
+Alternate the installed baseline and candidate wheels on the same
+two shots with the CUDA stage profiler. Use three 2160p pairs and two
+LRV pairs. The output matched the NVDEC fork in every trial.
+
+| Output | Baseline kernel median | Shared-corner kernel median |
+|---|---:|---:|
+| 2160p, 8 frames | 1.916 s | 1.892 s |
+| 960 × 540, 24 frames | 0.364 s | 0.357 s |
+
+End-to-end medians in the 2160p pairs were 3.20 s for the baseline
+and 3.19 s for the candidate. A separate comparison against the fork's
+pre-encoder trace matched RGB48 and BGR8 across all eight original
+pictures, all 24 preview pictures and six replay requests. Windows
+CUDA passed 12 CTests and 125 targeted installed-wheel checks with
+one optional skip, including partial tiles and both output depths.
+The installed CUDA CMake consumer passed with and without OpenCV.
+The changed CUDA translation units compiled on Linux with GCC 14.2
+and NVCC 13.1. The repeated timings and this revision's GPU runtime
+checks were on Windows.
+
 ### MAX reference sensor validation
 
 The reference path now requires the raw gyro and accelerometer channels

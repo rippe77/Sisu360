@@ -5,10 +5,10 @@
 
 namespace sisu360 {
 namespace {
-template <class Point>
+template <class Point, int CellsAcross = 1>
 __global__ void project_cells(const Job job, uint8_t* data, size_t pitch, unsigned* uncovered) {
-    __shared__ Point points[4];
-    const int left = blockIdx.x * grid::size, top = blockIdx.y * grid::size;
+    __shared__ Point points[CellsAcross][4];
+    const int left = blockIdx.x * (grid::size * CellsAcross), top = blockIdx.y * grid::size;
     const int x = left + threadIdx.x, y = top + threadIdx.y;
     if constexpr (std::is_same_v<Point, FacePoint>) {
         // Small MAX views evaluate every ray. This branch is uniform for the block.
@@ -18,11 +18,26 @@ __global__ void project_cells(const Job job, uint8_t* data, size_t pitch, unsign
             return;
         }
     }
-    if (!threadIdx.y && threadIdx.x < 4)
-        grid::corner(job, left, top, threadIdx.x, points);
+    if constexpr (CellsAcross == 2) {
+        // Two horizontal X4 cells share their middle two corners. Store each
+        // result in the original corner order used by the pixel sampler.
+        if (!threadIdx.y && threadIdx.x < 6) {
+            const int column = int(threadIdx.x) % 3;
+            const int row = int(threadIdx.x) / 3;
+            Point corner;
+            grid::locate(job, left + column * grid::size, top + row * grid::size, corner);
+            if (column < 2)
+                points[0][row * 2 + column] = corner;
+            if (column > 0)
+                points[1][row * 2 + column - 1] = corner;
+        }
+    } else if (!threadIdx.y && threadIdx.x < 4) {
+        grid::corner(job, left, top, threadIdx.x, points[0]);
+    }
     __syncthreads();
+    const auto* cell = points[threadIdx.x / grid::size];
     const bool missing = x < job.width && y < job.height &&
-                         !grid::draw(job, points, x, y, data + y * pitch + x * 3 * (job.bits / 8));
+                         !grid::draw(job, cell, x, y, data + y * pitch + x * 3 * (job.bits / 8));
     if (uncovered && __syncthreads_or(missing) && !threadIdx.x && !threadIdx.y)
         atomicExch(uncovered, 1u);
 }
@@ -63,11 +78,11 @@ __global__ void expose_cells(const Job* jobs, int count, grid::Pass pass, uint8_
 
 void launch_cells(Job job, const CellOptics* optics, uint8_t* pixels, size_t pitch,
                   unsigned* uncovered, CUstream stream) {
-    const dim3 block(grid::size, grid::size);
+    const dim3 block(optics ? 2 * grid::size : grid::size, grid::size);
     const dim3 blocks((job.width + block.x - 1) / block.x, (job.height + block.y - 1) / block.y);
     job.optics = optics;
     if (optics)
-        project_cells<grid::Corner><<<blocks, block, 0, stream>>>(job, pixels, pitch, uncovered);
+        project_cells<grid::Corner, 2><<<blocks, block, 0, stream>>>(job, pixels, pitch, uncovered);
     else
         project_cells<FacePoint><<<blocks, block, 0, stream>>>(job, pixels, pitch, uncovered);
 }

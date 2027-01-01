@@ -115,6 +115,12 @@ time, working set and latency at preview and native export sizes.
 Validate RGB48 and BGR8 before encoding and keep the reference's float
 accumulation order.
 
+The [paired test](validation.md#shared-corners-in-single-sample-x4-projection)
+confirmed a small kernel improvement with two horizontal cells per
+block. Profile the remaining per-pixel work, including the ordered
+interpolation and the luma and chroma reads. Test any reuse against
+the current corner-sharing path at both sizes.
+
 ## MP4 movie clock precision
 
 **Recorded 2027-01-01. Deferred.** A ten-frame 30 fps reference MP4
