@@ -91,6 +91,7 @@ MotionQuaternion align_up(Vec force) {
 // Each column of reach is the integral of a camera axis in that same frame.
 struct Bucket {
     Vec force{};
+    Mat to_body;
     std::array<Vec, 3> reach{};
     float trust = 0;
 };
@@ -121,14 +122,36 @@ void outer(Mat& sum, Vec a, Vec b) {
 
 constexpr size_t block_size = size_t(30 / bucket_s);
 
+constexpr size_t periodic_lag = size_t(2 / bucket_s);
+// Drop the last bucket, which may contain a partial interval.
+constexpr size_t periodic_samples = block_size - 1 - 2 * periodic_lag;
+
+bool accept_periodic(double (&normal)[3][4], const double (&sums)[3][4], double error,
+                     double energy) {
+    // Reject weak predictions and require the bias correction to explain
+    // at least 90% of the remaining error, including its regularization cost.
+    if (error <= 0 || error > .05 * energy)
+        return false;
+    const double variance = quiet_g * quiet_g + error / periodic_samples;
+    double trial[3][4];
+    for (int j = 0; j < 3; ++j) {
+        std::copy_n(sums[j], 4, trial[j]);
+        trial[j][j] += variance / (gyro_error_rad_s * gyro_error_rad_s);
+    }
+    const Vec bias = solve(trial);
+    if (bias.x * sums[0][3] + bias.y * sums[1][3] + bias.z * sums[2][3] < .9 * error)
+        return false;
+    for (int j = 0; j < 3; ++j)
+        for (int k = 0; k < 4; ++k)
+            normal[j][k] += sums[j][k] / variance;
+    return true;
+}
+
 // A sinusoid satisfies f(t-h) + f(t+h) = 2 cos(omega h) f(t). In an unknown
 // fixed frame a mixture of three such modes has a 3x3 matrix in place of
 // the scalar coefficient. Treat this as a testable local model of the force,
 // never as evidence of absolute heading.
 bool periodic_force(double (&normal)[3][4], std::span<const Bucket> block) {
-    constexpr size_t lag = size_t(2 / bucket_s);
-    // Drop the last bucket, which may contain a partial interval.
-    constexpr size_t n = block_size - 1 - 2 * lag;
     using Row = std::array<Vec, 4>;
     std::array<Row, block_size> rows;
     const auto& origin = block[block_size / 2].reach;
@@ -143,25 +166,26 @@ bool periodic_force(double (&normal)[3][4], std::span<const Bucket> block) {
     }
 
     Row mean{}, neighbors{};
-    for (size_t t = lag; t < lag + n; ++t)
+    for (size_t t = periodic_lag; t < periodic_lag + periodic_samples; ++t)
         for (int j = 0; j < 4; ++j) {
             mean[j] = mean[j] + rows[t][j];
-            neighbors[j] = neighbors[j] + rows[t - lag][j] + rows[t + lag][j];
+            neighbors[j] = neighbors[j] + rows[t - periodic_lag][j] + rows[t + periodic_lag][j];
         }
     // Fit an intercept per channel by centering the two sides separately.
-    const auto x = [&](size_t t, int j) { return rows[t][j] - mean[j] * (1.f / n); };
+    const auto x = [&](size_t t, int j) { return rows[t][j] - mean[j] * (1.f / periodic_samples); };
     const auto y = [&](size_t t, int j) {
-        return rows[t - lag][j] + rows[t + lag][j] - neighbors[j] * (1.f / n);
+        return rows[t - periodic_lag][j] + rows[t + periodic_lag][j] -
+               neighbors[j] * (1.f / periodic_samples);
     };
     Mat covariance{{}, {}, {}}, cross{{}, {}, {}};
-    for (size_t t = lag; t < lag + n; ++t) {
+    for (size_t t = periodic_lag; t < periodic_lag + periodic_samples; ++t) {
         outer(covariance, x(t, 3), x(t, 3));
         outer(cross, y(t, 3), x(t, 3));
     }
     const auto [a, b, c] = covariance;
     const float energy = a.x + b.y + c.z;
     const float det = a.dot(b.cross(c));
-    if (energy <= n * quiet_g * quiet_g || det <= 1e-6f * energy * energy * energy)
+    if (energy <= periodic_samples * quiet_g * quiet_g || det <= 1e-6f * energy * energy * energy)
         return false;
     const Mat inverse{b.cross(c) * (1 / det), c.cross(a) * (1 / det), a.cross(b) * (1 / det)};
     const Mat model = cross * inverse;
@@ -170,12 +194,12 @@ bool periodic_force(double (&normal)[3][4], std::span<const Bucket> block) {
     std::array<Mat, 3> absorbed;
     for (int j = 0; j < 3; ++j) {
         Mat terms{{}, {}, {}};
-        for (size_t t = lag; t < lag + n; ++t)
+        for (size_t t = periodic_lag; t < periodic_lag + periodic_samples; ++t)
             outer(terms, y(t, j) - model * x(t, j), x(t, 3));
         absorbed[j] = terms * inverse;
     }
     double sums[3][4]{}, error = 0;
-    for (size_t t = lag; t < lag + n; ++t) {
+    for (size_t t = periodic_lag; t < periodic_lag + periodic_samples; ++t) {
         Row residual;
         residual[3] = y(t, 3) - model * x(t, 3);
         error += residual[3].dot(residual[3]);
@@ -185,23 +209,85 @@ bool periodic_force(double (&normal)[3][4], std::span<const Bucket> block) {
             for (int k = 0; k < 4; ++k)
                 sums[j][k] += residual[j].dot(residual[k]);
     }
-    // Reject weak predictions and require the bias correction to explain
-    // at least 90% of the remaining error, including its regularization cost.
-    if (error <= 0 || error > .05 * energy)
-        return false;
-    const double variance = quiet_g * quiet_g + error / n;
-    double trial[3][4];
-    for (int j = 0; j < 3; ++j) {
-        std::copy_n(sums[j], 4, trial[j]);
-        trial[j][j] += variance / (gyro_error_rad_s * gyro_error_rad_s);
+    return accept_periodic(normal, sums, error, energy);
+}
+
+// In camera coordinates the predicted specific force is R^T g plus the
+// acceleration on each sensor axis. Estimate a local gravity vector along
+// with gyro bias. Otherwise a tilt error can look like periodic acceleration.
+bool periodic_body_force(double (&normal)[3][4], std::span<const Bucket> block) {
+    Vec sum{};
+    for (const auto& step : block) {
+        if (step.trust == 0)
+            return false;
+        sum = sum + step.force;
     }
-    const Vec bias = solve(trial);
-    if (bias.x * sums[0][3] + bias.y * sums[1][3] + bias.z * sums[2][3] < .9 * error)
+    if (sum.dot(sum) < .25f * block_size * block_size)
         return false;
+    const Vec gravity = sum.unit();
+    const auto& origin = block[block_size / 2].reach;
+    // Columns are local gravity, bias and the observed residual. Only
+    // gravity rotates relative to a force fixed in camera coordinates.
+    using Row = std::array<Vec, 7>;
+    std::array<Row, block_size> rows;
+    for (size_t t = 0; t < block_size - 1; ++t) {
+        const auto& step = block[t];
+        const Mat axes = step.to_body;
+        rows[t][0] = axes.a;
+        rows[t][1] = axes.b;
+        rows[t][2] = axes.c;
+        for (int j = 0; j < 3; ++j)
+            rows[t][j + 3] = axes * (step.reach[j] - origin[j]).cross(gravity);
+        rows[t][6] = axes * (step.force - gravity);
+    }
+    double sums[6][7]{};
+    double error = 0, energy = 0;
+    for (Vec unit : {Vec{1, 0, 0}, Vec{0, 1, 0}, Vec{0, 0, 1}}) {
+        const auto x = [&](size_t t, int j) { return double(unit.dot(rows[t][j])); };
+        const auto y = [&](size_t t, int j) {
+            return double(unit.dot(rows[t - periodic_lag][j] + rows[t + periodic_lag][j]));
+        };
+        double covariance = 0, square = 0;
+        for (size_t t = periodic_lag; t < periodic_lag + periodic_samples; ++t) {
+            covariance += x(t, 6) * y(t, 6);
+            square += x(t, 6) * x(t, 6);
+        }
+        if (square <= quiet_g * quiet_g * periodic_samples)
+            return false;
+        energy += square;
+        const double model = covariance / square;
+        double absorbed[6]{};
+        for (size_t t = periodic_lag; t < periodic_lag + periodic_samples; ++t) {
+            double residual[7];
+            for (int j = 0; j < 7; ++j)
+                residual[j] = y(t, j) - model * x(t, j);
+            error += residual[6] * residual[6];
+            for (int j = 0; j < 6; ++j) {
+                absorbed[j] += residual[j] * x(t, 6);
+                for (int k = 0; k < 7; ++k)
+                    sums[j][k] += residual[j] * residual[k];
+            }
+        }
+        // Eliminate changes explained by refitting this axis's frequency.
+        for (int j = 0; j < 6; ++j)
+            for (int k = 0; k < 6; ++k)
+                sums[j][k] -= absorbed[j] * absorbed[k] / square;
+    }
+    // Eliminate the three local gravity coordinates. Only the remaining
+    // bias constraints can contribute across independent blocks.
+    for (int j = 0; j < 3; ++j) {
+        const double pivot = sums[j][j];
+        if (!(pivot > 1e-6))
+            return false;
+        error -= sums[j][6] * sums[j][6] / pivot;
+        for (int k = j + 1; k < 6; ++k)
+            for (int l = j + 1; l < 7; ++l)
+                sums[k][l] -= sums[k][j] * sums[j][l] / pivot;
+    }
+    double bias[3][4];
     for (int j = 0; j < 3; ++j)
-        for (int k = 0; k < 4; ++k)
-            normal[j][k] += sums[j][k] / variance;
-    return true;
+        std::copy_n(sums[j + 3] + 3, 4, bias[j]);
+    return accept_periodic(normal, bias, error, energy);
 }
 
 void add_window(double (&normal)[3][4], std::span<const Bucket> steps, bool refine) {
@@ -239,15 +325,20 @@ void add_window(double (&normal)[3][4], std::span<const Bucket> steps, bool refi
         if (magnitude_error <= total * quiet_g * quiet_g) {
             noise2 = std::clamp(scatter / total, quiet_g * quiet_g, noise2);
         } else if (steps.size() >= 2 * block_size) {
-            double local[3][4]{};
-            int supported = 0;
-            for (size_t i = 0; i + block_size <= steps.size(); i += block_size)
-                supported += periodic_force(local, steps.subspan(i, block_size));
-            // One short or ambiguous interval cannot override the ordinary fit.
-            if (supported >= 2)
+            // Use one physical frame per window. Require two complete
+            // supporting blocks before applying either refinement.
+            for (auto fit : {periodic_force, periodic_body_force}) {
+                double local[3][4]{};
+                int supported = 0;
+                for (size_t i = 0; i + block_size <= steps.size(); i += block_size)
+                    supported += fit(local, steps.subspan(i, block_size));
+                if (supported < 2)
+                    continue;
                 for (int j = 0; j < 3; ++j)
                     for (int k = 0; k < 4; ++k)
                         normal[j][k] += local[j][k];
+                break;
+            }
         }
     }
     const Vec up = gravity.unit();
@@ -475,6 +566,8 @@ OrientationTrack::OrientationTrack(std::span<const MotionSample> samples, double
                 ++i;
             } while (i < samples.size() && samples[i].seconds - origin < end);
             const float scale = 1.f / float(i - first);
+            if (pass == 1)
+                bucket.to_body = keys_[(first + i) / 2].pose.matrix().inv();
             bucket.force = bucket.force * scale;
             rate = rate * scale;
             for (auto& axis : bucket.reach)

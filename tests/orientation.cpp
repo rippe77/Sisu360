@@ -133,13 +133,13 @@ void correlated_acceleration(int seconds, bool in_world, float bias) {
     // Smooth pans with sustained non-gravitational force and a small constant
     // sensor bias. Compute body rates from the analytic yaw, pitch and roll.
     std::vector<MotionSample> samples;
-    std::vector<Vec> truth;
+    std::vector<Mat> truth;
     for (int i = 0; i <= seconds * 200; ++i) {
         const float t = float(i * step);
         const float yaw = 1.65f * std::sin(.1f * t), pitch = .2f * std::sin(.7f * t);
         const float roll = .2f * std::sin(.4f * t);
         const Mat attitude = ry(yaw) * rx(pitch) * rz(roll);
-        truth.push_back(attitude.c);
+        truth.push_back(attitude);
         const Vec dy{0, .165f * std::cos(.1f * t), 0};
         const Vec dp{.14f * std::cos(.7f * t), 0, 0};
         const Vec dr{0, 0, .08f * std::cos(.4f * t)};
@@ -150,10 +150,13 @@ void correlated_acceleration(int seconds, bool in_world, float bias) {
     }
     const OrientationTrack track(samples, 0);
     for (size_t i = 0; i < samples.size(); i += 100) {
-        const Vec direction = track.camera_to_world(samples[i].seconds).c;
-        const Vec cross = direction.cross(truth[i]);
-        const float error = std::atan2(std::sqrt(cross.dot(cross)), direction.dot(truth[i]));
-        close(error / rad, 0, 3);
+        const auto rotation = track.camera_to_world(samples[i].seconds);
+        const auto angle = [](Vec actual, Vec expected) {
+            const Vec cross = actual.cross(expected);
+            return std::atan2(std::sqrt(cross.dot(cross)), actual.dot(expected)) / rad;
+        };
+        close(angle(rotation.c, truth[i].c), 0, 3);
+        close(angle(rotation * (truth[i].inv() * up), up), 0, 2);
     }
 }
 
@@ -194,6 +197,9 @@ int main() try {
     // Exercise the long, weakly observable case in both bias directions.
     correlated_acceleration(300, true, -.004f);
     correlated_acceleration(300, true, .004f);
+    correlated_acceleration(300, false, -.004f);
+    correlated_acceleration(300, false, .004f);
+    correlated_acceleration(300, false, 0);
     invalid_motion();
     std::cout << "synthetic orientation passed\n";
 } catch (const std::exception& e) {
