@@ -271,6 +271,61 @@ void fpv() {
     }
 }
 
+struct PoseVector {
+    int variant, hold;
+    double center, row;
+    Mat64 pose;
+    double heading;
+};
+
+constexpr PoseVector pose_vectors[] = {
+#include "reference/orientation_vectors.inc"
+};
+static_assert(std::size(pose_vectors) == 180);
+
+void fork_vectors() {
+    constexpr Hold holds[] = {Hold::world, Hold::camera_heading, Hold::fpv};
+    constexpr double readout = .016;
+    for (int variant = 0; variant < 2; ++variant) {
+        std::vector<ReferenceMotionSample> samples;
+        samples.reserve(4001);
+        for (int i = 0; i <= 4000; ++i) {
+            const bool moving = i >= 400;
+            const Vec64 rate = moving ? Vec64{(i % 251 - 125) / 400., (i % 371 - 185) / 500.,
+                                              (i % 193 - 96) / 370.}
+                                      : Vec64{};
+            const double tilt = moving ? (i % 503 - 251) / 1800. : 0.;
+            const double pulse = moving && variant == 1 ? (i % 59 - 29) / 110. : 0.;
+            samples.push_back({i / 200., rate + Vec64{.003, -.004, .002},
+                               {tilt + pulse, -1., tilt * .6 - pulse * .4}});
+        }
+        const ReferenceOrientation track(samples, .037);
+        for (const auto& test : pose_vectors) {
+            if (test.variant != variant)
+                continue;
+            const auto pose = track.pose_at64(test.center, test.row, readout, holds[test.hold]);
+            constexpr double tolerance = 1e-10;
+            const auto check_basis = [&](Vec64 actual, Vec64 expected) {
+                const auto error = actual - expected;
+                if (!(error.dot(error) <= tolerance * tolerance)) {
+                    std::cerr << "variant " << variant << ", hold " << test.hold << ", center "
+                              << test.center << ", row " << test.row
+                              << ", basis error " << std::sqrt(error.dot(error)) << '\n';
+                    throw std::runtime_error("fork pose vector differs");
+                }
+            };
+            check_basis(pose.a, test.pose.a);
+            check_basis(pose.b, test.pose.b);
+            check_basis(pose.c, test.pose.c);
+            if (holds[test.hold] == Hold::camera_heading) {
+                const double time = test.center + (test.row - .5) * readout;
+                within((track.held_heading(time) - test.heading) / degree,
+                       tolerance / degree, "fork held heading");
+            }
+        }
+    }
+}
+
 void camera_angles() {
     using namespace sisu360::reference;
     // Pinned double precision values trigger different face and grid choices
@@ -320,6 +375,7 @@ int main() try {
     max_gravity();
     max_follow();
     fpv();
+    fork_vectors();
     camera_angles();
     invalid();
     std::cout << "synthetic reference motion passed\n";

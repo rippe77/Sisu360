@@ -1,0 +1,61 @@
+// Synthetic sample strips and output harness for the pinned reframe360 fork.
+namespace reframe360
+
+priv fn golden_luma(column: u64, row: u64, lens: u64, frame: u64) -> u64 {
+    let sector = column / 120
+    let shift = if frame == 0 { [2u64, 7, 13, 4][sector] } else { [8u64, 2, 4, 10][sector] }
+    let r = row + 16 - (if lens == 0 { 0 } else { shift })
+    let pattern = (37 * r + 191 * column + 13 * r * r + 11 * (r * column % 75)) % 576
+    202 + pattern + (if lens == 0 { 0 } else { 24 - 17 * frame })
+}
+
+priv fn golden_seam_picture(mut bytes: [u8], side: u64, frame: u64) {
+    for lens in 0..2 {
+        for column in 0..side {
+            for row in 0..ROWS {
+                let y = golden_luma(column, row, lens, frame)
+                std.bytes.store_u16_le_slice(mut bytes, (row * side * 2 + lens * side + column) * 2, (y * 64).to_u16())
+            }
+        }
+        for pair in 0..side / 2 {
+            for row in 0..(ROWS + 1) / 2 {
+                let cb = 460 + pair % 17 + row % 5 + lens * (11 - 3 * frame)
+                let cr = 520 - pair % 13 + row % 7 - lens * (9 + 2 * frame)
+                let offset = side * side * 4 + (row * side * 2 + lens * side + pair * 2) * 2
+                std.bytes.store_u16_le_slice(mut bytes, offset, (cb * 64).to_u16())
+                std.bytes.store_u16_le_slice(mut bytes, offset + 2, (cr * 64).to_u16())
+            }
+        }
+    }
+}
+
+test "sisu360 golden seam" {
+    provide { std.sys.SystemStdio } {
+        let side = STEPS * COLUMNS
+        let spots: Vec<[f32; 4]> = []
+        for column in 0..side {
+            for row in 0..ROWS {
+                spots.push([column.to_f32(), row.to_f32(), column.to_f32(), row.to_f32()])
+            }
+        }
+        let seam = Seam { spots, found: [] }
+        for frame in 0..2 {
+            let size = lens_pictures_bytes(side)
+            let bytes = std.bytes.Bytes.zeroed(size)
+            golden_seam_picture(mut bytes.slice_mut(0, size), side, frame)
+            let pictures = LensPictures { bytes: bytes.view_of(), lens_px: side }
+            let front = [pictures.nearest(0, spot[0], spot[1]) for spot in seam.spots]
+            let back = [pictures.nearest(1, spot[2], spot[3]) for spot in seam.spots]
+            let costs: Vec<f32> = []
+            for step in 0..STEPS {
+                for choice in 0..CHOICES { costs.push(mismatch(front, back, step, choice)) }
+            }
+            let choices = smoothest_round(costs)
+            seam.compare(pictures, 6.0)
+            for step in 0..STEPS {
+                let d = seam.found[step]
+                std.sys.Stdio.eprintln("SISU_SEAM,$frame,$step,${choices[step]},${d.apart},${d.colour.lane(0)},${d.colour.lane(1)},${d.colour.lane(2)}")
+            }
+        }
+    }
+}

@@ -194,6 +194,54 @@ void history() {
     }
     throw std::runtime_error("accepted a truncated sample strip");
 }
+
+struct SeamVector {
+    int frame, step, choice;
+    double apart;
+    Vec64 colour;
+};
+
+constexpr SeamVector seam_vectors[] = {
+#include "reference/seam_vectors.inc"
+};
+static_assert(std::size(seam_vectors) == 2 * steps);
+
+void fork_vectors() {
+    constexpr int shifts[][4] = {{2, 7, 13, 4}, {8, 2, 4, 10}};
+    Result previous{};
+    std::vector<Pair> samples(count);
+    for (int frame = 0; frame < 2; ++frame) {
+        for (int column = 0; column < steps * columns; ++column) {
+            for (int row = 0; row < rows; ++row) {
+                const auto lens_levels = [&](int lens) {
+                    const int r = row + 16 - lens * shifts[frame][column / (steps * columns / 4)];
+                    const int pattern = (37 * r + 191 * column + 13 * r * r +
+                                         11 * (r * column % 75)) % 576;
+                    const int y = 202 + pattern + lens * (24 - 17 * frame);
+                    const int cb = 460 + column / 2 % 17 + row / 2 % 5 + lens * (11 - 3 * frame);
+                    const int cr = 520 - column / 2 % 13 + row / 2 % 7 - lens * (9 + 2 * frame);
+                    return Levels{uint16_t(y * 64), uint16_t(cb * 64), uint16_t(cr * 64)};
+                };
+                samples[column * rows + row] = {lens_levels(0), lens_levels(1)};
+            }
+        }
+        previous = compare(samples, frame == 0 ? nullptr : &previous, 24.);
+        for (const auto& test : seam_vectors) {
+            if (test.frame != frame)
+                continue;
+            const auto& bin = previous.at(test.step);
+            if (bin.choice != test.choice) {
+                std::cerr << "frame " << frame << ", step " << test.step << ", expected choice "
+                          << test.choice << ", got " << bin.choice << '\n';
+                throw std::runtime_error("fork seam selection differs");
+            }
+            close(bin.apart, test.apart, 1e-8);
+            close(bin.colour.x, test.colour.x, .002);
+            close(bin.colour.y, test.colour.y, .002);
+            close(bin.colour.z, test.colour.z, .002);
+        }
+    }
+}
 } // namespace
 
 int main() try {
@@ -203,6 +251,7 @@ int main() try {
     sample_levels();
     path();
     history();
+    fork_vectors();
     std::cout << "synthetic seam matching passed\n";
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

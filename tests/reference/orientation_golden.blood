@@ -1,0 +1,49 @@
+// Synthetic inputs and output harness for the pinned reframe360 fork.
+namespace reframe360
+
+priv fn golden_recording(noisy: bool) -> Recording {
+    let motion: Vec<MotionSample> = Vec.with_capacity(4001)
+    for i in 0..4001 {
+        let moving = i >= 400
+        let turn = if moving {
+            Vec3 {
+                x: ((i % 251).to_f64() - 125.0) / 400.0
+                y: ((i % 371).to_f64() - 185.0) / 500.0
+                z: ((i % 193).to_f64() - 96.0) / 370.0
+            }
+        } else { ZERO }
+        let tilt = if moving { ((i % 503).to_f64() - 251.0) / 1800.0 } else { 0.0 }
+        let pulse = if noisy && moving { ((i % 59).to_f64() - 29.0) / 110.0 } else { 0.0 }
+        motion.push(MotionSample {
+            time: i.to_f64() / 200.0
+            turn_rate: turn.plus(Vec3 { x: 0.003, y: -0.004, z: 0.002 })
+            force: Vec3 { x: tilt + pulse, y: -1.0, z: tilt * 0.6 - pulse * 0.4 }
+        })
+    }
+    Recording {
+        camera: "synthetic", recorded_at: "", colour_mode: "", calibration: [[], []]
+        window_side: 1.0, cover_scale: 1.0, front_track: 0, readout_seconds: 0.016
+        motion, frame_times: [[0.037], [0.037]], frame_exposures: [[0.005], [0.005]]
+    }
+}
+
+test "sisu360 golden orientation" {
+    provide { std.sys.SystemStdio } {
+        let holds: [Hold; 3] = [.World, .CameraHeading, .Fpv]
+        for variant in 0..2 {
+            for h in 0..holds.len() {
+                let track = OrientationTrack.solve(golden_recording(variant == 1), holds[h], 1.2)
+                for centre in [-0.02f64, 0.037, 0.5905, 1.999, 2.001, 4.25, 8.127, 14.313, 19.997, 20.1] {
+                    for row in [0.0f64, 0.375, 1.0] {
+                        let time = centre + (row - 0.5) * 0.016
+                        let q = track.at(time).inverse()
+                        let x = q.apply(Vec3 { x: 1.0, y: 0.0, z: 0.0 })
+                        let y = q.apply(Vec3 { x: 0.0, y: 1.0, z: 0.0 })
+                        let z = q.apply(Vec3 { x: 0.0, y: 0.0, z: 1.0 })
+                        std.sys.Stdio.eprintln("SISU_POSE,$variant,$h,$centre,$row,${x.x},${x.y},${x.z},${y.x},${y.y},${y.z},${z.x},${z.y},${z.z},${track.held_heading(time)}")
+                    }
+                }
+            }
+        }
+    }
+}

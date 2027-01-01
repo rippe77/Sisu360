@@ -41,6 +41,10 @@ workload. See the [execution plan](2026-12-31-sisu360.md), the
    contraction controls on reference code with clang-cl and NVCC. Add
    threshold sweeps before replacing platform math functions or changing
    floating-point compiler flags.
+   - [x] Run fork-generated [orientation and seam vectors](../../../tests/reference/reframe360-9695556.md#regenerate-the-synthetic-golden-vectors)
+     in CTest. Compare 180 orientation rows and 240 seam bins, keeping
+     every discrete seam choice exact. The seam strips isolate matching
+     and history from camera geometry.
 2. [ ] **Reuse decoder progress.** Preserve the repeated-picture hold and
    adjacent-frame read already used by Shot. Reuse an exact held pair for
    repeated `seek_pts` requests and advance across bounded forward skips
