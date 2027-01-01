@@ -88,3 +88,35 @@ def test_shot_combines_selected_source_groups(tmp_path, strips, backend):
     request.stabilization = "camera_heading"
     with pytest.raises(ValueError, match="1.2 seconds"):
         s.open_shot(path, request)
+
+@pytest.mark.parametrize("backend", [
+    "cpu", pytest.param("cuda", marks=pytest.mark.skipif(
+        os.getenv("SISU360_TEST_CUDA") != "1", reason="optional NVDEC and CUDA")),
+])
+def test_preview_window_uses_full_shot_timeline(tmp_path, strips, backend):
+    path = moving_chart(tmp_path, strips, "tail")
+    request = spec(1.5, 180)
+    request.width, request.height = 1920, 1002
+    window = s.open_shot(path, request, backend=backend, preview=True, start_frame=1, end_frame=2)
+    assert window.frame_count == 1
+
+    request.width, request.height = 960, 500
+    full = s.open_shot(path, request, backend=backend)
+    assert full.frame_count == 3
+    inside = window.samples(0)
+    expected = full.samples(1)
+    assert len(inside) == len(expected) > 1
+    assert min(sample.view.yaw for sample in inside) < max(sample.view.yaw for sample in inside)
+    for a, b in zip(inside, expected):
+        assert a.source_frame == b.source_frame
+        assert a.view.yaw == b.view.yaw
+        assert (a.view.width, a.view.height) == (960, 500)
+    pixels = window.render(0)
+    assert pixels.shape == (500, 960, 3)
+    np.testing.assert_array_equal(pixels, full.render(1))
+    with pytest.raises(ValueError, match="output index"):
+        window.render(1)
+
+    for start, end in [(-1, None), (1, 1), (2, 1), (0, 0), (0, 4), (3, None)]:
+        with pytest.raises(ValueError, match="shot output range"):
+            s.open_shot(path, request, start_frame=start, end_frame=end)

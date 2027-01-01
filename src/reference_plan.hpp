@@ -12,14 +12,16 @@ class ShotPlan {
     // Yaw delta in degrees for the selected frame and a signed offset in
     // seconds from the middle of its front exposure. Required for camera_heading.
     using Heading = std::function<double(std::int64_t, double)>;
-    ShotPlan(const ShotSpec& spec, const Info& info, Heading heading = {});
+    ShotPlan(const ShotSpec& spec, const Info& info, Heading heading = {},
+             const ShotOptions& options = {});
+    int frame_count() const { return count_; }
     std::vector<ShotSample> samples(int output_index) const;
 
   private:
     Curve time_, yaw_, pitch_, roll_, fov_, shutter_;
     Heading heading_;
     View base_;
-    int duration_;
+    int duration_, start_, count_;
     double fps_;
     std::int64_t last_, first_;
     bool realtime_;

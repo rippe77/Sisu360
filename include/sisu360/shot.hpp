@@ -1,6 +1,7 @@
 #pragma once
 #include "sisu360/sisu360.hpp"
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -37,14 +38,19 @@ struct ShotAccess;
 }
 struct DeviceTarget;
 
-// Decoding options for a reference shot. X4 requires an explicit bare profile.
+// Playback options for a reference shot. X4 requires an explicit bare profile.
 struct ShotOptions {
     std::string backend = "cpu", lens = "auto";
     std::filesystem::path proxy;
+    // Scale the raster to the reference preview size. Select the input with proxy.
+    bool preview = false;
+    // Half-open range on the full shot timeline. Seam history starts at this range.
+    int start_frame = 0;
+    std::optional<int> end_frame = std::nullopt;
 };
 
 // A video-only shot with its own decoder and the reference seam history.
-// Serialize access to each instance. Output indices are relative to the shot.
+// Serialize access to each instance. Output index zero is the first frame of the range.
 class Shot {
     struct Impl;
     friend struct detail::ShotAccess;
@@ -57,6 +63,7 @@ class Shot {
     Shot(Shot&&) noexcept;
     ~Shot();
     const Info& info() const;
+    int frame_count() const;
     std::vector<ShotSample> samples(int output_index) const;
     Image render(int output_index);
     void render_into(int output_index, void* dst, std::size_t stride, std::size_t bytes);

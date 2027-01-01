@@ -375,7 +375,8 @@ Use the C++ `Shot` API from `<sisu360/shot.hpp>` or Python's
 Pass the original path and the matching `proxy` separately to render
 from an LRV. Use the original with `lens="auto"` for GoPro MAX.
 The shot owns its source, including the seam state. Its output indices
-run from zero through `spec.duration_frames - 1`. Render in sequence
+run from zero through `shot.frame_count - 1` in Python or
+`shot.frame_count() - 1` in C++. Render in sequence
 for playback or request an index directly. Seeking may replay selected
 source pictures to reconstruct the same seam corrections.
 
@@ -400,7 +401,18 @@ NumPy buffer. The CUDA header also exposes `render_shot_device` for a
 caller-owned device target. Use 1.2 s for camera-heading smoothing.
 The shot path implements nearest-frame time mapping and outputs BGR.
 Optical-flow interpolation, sound, grading and encoding remain separate.
-The call returns `None` and completes before the next statement. Supply
+
+For the fork's moving preview raster, pass `preview=True` to `open_shot`
+or set `ShotOptions::preview` in C++. When the longer side exceeds 960
+pixels, both dimensions are scaled, rounded down to even values and
+clamped to at least 16 pixels. Select the input independently with the
+`proxy` option. Pass `start_frame` and `end_frame` for a half-open range
+on the full shot timeline. The end defaults to `spec.duration_frames`.
+The first returned frame has output index zero. The shot evaluates keys
+and shutter on the full timeline, then uses the selected range to choose
+the lens decode resolution and start a fresh seam history.
+
+The in-place render calls return `None` and complete before the next statement. Supply
 a writable, owning, C-contiguous array of shape `(height, width, 3)` with
 native `numpy.uint8` or `numpy.uint16` matching the view. Slices and
 array-like objects are rejected to avoid accidental copies and aliases.

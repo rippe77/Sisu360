@@ -63,6 +63,12 @@ void clocks() {
     const ShotPlan locked(spec, info);
     for (int i = 0; i < 7; ++i)
         check(single(locked, i).source_frame == i, "real-time lock");
+    spec.width = 16;
+    spec.height = 1920;
+    const ShotPlan preview(spec, info, {}, {.preview = true, .start_frame = 4});
+    const auto cropped = single(preview);
+    check(preview.frame_count() == 3 && cropped.source_frame == 4, "preview uses full shot lock");
+    check(cropped.view.width == 16 && cropped.view.height == 960, "portrait preview minimum");
     spec.virtual_shutter_angle_deg = {{0, 360}};
     check(single(ShotPlan(spec, info), 4).source_frame == 5, "full shutter overrides lock");
     spec.virtual_shutter_angle_deg = {{0, 0}};

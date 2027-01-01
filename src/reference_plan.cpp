@@ -63,13 +63,18 @@ int sample_count(const View& first, const View& last, double passed) {
 }
 } // namespace
 
-ShotPlan::ShotPlan(const ShotSpec& spec, const Info& info, Heading heading)
+ShotPlan::ShotPlan(const ShotSpec& spec, const Info& info, Heading heading,
+                   const ShotOptions& options)
     : time_(spec.source_time_s, 0, Channel::time), yaw_(spec.yaw_deg, 0, Channel::angle),
       pitch_(spec.pitch_deg, 0), roll_(spec.roll_deg, 0, Channel::angle),
       fov_(spec.horizontal_fov_deg, 80), shutter_(spec.virtual_shutter_angle_deg, 180),
-      heading_(std::move(heading)), duration_(spec.duration_frames), fps_(info.fps) {
+      heading_(std::move(heading)), duration_(spec.duration_frames), start_(options.start_frame),
+      fps_(info.fps) {
     const auto rate = output_rate(spec, info);
     require(duration_ > 0 && !spec.source_time_s.empty(), "missing shot duration or source time");
+    const int end = options.end_frame.value_or(duration_);
+    require(start_ >= 0 && start_ < end && end <= duration_, "invalid shot output range");
+    count_ = end - start_;
     for (int side : {spec.width, spec.height})
         require(side >= 16 && side <= 7680 && side % 2 == 0, "invalid shot dimensions");
     require(spec.bits == 8 || spec.bits == 16, "invalid shot bit depth");
@@ -81,6 +86,15 @@ ShotPlan::ShotPlan(const ShotSpec& spec, const Info& info, Heading heading)
             "camera_heading requires a heading track and positive smoothing");
     base_.width = spec.width;
     base_.height = spec.height;
+    constexpr int preview_max_side = 960;
+    const int longest = std::max(spec.width, spec.height);
+    if (options.preview && longest > preview_max_side) {
+        const auto scale = [longest](int side) {
+            return std::max(16, side * preview_max_side / longest / 2 * 2);
+        };
+        base_.width = scale(spec.width);
+        base_.height = scale(spec.height);
+    }
     base_.bits = spec.bits;
     base_.projection = spec.projection;
     base_.stabilization = hold;
@@ -131,7 +145,8 @@ View ShotPlan::aim(double frame, std::int64_t source) const {
 }
 
 std::vector<ShotSample> ShotPlan::samples(int output_index) const {
-    require(output_index >= 0 && output_index < duration_, "invalid shot output index");
+    require(output_index >= 0 && output_index < count_, "invalid shot output index");
+    output_index += start_;
     const auto shown =
         realtime_ ? std::min(first_ + output_index, last_) : nearest(time_.at(output_index));
     const double open = std::clamp(shutter_.at(output_index), 0., 360.) / 360;

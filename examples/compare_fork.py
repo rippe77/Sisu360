@@ -248,7 +248,7 @@ def integer_fields(row, **expected):
                                          for k, value in expected.items())
 
 
-def check_export(args, data, source, destination, rate):
+def check_export(args, data, source, destination, rate, *, preview_start=None, shot_frames=None):
     """Check the fork's own selection before inspecting the encoded result."""
     facts = json_object(data, "invalid diagnostic JSON")
     require(same_file(source, facts.get("rendered_from")), "diagnostic rendered_from mismatch")
@@ -269,18 +269,21 @@ def check_export(args, data, source, destination, rate):
         return type(value) in (float, int) and abs(value - float(expected)) <= .005001
 
     duration = args.frames / rate
+    shot_frames = args.frames if shot_frames is None else shot_frames
     bounds = getattr(args, "source_bounds", None)
     if bounds is None:
         bounds = (args.start_frame / rate, (args.start_frame + args.frames - 1) / rate)
-    require(integer_fields(valid, duration_frames=args.frames)
-            and rounded(valid.get("duration_s"), duration)
+    require(integer_fields(valid, duration_frames=shot_frames)
+            and rounded(valid.get("duration_s"), shot_frames / rate)
             and rounded(valid.get("frames_per_second"), rate)
             and rounded(valid.get("source_start_s"), bounds[0])
             and rounded(valid.get("source_end_s"), bounds[1]),
             "diagnostic shot timing mismatch")
-    if args.proxy:
-        require(facts.get("is_preview") is True and facts.get("source_quality") == "proxy"
-                and integer_fields(facts, start_frame=0, end_frame=args.frames,
+    if args.proxy or preview_start is not None:
+        start = 0 if preview_start is None else preview_start
+        quality = "proxy" if args.proxy else "original"
+        require(facts.get("is_preview") is True and facts.get("source_quality") == quality
+                and integer_fields(facts, start_frame=start, end_frame=start + args.frames,
                                    width=args.width, height=args.height)
                 and rounded(facts.get("duration_s"), duration),
                 "diagnostic preview selection, dimensions or interval mismatch")

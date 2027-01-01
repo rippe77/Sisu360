@@ -413,7 +413,12 @@ struct Source::Impl {
     std::optional<reference::ShotPlan> shot;
     std::vector<int64_t> selected;
 
-    void prepare_shot(const ShotSpec& spec) {
+    struct ShotRequest {
+        const ShotSpec& spec;
+        const ShotOptions& options;
+    };
+
+    void prepare_shot(const ShotSpec& spec, const ShotOptions& options) {
         auto& info = m->info;
         require(spec.stabilization != "camera_heading" || spec.heading_smoothing_s == 1.2,
                 "reference shot heading smoothing must be 1.2 seconds");
@@ -427,11 +432,11 @@ struct Source::Impl {
                 change = track.held_heading(centre + offset) - track.held_heading(centre);
             }
             return change * 180 / pi64;
-        });
+        }, options);
 
         double finest = 0;
         View finest_view;
-        for (int out = 0; out < spec.duration_frames; ++out) {
+        for (int out = 0; out < shot->frame_count(); ++out) {
             int64_t previous = -1;
             for (const auto& sample : shot->samples(out)) {
                 if (sample.source_frame == previous)
@@ -475,7 +480,7 @@ struct Source::Impl {
     }
 
     Impl(const std::filesystem::path& path, const Options& opt, bool headers_only = false,
-         const ShotSpec* spec = nullptr) {
+         std::optional<ShotRequest> request = std::nullopt) {
         Info& i=m->info;
         const bool resident = opt.backend == "cuda";
         require(opt.backend=="cpu" || opt.backend=="auto" || opt.backend=="nvdec" || resident,"unknown backend");
@@ -565,7 +570,7 @@ struct Source::Impl {
             }
         }
         require(opt.layout=="auto" || opt.layout==i.layout,"layout mismatch");
-        if (spec && i.layout == "max_eac")
+        if (request && i.layout == "max_eac")
             i.seam = "fixed";
         if (i.seam == "reframe") {
             require(i.layout == "insta" && i.model == "Insta360 X4" && opt.lens == "bare",
@@ -672,8 +677,8 @@ struct Source::Impl {
             }
         }
         if (headers_only) return;
-        if (spec) {
-            prepare_shot(*spec);
+        if (request) {
+            prepare_shot(request->spec, request->options);
             divisor = i.reframe_divisor;
         }
         // The fork chooses its FFmpeg conversion graph from probed stream
@@ -891,7 +896,8 @@ struct Shot::Impl {
     }
 
     Impl(const std::filesystem::path& path, const ShotSpec& spec, const ShotOptions& setup)
-        : source(std::make_unique<Source::Impl>(path, options(setup), false, &spec)) {}
+        : source(std::make_unique<Source::Impl>(path, options(setup), false,
+                                                Source::Impl::ShotRequest{spec, setup})) {}
 
     void reset() {
         held.reset();
@@ -960,6 +966,8 @@ const Shot::Impl& Shot::state() const {
 }
 
 const Info& Shot::info() const { return state().source->m->info; }
+
+int Shot::frame_count() const { return state().source->shot->frame_count(); }
 
 std::vector<ShotSample> Shot::samples(int output_index) const {
     return state().source->shot->samples(output_index);

@@ -1650,3 +1650,43 @@ passed at `84ca8f8` with MSVC, clang-cl, GCC, Clang, sanitizer tests
 and Windows and Linux CUDA compilation. The hosted jobs used
 synthetic inputs. Local Windows and WSL2 runs supplied GPU runtime
 evidence.
+
+### Preview history across 164 source pictures
+
+Run a 164-frame stereographic preview from a matching 30000/1001 fps
+X4 LRV at 256 × 144. Start at source position 189.5 and advance by
+1.5 source frames per output. Use camera heading, yaw 169° to −90°,
+pitch −5° to 10°, FOV 95° to 130° and shutter 210° to 180°.
+
+Both Windows backends reproduced the 164 distinct source pictures and
+their timing, hashes and seam states. This spans the 128-entry seam
+cache and skips source pictures throughout. All 6,045,696 RGB48 and
+BGR8 pixels and 164 decoded ProRes pictures per backend matched the
+pinned fork. Three out-of-order results per backend matched the same
+linear output.
+
+### Clipped moving previews
+
+Use the half-open output range on the full shot timeline. The first
+selected frame starts a fresh seam at the preview lens resolution.
+For a source independently selected by Sisu360 and the fork, compare
+the ordered subviews, exact decoded planes, poses, seam updates,
+RGB48, BGR8 and all decoded ProRes frames.
+
+| Input | Output range | Requested → preview raster | Projection and playback | Views / exposure groups |
+|---|---|---|---|---:|
+| Bare X4 original, 30000/1001 fps | [5, 12) of 18 | 1920 × 1080 → 960 × 540 | Rectilinear, camera heading, 1× at source position 127.5 with smooth interior keys | 17 / 7 |
+| Matching X4 LRV, 30000/1001 fps | [5, 12) of 18 | 1920 × 1002 → 960 × 500 | Stereographic, camera heading, 1.5× at source position 189.5 with shutter 210° to 180° | 92 / 7 |
+| GoPro MAX original, 25 fps | [4, 9) of 14 | 840 × 1260 → 640 × 960 | Panini, world hold, 2.5× at source position 18.5 with shutter 210° to 180° | 34 / 12 |
+
+On Windows both the CPU and CUDA wheels matched all 19 preview pictures,
+totaling 10,060,800 pixels at each depth per backend. All decoded ProRes
+frames and nine out-of-order results per backend matched. The fork and
+Sisu360 independently selected half lens size for the X4 original and
+native lens size for the LRV. The preview fixture keeps the same original
+aim knots and source-time curve across and outside the requested interval.
+
+Use the local diagnostic runner `examples/compare_shot.py` with
+`--window START STOP` and the full `--frames` count. Add `--proxy`
+for a confirmed matching X4 LRV. Use `--preview` alone to exercise
+the preview raster across an entire shot.

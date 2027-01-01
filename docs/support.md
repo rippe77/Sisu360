@@ -50,6 +50,10 @@ Windows and WSL2 Linux matched the pre-encoder output at both bit depths.
 Windows also matched the decoded ProRes frames. The
 [fine still and analysis checks](validation.md#fine-stills-and-four-analysis-views)
 use the fork's contact sheet path on a separate set of output views.
+The [clipped moving previews](validation.md#clipped-moving-previews)
+verify preview sizing, fresh seam history and full-shot timing on
+selected X4 and MAX windows. The [longer LRV run](validation.md#preview-history-across-164-source-pictures)
+checks exact output and backward replay across more than 128 source pictures.
 The shot fallback uses nearest source pictures for rate conversion.
 Optical-flow interpolation, grading and sound are outside this evidence.
 

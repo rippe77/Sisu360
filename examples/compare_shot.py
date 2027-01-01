@@ -166,11 +166,18 @@ def compare_images(args, folder, shot, byte_shot, observe=None):
 def compare(args):
     require(2 <= args.frames <= 360 and 0 <= args.freeze < args.frames - 1
             and 16 <= args.width <= 7680 and 16 <= args.height <= 7680
-            and args.width % 2 == args.height % 2 == 0
-            and args.frames * args.width * args.height * 6 <= 512 * 1024**2,
-            "invalid shot dimensions or diagnostic budget")
-    require(not args.proxy or args.layout == "insta" and max(args.width, args.height) <= 960,
-            "shot-preview requires X4 and limits the longer side to 960 pixels")
+            and args.width % 2 == args.height % 2 == 0, "invalid shot dimensions or duration")
+    require(not args.proxy or args.layout == "insta", "proxy comparison requires X4")
+    window = getattr(args, "window", None)
+    preview = args.proxy or getattr(args, "preview", False) or window is not None
+    start, stop = window if window is not None else (0, args.frames)
+    require(0 <= start < stop <= args.frames, "invalid preview range")
+    longest = max(args.width, args.height)
+    width, height = args.width, args.height
+    if preview and longest > 960:
+        width = max(16, 2 * (width * 480 // longest))
+        height = max(16, 2 * (height * 480 // longest))
+    require((stop - start) * width * height * 6 <= 512 * 1024**2, "diagnostic budget exceeded")
     require(math.isfinite(args.start) and args.start >= 0
             and math.isfinite(args.advance) and args.advance >= 0,
             "invalid source time or advance")
@@ -186,9 +193,14 @@ def compare(args):
     source_rate = Fraction(info.den, info.num * info.motion_step_pts)
     rate = args.rate or source_rate
     spec, payload = shot_settings(args, original, source_rate, 16)
-    shot = s.open_shot(original, spec, backend=args.backend, lens=lens, proxy=proxy)
+    options = dict(backend=args.backend, lens=lens, proxy=proxy, preview=preview,
+                   start_frame=start, end_frame=stop)
+    shot = s.open_shot(original, spec, **options)
     spec.bits = 8
-    byte_shot = s.open_shot(original, spec, backend=args.backend, lens=lens, proxy=proxy)
+    byte_shot = s.open_shot(original, spec, **options)
+    render = SimpleNamespace(**vars(args))
+    render.frames, render.width, render.height = stop - start, width, height
+    require(shot.frame_count == render.frames, "Sisu360 preview frame count mismatch")
     with TemporaryDirectory() as root:
         dest = Path(root) / "export.mov"
         folder = Path(root) / "trace"
@@ -200,15 +212,20 @@ def compare(args):
         binary = shutil.which(video_tool(args, "ffmpeg"))
         require(binary, "cannot find FFmpeg")
         env["FFMPEG"] = str(Path(binary).absolute())
-        cmd = [args.diagnostic, "shot-preview" if args.proxy else "clip-export", "-",
+        cmd = [args.diagnostic, "shot-preview" if preview else "clip-export", "-",
                "--decoder", "software", "--color-grade", "none", "-o", str(dest)]
-        if not args.proxy:
+        if preview:
+            cmd += ["--start-frame", str(start), "--end-frame", str(stop)]
+            if not args.proxy:
+                cmd.append("--original")
+        else:
             cmd.append("--strip-metadata")
         run = subprocess.run(cmd, input=json.dumps(payload, allow_nan=False).encode(), env=env,
                              capture_output=True, timeout=600)
         require(run.returncode == 0 and dest.is_file(), "local diagnostic export failed")
-        args.allow_vfi_fallback = True
-        color = check_export(args, run.stdout, source, dest, rate)
+        render.allow_vfi_fallback = True
+        color = check_export(render, run.stdout, source, dest, rate, shot_frames=args.frames,
+                             preview_start=start if preview else None)
         if args.check_export:
             version = ffmpeg(env["FFMPEG"], "version", "-version").split()
             require(len(version) >= 3 and version[:2] == [b"ffmpeg", b"version"]
@@ -217,12 +234,12 @@ def compare(args):
             tags = {"Rec.709": ("bt709", "bt709"), "HLG": ("bt2020", "arib-std-b67"),
                     "I-Log": (None, None), "X3 LOG": (None, None)}.get(color)
             require(tags is not None, "unknown reference recording color")
-            tick = probe_output(args, dest, rate, tags=tags)
+            tick = probe_output(render, dest, rate, tags=tags)
             export = SimpleNamespace(tool=env["FFMPEG"], rate=rate, path=dest, tick=tick, tags=tags)
-            return compare_prores(args, folder, export,
-                                  lambda sink: compare_images(args, folder, shot, byte_shot, sink))
-        probe_output(args, dest, rate)
-        return compare_images(args, folder, shot, byte_shot)
+            return compare_prores(render, folder, export,
+                                  lambda sink: compare_images(render, folder, shot, byte_shot, sink))
+        probe_output(render, dest, rate)
+        return compare_images(render, folder, shot, byte_shot)
 
 
 def main():
@@ -230,7 +247,10 @@ def main():
     parser.add_argument("--diagnostic", required=True)
     parser.add_argument("--layout", choices=("insta", "max_eac"), default="insta")
     parser.add_argument("--backend", choices=("cpu", "cuda", "nvdec"), default="cpu")
-    parser.add_argument("--proxy", action="store_true")
+    parser.add_argument("--proxy", action="store_true", help="compare a preview from an X4 LRV")
+    parser.add_argument("--preview", action="store_true", help="compare the reference preview raster")
+    parser.add_argument("--window", type=int, nargs=2, metavar=("START", "STOP"),
+                        help="compare only this half-open preview range on the full shot timeline")
     parser.add_argument("--frames", type=int, default=5)
     parser.add_argument("--width", type=int, default=256)
     parser.add_argument("--height", type=int, default=144)
@@ -255,7 +275,7 @@ def main():
         report = compare(args)
         print(json.dumps(report, allow_nan=False))
         return int(bool(report["differing_rgb48"] or report["differing_bgr8"]
-                        or "export" in report and report["export"]["exact"] != args.frames))
+                        or "export" in report and report["export"]["exact"] != report["frames"]))
     except Mismatch as error:
         parser.error(str(error))
     except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.SubprocessError):

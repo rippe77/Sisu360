@@ -100,6 +100,7 @@ class PythonShot {
   public:
     explicit PythonShot(Shot value) : shot(std::move(value)) {}
     Info info() { return call(&Shot::info); }
+    int frame_count() { return call(&Shot::frame_count); }
     std::vector<ShotSample> samples(int index) { return call(&Shot::samples, index); }
 
     py::array render(int index) {
@@ -224,19 +225,23 @@ PYBIND11_MODULE(_sisu360,m) {
         .def_readonly("view", &ShotSample::view);
     py::class_<PythonShot>(m, "Shot")
         .def_property_readonly("info", &PythonShot::info)
+        .def_property_readonly("frame_count", &PythonShot::frame_count)
         .def("samples", &PythonShot::samples, "output_index"_a)
         .def("render", &PythonShot::render, "output_index"_a)
         .def("render_into", &PythonShot::render_into, "output_index"_a, "out"_a.noconvert())
         .def("_verify", &PythonShot::verify, "output_index"_a, "source_digests"_a);
     m.def("open_shot",
           [](std::filesystem::path path, ShotSpec spec, std::string backend, std::string lens,
-             std::filesystem::path proxy) {
+             std::filesystem::path proxy, bool preview, int start_frame,
+             std::optional<int> end_frame) {
               py::gil_scoped_release release;
-              return std::make_unique<PythonShot>(
-                  Shot(path, spec, {std::move(backend), std::move(lens), std::move(proxy)}));
+              ShotOptions options{std::move(backend), std::move(lens), std::move(proxy),
+                                  preview, start_frame, end_frame};
+              return std::make_unique<PythonShot>(Shot(path, spec, options));
           },
           "path"_a, "spec"_a, "backend"_a = "cpu", "lens"_a = "auto",
-          "proxy"_a = "");
+          "proxy"_a = "", py::kw_only(), "preview"_a = false, "start_frame"_a = 0,
+          "end_frame"_a = py::none());
     py::class_<Info>(m,"Info")
 #define FIELD(name) .def_readonly(#name,&Info::name)
         FIELD(layout) FIELD(model) FIELD(color) FIELD(calibration) FIELD(backend) FIELD(fallback)
