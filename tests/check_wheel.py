@@ -32,7 +32,30 @@ def check_pair(previous, candidate, install):
         install("rollback", previous)
 
 
-def probe(wheel=None):
+def probe_cuda(path):
+    """Compare the candidate's resident and downloaded NVDEC paths in this clean venv."""
+    import numpy as np
+    import sisu360 as s
+
+    view = s.View(160, 90)
+    with (s.open(path, layout="equirect", backend="nvdec") as host,
+          s.open(path, layout="equirect", backend="cuda") as gpu):
+        if host.info.backend != "nvdec" or gpu.info.backend != "cuda":
+            raise RuntimeError("Unexpected CUDA backend")
+        a, b = host.next(), gpu.next()
+        if a is None or b is None or a.pts != b.pts:
+            raise RuntimeError("CUDA picture or timestamp mismatch")
+        expected, actual = a.render(view), b.render(view)
+        if (expected.shape != (90, 160, 3) or actual.shape != expected.shape
+                or expected.dtype != np.uint8 or actual.dtype != np.uint8
+                or np.abs(expected.astype(np.int16) - actual).max() > 1):
+            raise RuntimeError("CUDA projection mismatch")
+        if host.decoded != 1 or gpu.decoded != 1 or host.downloads != 1 or gpu.downloads != 0:
+            raise RuntimeError("Unexpected CUDA decoder or transfer counts")
+    print("CUDA projection and transfer counts verified", flush=True)
+
+
+def probe(wheel=None, cuda_fixture=None):
     """Run in a new interpreter for every step so Windows can unload the extension."""
     for package in ("sisucutai", "reframe360", "cv2"):
         if importlib.util.find_spec(package) is not None:
@@ -56,9 +79,11 @@ def probe(wheel=None):
                 raise RuntimeError("Loaded Sisu360 outside the test environment")
             if path.read_bytes() != archive.read("sisu360/" + path.name):
                 raise RuntimeError("Loaded Sisu360 files differ from the selected wheel")
+    if cuda_fixture:
+        probe_cuda(cuda_fixture)
 
 
-def rehearse(work, numpy, candidate, previous):
+def rehearse(work, numpy, candidate, previous, cuda_fixture=None):
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("PIP_", "PYTHON", "SISU360_", "SISUCUTAI", "REFRAME360"))}
     env["PIP_CONFIG_FILE"] = os.devnull
@@ -80,7 +105,8 @@ def rehearse(work, numpy, candidate, previous):
         flag = "--upgrade" if step == "upgrade" else "--force-reinstall"
         pip("install", "--no-index", "--no-deps", flag, wheel)
         pip("check")
-        run(script, "--probe", wheel)
+        extra = [cuda_fixture] if wheel == candidate and cuda_fixture else []
+        run(script, "--probe", wheel, *extra)
         run(script.with_name("sphere.py"))
         print(step, "verified", flush=True)
 
@@ -105,6 +131,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--previous", type=Path, help="Local baseline Sisu360 wheel")
+    parser.add_argument("--cuda-fixture", type=Path,
+                        help="Also test the candidate on CTest's synthetic-360.mp4 with NVDEC and CUDA")
     parser.add_argument("--numpy", type=Path, required=True, help="Compatible local NumPy wheel")
     args = parser.parse_args()
     numpy = args.numpy.resolve()
@@ -112,8 +140,11 @@ def main():
         parser.error("--numpy requires a local NumPy wheel")
     candidate = args.candidate.resolve()
     version(candidate)
+    fixture = args.cuda_fixture.resolve() if args.cuda_fixture else None
+    if fixture and not fixture.is_file():
+        parser.error("--cuda-fixture requires a synthetic video file")
     with TemporaryDirectory() as root:
-        rehearse(Path(root), numpy, candidate, args.previous.resolve() if args.previous else None)
+        rehearse(Path(root), numpy, candidate, args.previous.resolve() if args.previous else None, fixture)
 
 
 if __name__ == "__main__":

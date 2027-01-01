@@ -645,3 +645,16 @@ On this input continuous reading won at strides 1 and 5. At stride 15 on the LRV
 With `SISU360_TEST_CUDA=1`, `tests/test_seam.py` compares a losslessly encoded HEVC version of the [two-lens chart](#synthetic-lens-seams) on CUDA to the original uncompressed Y4M on CPU. Windows used libkvazaar and Debian used libx265. Each pass covers a 1080p distant line, nine target positions and two parallax controls, in both seam directions. Each CUDA render pair must use the same picture. The decoded count was 12 with zero decoded-frame downloads per interpolation mode.
 
 Bilinear and cubic luma passed on both systems with the RTX A1000 Laptop GPU. Every BGR16 channel differed by at most one source code (257 output levels). The 99th percentile was at most one output level for each comparison. These limits test the synthetic geometry and CPU/GPU agreement. Physical lens quality, occlusion handling and held-out moving subjects remain open.
+
+## Offline CUDA wheel replacement on FFmpeg 9.1
+
+Build the CPU and CUDA variants from separate tracked exports of `b1424da` with CPython 3.13, the [updated SDKs](../README.md#build-and-install) and the same RTX A1000 Laptop GPU on Windows and Debian 13 under WSL2. Use NumPy 2.6.0 and the [offline rehearsal](../README.md#rehearse-a-wheel-update-offline) with the CPU wheel as baseline, CUDA wheel as candidate and `--cuda-fixture` pointing to CTest's synthetic H.264 sphere.
+
+| System | CPU wheel SHA256 | CUDA wheel SHA256 |
+|---|---|---|
+| Windows | `09148adf80c4b84fcd0fb18d531a001d856e6719b6116fcf988b28b44d249d55` | `c9bf95fc6e30d5ee0893d05ce8618185beafa28de89abdf7843a92678018f738` |
+| Debian | `0c5dbc1c3a03ef4fb2eba43f0c596f5a89b2c5fa90311adaf227f88dce9e3273` | `c88203ee0b6c9554b3ac1536eb0347b4f990ca7fd556b24ea83d136b7e1cd2bc` |
+
+Both systems passed CPU installation, replacement with CUDA, CPU rollback, removal, fresh CUDA installation and removal in disposable environments without OpenCV, SisuCutAI or reframe360. The two CUDA installations per system decoded the same PTS once on each backend. The two 160 × 90 BGR8 images agreed within one code. The NVDEC host path downloaded one input picture and the device path downloaded none. Each installation also passed the CPU sphere and the installed files matched their wheels. Both wheels were version 0.1.0. A real version upgrade and rollback with historical consumer projects remain open.
+
+As a negative control on Windows, supply the CPU wheel as a CUDA candidate with the CUDA wheel as the previous build. The candidate failed the device projection probe. The GPU-enabled baseline was reinstalled, its files and CPU sphere passed, and the script still returned failure.
