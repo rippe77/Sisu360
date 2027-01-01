@@ -120,7 +120,7 @@ PYBIND11_MODULE(_sisu360,m) {
         FIELD(den) FIELD(start_pts) FIELD(fps) FIELD(duration)
         FIELD(firmware) FIELD(mode) FIELD(calibration_id) FIELD(capabilities) FIELD(warnings)
         FIELD(primaries) FIELD(transfer) FIELD(matrix) FIELD(range) FIELD(source_bits)
-        FIELD(stream_probes);
+        FIELD(stream_probes) FIELD(motion_frames) FIELD(motion_step_pts);
 #undef FIELD
     py::class_<Frame>(m,"Frame")
         .def_property_readonly("pts",&Frame::pts)
@@ -151,10 +151,11 @@ PYBIND11_MODULE(_sisu360,m) {
              py::return_value_policy::reference_internal)
         .def("__exit__", [](PythonSource& s, py::args) { s.close(); });
     m.def("inspect",[](std::filesystem::path path, std::string layout, std::string backend,
-                       std::string lens, std::filesystem::path proxy) {
+                       std::string lens, std::filesystem::path proxy, bool motion) {
         py::gil_scoped_release release;
-        return sisu360::inspect(path, {layout, backend, lens, proxy});
-    }, "path"_a, "layout"_a="auto", "backend"_a="cpu", "lens"_a="auto", "proxy"_a="");
+        return sisu360::inspect(path, {layout, backend, lens, proxy, motion});
+    }, "path"_a, "layout"_a="auto", "backend"_a="cpu", "lens"_a="auto", "proxy"_a="",
+       "motion"_a=false);
     m.def("open",[](std::filesystem::path path,std::string layout,std::string backend,std::string lens,std::filesystem::path proxy, bool motion){
         py::gil_scoped_release release;
         return std::make_unique<PythonSource>(sisu360::open(path, {layout, backend, lens, proxy, motion}));

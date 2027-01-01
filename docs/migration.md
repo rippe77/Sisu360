@@ -4,6 +4,8 @@ Sisu360 0.1.0 is a development version. No release or renderer switch has been a
 
 The active development SDKs are FFmpeg 9.1 and OpenCV 5.1. Reconfigure from fresh build directories when changing SDKs. Rebuild the extension, C++ library and consumers. Keep the matching shared libraries available to each environment. Rolling back a binary also requires restoring its original runtime dependencies.
 
+The new `Info` fields `motion_frames` and `motion_step_pts` change the C++ structure layout. Recompile all callers even though the development version string is unchanged. Older Python wheels may lack both fields and the motion inspection argument.
+
 ## Before replacing a build
 
 1. Preserve the baseline wheel, matching NumPy wheel, FFmpeg libraries, consumer revision, configuration and catalogue. Use separate temporary environments and projects for trials. Never migrate an existing project in place during qualification.

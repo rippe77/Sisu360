@@ -42,6 +42,7 @@ class X4Motion {
   public:
     static X4Motion read(std::istream& file, const MotionInput&, const Info&, std::int64_t frames);
     bool shared_shutter() const { return shared_; }
+    std::int64_t ticks() const { return static_cast<std::int64_t>(ticks_); }
     double center(std::int64_t pts, int side) const;
     void pose_rows(std::int64_t pts, Mat (&rows)[2][17], Hold hold = Hold::world) const;
 

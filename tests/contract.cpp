@@ -78,6 +78,11 @@ int main(int argc, char** argv) try {
     write_sphere(argv[1]);
     sisu360::Options options;
     options.layout = "equirect";
+    const auto info = sisu360::inspect(argv[1], options);
+    if (info.imu || info.motion_frames || info.motion_step_pts || !info.backend.empty()) return 1;
+    options.motion = true;
+    expect_invalid([&] { (void)sisu360::inspect(argv[1], options); });
+    options.motion = false;
     auto source = sisu360::open(argv[1], options);
     auto frame = source.next();
     if (!frame || frame->pts() != 0 || source.decoded() != 1) return 1;

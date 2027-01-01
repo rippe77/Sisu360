@@ -19,8 +19,9 @@ HOLDS = ("camera", "world", "camera_heading", "fpv")
 def test_requires_motion_data(tmp_path):
     p = tmp_path / "sphere.y4m"
     sphere(p)
-    with pytest.raises(ValueError, match="motion"):
-        s.open(p, layout="equirect", motion=True)
+    for action in (s.inspect, s.open):
+        with pytest.raises(ValueError, match="motion"):
+            action(p, layout="equirect", motion=True)
 
 
 def native_video(tmp_path_factory, rate, timescale):
@@ -103,9 +104,14 @@ def trailer(change, *, fps24=False, covered=False, order=1):
 
 def check_holds(path, proxy=""):
     views = [s.View(96, 54, yaw=179, stabilization=k) for k in HOLDS]
+    checked = s.inspect(path, proxy=proxy, backend="cuda", lens="bare", motion=True)
+    assert checked.imu and not checked.backend and "world" not in checked.capabilities
     with s.open(path, proxy=proxy, lens="bare", motion=True) as source:
         assert source.info.imu and source.decoded == 0
         ticks = round(source.info.den / source.info.num / source.info.fps)
+        assert source.info.motion_step_pts == checked.motion_step_pts == ticks
+        assert source.info.motion_frames == checked.motion_frames > 0
+        assert checked.motion_frames * ticks * checked.num / checked.den == pytest.approx(checked.duration)
         frame = source.seek_pts(source.info.start_pts + ticks)
         assert frame.pts == source.info.start_pts + ticks
         count = source.decoded
@@ -128,8 +134,9 @@ def test_motion_records(tmp_path, video, change):
         warnings = check_holds(path)
         assert any("common shutter" in w for w in warnings) == (change == "one_table")
     else:
-        with pytest.raises(ValueError):
-            s.open(path, lens="bare", motion=True)
+        for action in (s.inspect, s.open):
+            with pytest.raises(ValueError):
+                action(path, lens="bare", motion=True)
 
 
 def test_reversed_order_does_not_grant_native_capabilities(tmp_path, video):

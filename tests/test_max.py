@@ -225,6 +225,10 @@ def test_local_max():
     info = s.inspect(path)
     assert info.layout == "max_eac" and info.model == "GoPro MAX"
     assert not info.capabilities
+    motion = s.inspect(path, backend="cuda", motion=True)
+    assert motion.imu and not motion.backend and not motion.capabilities
+    assert motion.motion_frames > 0 and motion.motion_step_pts > 0
+    end = motion.start_pts + motion.motion_frames * motion.motion_step_pts
     with s.open(path) as source:
         for t in (0, info.duration / 2, info.duration - 0.001):
             frame = source.seek(t)
@@ -235,6 +239,9 @@ def test_local_max():
             assert source.decoded == before
     with s.open(path, motion=True) as source:
         assert source.info.imu and not source.info.capabilities
+        assert motion.duration == source.info.duration
+        assert source.seek_pts(end - 1).pts == end - motion.motion_step_pts
+        assert source.seek_pts(end) is None
         assert source.seek(source.info.duration) is None
         for t in (0, source.info.duration / 2, source.info.duration - 0.001):
             frame = source.seek(t)
@@ -350,9 +357,14 @@ def moving_chart(root, strips, change):
 def test_max_attitude(tmp_path, strips):
     path = moving_chart(tmp_path, strips, "")
     world = s.View(1, 1, stabilization="world")
-    assert not s.inspect(path).imu
+    initial = s.inspect(path)
+    assert not initial.imu and initial.motion_frames == initial.motion_step_pts == 0
+    checked = s.inspect(path, backend="cuda", motion=True)
+    assert checked.imu and not checked.backend and not checked.capabilities
+    assert (checked.motion_frames, checked.motion_step_pts) == (6, 3600)
     with s.open(path, motion=True) as source:
         assert source.info.imu and source.decoded == 0
+        assert (source.info.motion_frames, source.info.motion_step_pts) == (6, 3600)
         for i, face in enumerate((1, 2, 4, 0, 5, 3)):
             frame = source.next()
             assert frame.pts == i * 3600 and source.decoded == 2 * (i + 1)
@@ -402,14 +414,20 @@ def test_invalid_motion(tmp_path, strips, change):
     path = moving_chart(tmp_path, strips, change)
     with s.open(path) as source:
         assert not source.info.imu
-    with pytest.raises(ValueError, match="MAX|GPMF"):
-        s.open(path, motion=True)
+    for action in (s.inspect, s.open):
+        with pytest.raises(ValueError, match="MAX|GPMF"):
+            action(path, motion=True)
 
 
 @pytest.mark.parametrize("change", ["tail", "tail-closed"])
 def test_unoriented_tail(tmp_path, strips, change):
     path = moving_chart(tmp_path, strips, change)
+    checked = s.inspect(path, motion=True)
+    assert (checked.motion_frames, checked.motion_step_pts) == (9, 3600)
+    assert checked.duration == pytest.approx(9 / 25) and not checked.capabilities
+    assert any("omitted" in msg for msg in checked.warnings)
     with s.open(path) as source:
+        assert source.info.motion_frames == source.info.motion_step_pts == 0
         assert source.info.duration == pytest.approx(10 / 25)
         assert source.seek_pts(9 * 3600).pts == 9 * 3600
     with s.open(path, motion=True) as source:

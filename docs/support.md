@@ -16,6 +16,12 @@ This [development evidence](validation.md) applies to observed configurations on
 
 Treat every combination absent from the table as untested. See the [migration guide](migration.md) before trying a new binary or changing a consumer environment.
 
+## Motion coverage
+
+Windows recheck with the FFmpeg 9.1 SDK on the same approved set. Full sensor inspection accepted all 88 bare X4 originals, 71 matching 30000/1001 proxies and 12 matching 24/1 proxies. All five mismatched proxies still failed. For the accepted inputs the reported count times the frame period agreed with the stream duration within 10 microseconds. The two known damaged tails remain excluded from complete picture claims.
+
+On all three MAX originals the independent FFprobe strip clocks matched the motion step and started at zero. Two had equal strip counts. One had a one-picture difference. All had one fewer oriented instant than the shorter video strip. The synthetic checks cover a full timeline, a one-picture omission and invalid sensor records. Keep ordinary camera-only inspection and playback independent of this optional scan.
+
 ## X4 evidence
 
 With `a0652f4` on Windows, the installed package opened the original motion track of 88 confirmed bare-lens X4 standard recordings. All used a common shutter table. Seven camera accessory indications disagreed with the physical profile (six at 24 fps). Use explicit `lens="bare"` only with independent confirmation. The flag discrepancy now produces a warning. Duplicate identity, timing, crop or calibration fields fail validation.

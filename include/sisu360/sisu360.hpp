@@ -32,6 +32,9 @@ struct Info {
     std::vector<std::string> capabilities, warnings;
     std::string primaries, transfer, matrix, range;
     int source_bits=0, stream_probes=0;
+    // Validated sensor coverage from start_pts, independent of picture integrity.
+    // Both are zero until motion is requested and its timeline passes validation.
+    int64_t motion_frames=0, motion_step_pts=0;
 };
 struct Image {
     int width, height, bits;
@@ -75,5 +78,6 @@ public:
 };
 Source open(const std::filesystem::path&, const Options& options={});
 // No Source decoder or GPU is started. FFmpeg may probe incomplete headers.
+// Options::motion additionally validates the full sensor timeline.
 Info inspect(const std::filesystem::path&, const Options& options={});
 }

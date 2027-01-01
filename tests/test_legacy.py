@@ -72,6 +72,8 @@ def test_x3_pair(primary):
     append(primary, trailer())
     video(paired(primary))
     check_inspection(s.inspect(primary), "unverified_12", 2)
+    with pytest.raises(ValueError, match="motion"):
+        s.inspect(primary, motion=True)
     with pytest.raises(ValueError):
         s.open(primary)
     with pytest.raises(ValueError):

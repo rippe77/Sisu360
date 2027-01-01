@@ -380,6 +380,7 @@ struct Source::Impl {
         if (insta(*m,path,opt)) {
             if (i.model == "Insta360 X3") {
                 require(headers_only, "X3 is inspection-only");
+                require(!opt.motion, "unverified motion profile");
                 inspect_legacy(i, path, opt, tracks[0]);
                 return;
             }
@@ -441,14 +442,15 @@ struct Source::Impl {
             i.mode = "stitched";
             i.capabilities.emplace_back("camera");
         } else if (i.layout == "max_eac") {
-            m->max_motion = validate_max(*tracks[0].format, *s, *tracks[1].stream,
-                                         opt.motion && !headers_only);
+            m->max_motion = validate_max(*tracks[0].format, *s, *tracks[1].stream, opt.motion);
             if (!headers_only)
                 check(av_seek_frame(tracks[0].format, s->index, i.start_pts, AVSEEK_FLAG_BACKWARD),
                       "rewind MAX strip");
             i.model = "GoPro MAX";
             if (m->max_motion) {
                 i.imu = true;
+                i.motion_frames = static_cast<int64_t>(m->max_motion->track.size());
+                i.motion_step_pts = m->max_motion->ticks;
                 i.warnings.emplace_back("Experimental MAX stabilization. Sensor alignment unverified.");
                 if (!m->max_motion->gyro_weighted)
                     i.warnings.emplace_back("No MAX gyro data. Gravity is weighted uniformly.");
@@ -487,7 +489,6 @@ struct Source::Impl {
             i.warnings.emplace_back(known ? "Experimental camera view. Only initial timing sampled."
                                           : "Unverified model, mode, rate, lens or layout.");
         }
-        if (headers_only) return;
         if (opt.motion && !m->max_motion) {
             require(x4_motion_profile, "unverified motion profile");
             if (i.tracks == 2) {
@@ -498,6 +499,8 @@ struct Source::Impl {
             }
             // Experimental lag from the reference renderer. X4 timing is not verified.
             m->motion = read_x4_motion(path, i, rate, s->nb_frames, .0005);
+            i.motion_frames = s->nb_frames;
+            i.motion_step_pts = m->motion->ticks();
             if (rate.matches(24, 1))
                 i.warnings.emplace_back("Experimental X4 24 fps motion. Timing and geometry unverified.");
             i.imu = true;
@@ -505,6 +508,7 @@ struct Source::Impl {
             if (m->motion->shared_shutter())
                 i.warnings.emplace_back("Experimental common shutter. No separate rear exposure table.");
         }
+        if (headers_only) return;
         AVBufferRef* device=nullptr;
         if (resident) {
 #ifdef SISU360_CUDA
