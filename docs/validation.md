@@ -3774,3 +3774,64 @@ display transform test](#native-x6-i-log-samples) still uses a sampled
 grid. These checks cover selected decoded planes and range conversion.
 Optical calibration, physical synchronization, projected shots and
 a real X5 I-Log recording remain open.
+
+## NVDEC plane copies and video clocks
+
+Run the [video trace](#cuda-and-video-api-trace) with `--timing` on
+the same two 3840 × 3840 NV12 tracks. The checker counts each mapped
+picture and each device-to-device copy of 14,745,600 and 7,372,800
+bytes. It rejects a partial set of planes and reports other sizes
+separately. This size test is specific to this input. The device
+copy is internal to the GPU. It does not send the picture across
+the host bus.
+
+In 36 output pictures with pre-roll, the regular Windows build mapped
+92 pictures and issued 184 such copies, totaling 2,034,892,800 bytes.
+Nsight Systems measured 28.17 ms in the direct run and 27.98 ms with
+prefetch, with no overlap between those copies and the measured
+projection kernels. A private build using
+[`AV_HWACCEL_FLAG_UNSAFE_OUTPUT`](improvement-candidates.md#direct-nvdec-surfaces)
+only for device-resident X4 shots eliminated all 184 operations.
+The tracked peak grew from 773,336,120 to 1,009,265,720 bytes on
+both routes. The trace measures a subset of graphics allocations.
+
+Two batches of five untraced pairs per route exported 300 pictures
+per run. All 20 files within each batch matched byte for byte. Route
+order alternated by round. Reversing the order of the two builds in
+the second batch reduced the apparent sequential gain from 2.13% in
+the first batch to 0.36% across both. System CPU ranged from 14.5%
+to 27.6%. One sequential run reached that peak and lost 3.00%.
+The paired gains compare rates within each pair before taking the median.
+
+| NVDEC → CUDA → OpenCV P5 | Normal median fps | Direct surfaces median fps | Median paired gain | Paired range |
+|---|---:|---:|---:|---:|
+| Sequential | 36.78 | 37.41 | +0.36% | −3.00 to +4.70% |
+| One picture ahead | 43.66 | 44.25 | +0.56% | −2.76 to +2.04% |
+
+Median NVENC activity with prefetch was 100% and 99.4%. The small
+and inconsistent gain there does not justify the finite surface pool
+and additional memory. No runtime switch was added.
+
+The optional NVML sampler now records SM and video clock readings in
+MHz. Missing counters remain unknown. Like utilization, the clock
+summary excludes start and stop samples. No clock or power policy
+was changed.
+
+A fresh three-round 1,350-picture run rotated the order of the
+[writer controls](#isolating-the-native-4k-writer). The full export
+matched the previous P5 file byte for byte. All replays also matched
+each other. These are medians of the per-run means for the whole
+process, including the first 30 pictures of staging for replay.
+
+| Control | Whole process fps | SM MHz | Video MHz | NVDEC | NVENC | System CPU range |
+|---|---:|---:|---:|---:|---:|---:|
+| Draw only | 65.13 | 1,659 | 1,460 | 41.0% | 0.0% | 19.7–20.9% |
+| Prefetched export | 48.26 | 1,624 | 1,432 | 30.4% | 99.5% | 16.3–21.1% |
+| Replay | 54.76 | 1,882 | 1,658 | 1.1% | 95.8% | 18.6–19.8% |
+
+After staging, the replay writer ran at 57.51 fps. The encoder was
+busy almost continuously on the full turn, where the observed video
+clock was about 14% lower than in the replay process. Both the video
+clock and the image sequence changed between controls. These readings
+support encoder saturation during delivery. They cannot isolate the
+effects of clocks, input complexity or conversion work.

@@ -155,6 +155,26 @@ def export_timing(db, frames):
         if count < frames or (name in ("status_api", "gather_api") and count != frames):
             raise ValueError(f"incomplete or ambiguous timing for {name}")
 
+    # The tagged X4 benchmark uses two square 3840-pixel NV12 tracks.
+    # Direct decoder surfaces have no copy. The normal FFmpeg path has
+    # one Y and one UV plane per mapping, including seek preroll.
+    luma = 3840 * 3840
+    sizes = {luma: 0, luma // 2: 0}
+    surfaces = groups["decoder_plane_copies"] = []
+    other = groups["other_device_copies"] = []
+    for size, start, end in db.execute("""
+        SELECT m.bytes, m.start, m.end FROM CUPTI_ACTIVITY_KIND_MEMCPY m
+        JOIN ENUM_CUDA_MEMCPY_OPER op ON op.id = m.copyKind
+        WHERE op.name = 'CUDA_MEMCPY_KIND_DTOD'
+    """):
+        if size in sizes:
+            sizes[size] += 1
+            surfaces.append((start, end))
+        else:
+            other.append((start, end))
+    if surfaces and any(count != len(groups["decoder_map"]) for count in sizes.values()):
+        raise ValueError("incomplete or ambiguous decoder plane copies")
+
     def overlap(a, b):
         return round((covered_ns(a) + covered_ns(b) - covered_ns(a + b)) / 1e6, 3)
 
@@ -163,6 +183,7 @@ def export_timing(db, frames):
               for name, group in sorted(groups.items())}
     report["status_api_during_kernels_ms"] = overlap(groups["status_api"], kernels)
     report["decoder_map_during_kernels_ms"] = overlap(groups["decoder_map"], kernels)
+    report["decoder_copies_during_kernels_ms"] = overlap(surfaces, kernels)
     return report
 
 

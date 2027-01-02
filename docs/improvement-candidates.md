@@ -384,3 +384,20 @@ as well as metadata and fail the clock audit if the record is absent.
 Keep color inspection independent of motion availability. Test a future
 affected original against the synthetic `missing_imu` case before
 attributing the issue to any firmware version or model.
+
+## Direct NVDEC surfaces
+
+The [device-copy trace](validation.md#nvdec-plane-copies-and-video-clocks)
+found a second pair of NV12 planes for every mapped X4 picture.
+[FFmpeg's NVDEC decoder](https://github.com/FFmpeg/FFmpeg/blob/n9.1/libavcodec/nvdec.c#L614-L615)
+can hand out mapped surfaces. The
+[public contract](https://github.com/FFmpeg/FFmpeg/blob/n9.1/libavcodec/avcodec.h#L1930-L1941)
+warns of a finite surface pool and possible decode failure if the user
+keeps too many frames. A private test limited this mode to resident X4
+shots, which cannot return their decoded pictures to the caller. It
+removed the copies but cost 225 MiB more traced device memory and
+gave a median paired gain of only 0.56% with prefetch. Keep normal
+decoder ownership. Before reconsidering, prove an upper bound on
+retained surfaces with B-frames, seeks, multiple shutter samples and
+cancellation. Test at low available memory and require a sustained
+gain without exposing the pool to caller-held frames.

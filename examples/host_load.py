@@ -17,6 +17,8 @@ class Sample:
     gpu: int | None
     decoder: tuple[int, int] | None = None
     encoder: tuple[int, int] | None = None
+    sm_mhz: int | None = None
+    video_mhz: int | None = None
 
 
 def cpu_seconds(times):
@@ -56,6 +58,13 @@ def summarize(samples):
         return dict(samples=len(available), mean_pct=sum(utilization) / len(available),
                     peak_pct=max(utilization), period_us_min=min(periods), period_us_max=max(periods))
 
+    def clock(values):
+        available = [value for value in values if value is not None]
+        if not available:
+            return None
+        return dict(samples=len(available), mean_mhz=sum(available) / len(available),
+                    min_mhz=min(available), max_mhz=max(available))
+
     return dict(samples=len(samples), elapsed_s=last.wall - first.wall,
                 process_cpu_s=last.process - first.process, system_cpu_pct=system,
                 outside_process_cpu_pct=outside,
@@ -65,7 +74,9 @@ def summarize(samples):
                 disk_write_bytes=delta(first.write, last.write),
                 gpu0_peak_pct=max((x.gpu for x in samples if x.gpu is not None), default=None),
                 gpu0_decoder=video_engine(x.decoder for x in samples[1:-1]),
-                gpu0_encoder=video_engine(x.encoder for x in samples[1:-1]))
+                gpu0_encoder=video_engine(x.encoder for x in samples[1:-1]),
+                gpu0_sm_clock=clock(x.sm_mhz for x in samples[1:-1]),
+                gpu0_video_clock=clock(x.video_mhz for x in samples[1:-1]))
 
 
 @contextmanager
@@ -96,10 +107,18 @@ def gpu_reader():
                     pass
                 return None
 
+            def clock(domain):
+                with suppress(AttributeError, nv.NVMLError):
+                    value = nv.nvmlDeviceGetClockInfo(device, getattr(nv, domain))
+                    if value > 0:
+                        return value
+                return None
+
             gpu = None
             with suppress(nv.NVMLError):
                 gpu = nv.nvmlDeviceGetUtilizationRates(device).gpu
-            return gpu, engine("nvmlDeviceGetDecoderUtilization"), engine("nvmlDeviceGetEncoderUtilization")
+            return (gpu, engine("nvmlDeviceGetDecoderUtilization"), engine("nvmlDeviceGetEncoderUtilization"),
+                    clock("NVML_CLOCK_SM"), clock("NVML_CLOCK_VIDEO"))
 
         yield read
     finally:

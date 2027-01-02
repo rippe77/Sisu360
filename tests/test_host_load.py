@@ -104,11 +104,27 @@ def test_gpu_counters_can_be_missing_independently(host, monkeypatch):
                           nvmlDeviceGetEncoderUtilization=lambda _: [55, 500000])
     monkeypatch.setitem(sys.modules, "pynvml", api)
     with host.gpu_reader() as read:
-        assert read() == (None, None, (55, 500000))
+        assert read() == (None, None, (55, 500000), None, None)
         api.nvmlDeviceGetDecoderUtilization = missing
         api.nvmlDeviceGetEncoderUtilization = lambda _: [101, 500000]
         api.nvmlDeviceGetUtilizationRates = lambda _: SimpleNamespace(gpu=9)
-        assert read() == (9, None, None)
+        api.NVML_CLOCK_SM = 1
+        api.NVML_CLOCK_VIDEO = 3
+        api.nvmlDeviceGetClockInfo = lambda device, domain: 1800 if domain == 1 else 0
+        assert read() == (9, None, None, 1800, None)
+        api.nvmlDeviceGetClockInfo = lambda device, domain: missing(device) if domain == 1 else 1610
+        assert read() == (9, None, None, None, 1610)
+
+
+def test_gpu_clock_samples_use_only_available_interior_readings(host):
+    def point(t, sm=None, video=None):
+        return host.Sample(t, 0, t, t, 1000, 0, 0, 50, sm_mhz=sm, video_mhz=video)
+
+    before, after = point(0, 100, 100), point(4, 200, 200)
+    assert host.summarize([before, after])["gpu0_sm_clock"] is None
+    data = host.summarize([before, point(1, 1500, 1300), point(2, 1700), point(3), after])
+    assert data["gpu0_sm_clock"] == dict(samples=2, mean_mhz=1600, min_mhz=1500, max_mhz=1700)
+    assert data["gpu0_video_clock"] == dict(samples=1, mean_mhz=1300, min_mhz=1300, max_mhz=1300)
 
 
 def test_load_is_optional(command):

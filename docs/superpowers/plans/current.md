@@ -330,6 +330,9 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] [Isolate 1,350 GPU draws and writer submissions](../../validation.md#isolating-the-native-4k-writer).
      Check the shared image prefix, exact clocks, repeated files and
      measured NVDEC and NVENC activity.
+   - [x] [Measure NVDEC plane copies and video clocks](../../validation.md#nvdec-plane-copies-and-video-clocks).
+     Compare the private direct-surface experiment with copied decoder
+     output. Keep ordinary FFmpeg ownership on both production routes.
    - [ ] Compare single- and multi-sample exposure costs on matched
      camera moves. Repeat the matched timings for four analysis views,
      fine stills and longer preview and export runs. Measure the now larger
