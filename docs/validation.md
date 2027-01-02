@@ -1787,6 +1787,16 @@ fixture when it was labeled 25 fps. The reference trace recorded
 correct rate. The Windows CUDA wheel passed 552 Python tests with
 12 skips and all 12 CTest checks.
 
+The full pixel-revision-14 matrix was repeated with one approved
+untagged bare X4 pair at each rate and one original MAX recording at
+30000/1001 fps. Windows CUDA reproduced the pinned fork in all 20
+rows. WSL2 Linux repeated all 20 rows on each of CPU and CUDA. Both
+backends matched the source-picture selections and 256 rasters at
+BGR8 and BGR16 combined, or 512 rasters across both backends. Three
+out-of-order replays per row also matched at each depth. The Linux
+test used the same recordings and local pre-encoder reference image
+digests as Windows. The source recordings and image digests stayed local.
+
 ### Consumer-generated camera curves and the installed CUDA API
 
 Run the existing adapter and frame-selection suites from an isolated
@@ -2415,6 +2425,27 @@ on the final sample. Compare actual numeric range and decoded planes
 alongside tags. The synthetic chart supplies its own NV12 values.
 Production render-to-NV12 conversion, in-process muxing and original
 audio extraction remain on the consumer delivery worklist.
+
+The explicit CMake target `native_mux` repeats the muxing check through
+libavformat and libavcodec with the same independent FFmpeg inspection.
+It assigns the rational H.264 clock and the known BT.709 fields,
+encodes the test PCM with ALAC, and interleaves audio and video on their
+media clocks. Reusing the NVENC test through
+`SISU360_TEST_NATIVE_MUX` checks the same ten packets and 16,016 samples.
+The native Windows proof on an approved X4 shot also preserved all
+16,016 original decoded audio samples per stereo channel. The test
+uses an elementary stream as input.
+
+The `native_gpu_export` test also drives the CUDA shot, OpenCV NVENC
+and libavformat in one process. It passes compressed packets from the
+encoder callback through a memory-backed reader and takes PCM supplied
+by the test. Windows and WSL2 Linux both reproduced the same ten
+1080p video timestamps and 16,016 decoded source samples per stereo
+channel on the approved bare X4 original. Independent inspection
+confirmed the BT.709 signaling and a mean absolute BGR error of 2.22
+codes on each platform. The final MP4 is the only file written by the
+native exporter. The checker uses a temporary PCM input to establish
+an independent audio control.
 
 OpenCV's BGR input leaves the color conversion to NVENC. A red RGB patch
 encoded as limited-range YUV 81/90/240 at 320 × 180 (BT.601) and

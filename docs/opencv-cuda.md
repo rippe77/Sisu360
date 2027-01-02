@@ -125,6 +125,35 @@ tools. It verifies all ten 30000/1001 fps pictures, the BT.709 tags and
 16,016 lossless samples of synthetic audio. See the [validation
 log](validation.md#fractional-rate-nvenc-muxing) for the controls.
 
+To repeat the same check using the native C++ FFmpeg muxer test, build
+the explicit `native_mux` target from a CMake build with testing enabled.
+Set `SISU360_TEST_NATIVE_MUX` to the built executable's path
+(`native_mux.exe` on Windows), alongside `SISU360_TEST_NVENC=1`, and
+rerun `python -m pytest -q tests/test_capture_nvenc.py`. The test uses
+low-latency H.264 and lossless 48 kHz audio as independent controls for
+the rational clock and color metadata.
+
+### In-memory native export proof
+
+Configure a separate Ninja build with CUDA and the optional test
+target. Point `OpenCV_DIR` at the CMake package of the NVENC-enabled
+OpenCV build above. Build from the MSVC developer shell or the Linux
+GCC and NVCC environment with its FFmpeg SDK on the library path.
+
+```sh
+cmake -S . -B build/native-export -G Ninja -DCMAKE_BUILD_TYPE=Release -DSISU360_CUDA=ON -DSISU360_OPENCV_NVENC_TEST=ON -DOpenCV_DIR="<CUDA OpenCV CMake directory>"
+cmake --build build/native-export --target native_gpu_export
+python tests/check_native_gpu_export.py
+```
+
+Set `SISU360_NATIVE_GPU_EXPORT` to the built executable's path
+(`native_gpu_export.exe` on Windows). Set `SISU360_ORIGINAL` to an
+approved bare X4 original at 30000/1001 fps with 48 kHz audio starting
+at zero. The test extracts the matching PCM and verifies the MP4.
+The test executable renders to a GpuMat and hands the encoded packets
+from OpenCV's callback to libavformat through an in-memory reader.
+The proof uses a ten-picture window with a 180° shutter at 1080p.
+
 The pinned OpenCV mux wrapper takes an integer frame rate. Establish
 timestamps on the exact rational clock and assign verified color metadata
 in the consumer's writer. Verify the encoder's conversion when giving it

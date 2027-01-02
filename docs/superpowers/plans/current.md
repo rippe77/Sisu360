@@ -68,6 +68,8 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] Deliver exact shot exposures to reusable CUDA OpenCV targets from
      Python. Verify color depth, pitched storage, shutter order and
      out-of-order access on Windows and WSL2.
+   - [x] Exercise native FFmpeg muxing with the OpenCV encoder callback
+     and one exact X4 shot. Verify color, timing and original PCM.
    - [ ] Qualify the consumer writer at exact fractional rates with the
      required color metadata and original audio. Compare the same export
      configuration with the pinned fork.
@@ -90,11 +92,13 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
   intermediates using measured compiler variation and keep the discrete
   controls exact. The [support table](../../support.md) records unqualified
   modes and input restrictions.
-- The [Windows matrix](../../validation.md#repeatable-shot-parity-matrix)
-  matched all 40 rows across CPU and CUDA. WSL2 passed independent preview
-  and delivery subsets. Record the remaining cross-platform rows before
-  qualifying the whole matrix. Validate I-Log as a separate reference
-  rendering configuration. Plan consumer adoption once Sisu360 is ready.
+- The [reference matrix](../../validation.md#repeatable-shot-parity-matrix)
+  matched all 40 Windows cases across CPU and CUDA. WSL2 Linux now
+  matches the full 40-case matrix for the approved X4 pairs and MAX
+  original at pixel revision 14. Finish sustained consumer use and
+  full-cut delivery separately. Keep stabilization improvements in
+  the candidate list until reference parity is established. Validate
+  I-Log as a separate reference rendering configuration.
 
 ## Reference and performance backlog
 

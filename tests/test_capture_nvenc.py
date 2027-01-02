@@ -98,16 +98,21 @@ def test_fractional_nvenc_stream_can_be_muxed_with_exact_video_and_audio_times(t
 
     # This fixture supplies limited-range BT.709 NV12 directly. Assign its
     # known color metadata and reconstruct the exact packet clock at muxing.
-    h264 = ("h264_metadata=tick_rate=60000/1001:fixed_frame_rate_flag=1:"
-            "colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0")
-    timing = f"setts=pts=N*{raw_duration}:dts=N*{raw_duration}:duration={raw_duration}"
     ffmpeg = ["ffmpeg", "-v", "error", "-nostdin"]
-    subprocess.run([
-        *ffmpeg, "-f", "h264", "-i", raw, "-f", "s16le", "-ar", str(sample_rate), "-ac", "1",
-        "-i", "pipe:0", "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "alac",
-        "-bsf:v", f"{h264},{timing}", "-video_track_timescale", str(rate.numerator),
-        "-movie_timescale", "240000", movie,
-    ], input=audio.tobytes(), check=True)
+    if native_mux := os.getenv("SISU360_TEST_NATIVE_MUX"):
+        pcm = tmp_path / "source.pcm"
+        pcm.write_bytes(audio.tobytes())
+        subprocess.run([native_mux, raw, pcm, movie, "1"], check=True)
+    else:
+        h264 = ("h264_metadata=tick_rate=60000/1001:fixed_frame_rate_flag=1:"
+                "colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0")
+        timing = f"setts=pts=N*{raw_duration}:dts=N*{raw_duration}:duration={raw_duration}"
+        subprocess.run([
+            *ffmpeg, "-f", "h264", "-i", raw, "-f", "s16le", "-ar", str(sample_rate), "-ac", "1",
+            "-i", "pipe:0", "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "alac",
+            "-bsf:v", f"{h264},{timing}", "-video_track_timescale", str(rate.numerator),
+            "-movie_timescale", "240000", movie,
+        ], input=audio.tobytes(), check=True)
     probe = json.loads(subprocess.check_output([*probe_args, movie]))
     video, sound = probe["streams"]
     assert Fraction(video["time_base"]) == 1 / Fraction(rate.numerator)
