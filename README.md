@@ -519,7 +519,9 @@ apply another I-Log LUT to a converted image.
 The [rendering tests](docs/validation.md#synthetic-i-log-rendering) use
 generated scenes. In a separate [X6 check](docs/validation.md#native-x6-i-log-samples),
 294,912 unprojected I-Log samples from three originals matched the fork
-bit for bit on CPU and CUDA. X5 I-Log and both cameras' optical and
+bit for bit on CPU and CUDA. The display fit differs from
+[Insta360's SDR tables](docs/validation.md#i-log-display-tables-and-the-reference-look).
+X5 I-Log and both cameras' optical and
 motion profiles still need verification. [X5 and X6 rendering](docs/support.md)
 remains disabled.
 

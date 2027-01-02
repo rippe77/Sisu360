@@ -414,6 +414,9 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      at three instants on both lenses of all five recordings. Keep
      [missing gyro records](../../improvement-candidates.md#missing-raw-gyro-records)
      separate from camera flags and display color.
+   - [x] [Compare the reference grade with the manufacturer's SDR tables](../../validation.md#i-log-display-tables-and-the-reference-look).
+     Check grid order and interpolation independently with FFmpeg on
+     both platforms. Keep camera-specific grading a separate decision.
    - [ ] Qualify X5 and X6 separately on native recordings with confirmed
      lens profiles, pairs of source and proxy tracks where available,
      original I-Log metadata and a standard-color control. Verify sensor

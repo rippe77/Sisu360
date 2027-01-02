@@ -4020,3 +4020,41 @@ multiply-add could affect a check. Compile the reference orientation
 test with the same contraction policy as the library and build the
 quaternion matrix inside the reference translation unit. The ordinary
 MSVC, GCC and Clang builds keep their portable CPU targets.
+
+## I-Log display tables and the reference look
+
+The Sisu360 option `color_grade="rec709"` reproduces the analytical
+fit in [the pinned fork](https://github.com/rippe77/reframe360/blob/969555648c4b95d203faa097dd96c83dc4bc9333/src/grade.blood).
+Use the [separate comparison](../tests/reference/ilog.md#compare-with-an-independent-display-table)
+with the SDR tables in Insta360's [X5 archive](https://wassets.insta360.com/common/056218ae92504c73965e6f40eb394d79/Insta360%20X5%20LUT.zip)
+and [X6 archive](https://wassets.insta360.com/common/8d7c0e7275dd49baa6a2295197f46744/X6_I-Log_LUTs.zip).
+These controls are `X5_I-Log_To_Rec.709_V1.0.cube` and
+`X6_I-Log_to_Rec709_BT1886_s65_v2.cube`. No manufacturer table is bundled
+with the library. Results below measure the absolute difference in each
+RGB component on a continuous 0–255 scale.
+
+| Camera | Input | RGB sites | Mean | p95 | p99 | Peak | Channels over 32 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| X5 | Unit cube nodes | 274,625 | 21.48 | 86.67 | 148.83 | 209.68 | 225,676 |
+| X5 | Neutral nodes | 65 | 26.22 | 55.37 | 56.32 | 56.36 | 81 |
+| X6 | Unit cube nodes | 274,625 | 65.18 | 230.59 | 242.82 | 248.09 | 333,249 |
+| X6 | Neutral nodes | 65 | 0.98 | 2.12 | 2.21 | 2.21 | 0 |
+| X6 | First 30000/1001 original | 98,304 | 3.12 | 10.58 | 16.79 | 58.41 | 51 |
+| X6 | Second 30000/1001 original | 98,304 | 2.26 | 12.11 | 19.50 | 32.56 | 1 |
+| X6 | 50 fps original | 98,304 | 1.76 | 7.93 | 12.29 | 165.75 | 108 |
+
+The full grid includes combinations far from typical camera colors.
+On the [three X6 originals](#native-x6-i-log-samples) 160 of 884,736
+channels (0.018%) differed by more than 32. These are unprojected
+samples from both lenses, including the edges. They do not measure
+visibility in a final image. The X5 table also differs along the neutral
+axis. There is no corresponding native X5 I-Log control yet.
+
+Windows and WSL2 Linux gave the same statistics. For each cube, compare
+all 274,625 nodes and 274,625 seed-42 uniform RGB triplets to FFmpeg 9.1
+using float GBR and trilinear interpolation. The peak normalized difference
+was below 2 × 10⁻⁹ for X5 and zero for X6. Replaying the Sisu360 table at
+the native sample sites reproduced every saved fork bit before measuring
+these separate display differences. Keep the fork as the compatibility
+target. A [camera-specific display grade](improvement-candidates.md#manufacturer-display-tables)
+would require a separate choice and validation.

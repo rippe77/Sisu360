@@ -6,7 +6,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -42,6 +44,17 @@ void verify(const std::vector<Vec>& bgr, const std::vector<Vec>& expected) {
 }
 
 int compare(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "cube") {
+        // Decimal output round-trips the binary32 entries without depending
+        // on the operating system's stdout text mode or struct padding.
+        const auto table = reference::ilog_table();
+        std::cout << std::setprecision(std::numeric_limits<float>::max_digits10);
+        for (int i = 0; i < reference::grade_count; ++i) {
+            const auto [b, g, r] = table[i].bgr;
+            std::cout << r << ' ' << g << ' ' << b << '\n';
+        }
+        return std::cout.flush() ? 0 : 1;
+    }
     constexpr std::streamoff limit = 4 << 20;
     const std::string_view mode = argc == 3 ? argv[1] : "";
     const std::string_view range = argc == 3 ? argv[2] : "";

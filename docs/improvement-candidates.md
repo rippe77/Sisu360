@@ -347,6 +347,18 @@ codes on saturated patches after software and NVDEC normalization, then
 compare the graded RGB48 before encoding. Do not infer the recording
 curve from the output appearance or the transfer flag alone.
 
+## Manufacturer display tables
+
+The [independent SDR controls](validation.md#i-log-display-tables-and-the-reference-look)
+show different neutral responses for the X5 table and occasional large
+color differences on X6 samples. These differences are shared with the
+fork. Keep the current grade stable. For a possible separate opt-in mode,
+test a user-supplied table for the exact camera and display target. Use
+native I-Log chart, skin tone and highlight footage with known optics.
+Check the full blend and moving exposure on both backends. Compare
+neutral ramps, saturated objects and clipped channels to the matching
+manufacturer workflow. Review representative views before adoption.
+
 ## CUDA storage across a moving shot
 
 The [36-picture NVENC trace](validation.md#cuda-and-video-api-trace)

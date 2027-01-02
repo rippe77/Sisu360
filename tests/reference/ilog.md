@@ -42,3 +42,34 @@ private. Use the same original, a local probe and
 `SISU360_ILOG_FORK`. Both newly decoded sample sets must match the
 retained inputs before the saved grades can be used. The C++ comparator
 still checks every output. A normal run retains no samples.
+
+## Compare with an independent display table
+
+Use a locally obtained, red-fastest 65³ SDR `.cube` in the unit RGB
+domain. Set `SISU360_ILOG_LUT` to that file and `SISU360_GRADE_PROBE`
+to the test executable built above. Compare each camera only to its
+own table. No table is distributed with Sisu360.
+
+```console
+python examples/compare_ilog_lut.py --verify-ffmpeg
+python examples/compare_ilog_lut.py --verify-ffmpeg --control <verified-control-directory>
+```
+
+The first command compares the 274,625 nodes and 65 neutral steps
+with the computed Sisu360 table. The optional FFmpeg 9.1 check uses
+`lut3d` with trilinear interpolation on the nodes and an equal number
+of reproducible random RGB triplets. It passes temporary float GBR
+planes to the filter and checks a maximum normalized error of 0.000001.
+Omit `--verify-ffmpeg` to use only the probe and NumPy.
+
+For the second command, supply one or more `--control` directories from
+the same camera's `--write-control` runs. The tool reads the saved
+limited-range P010 samples, reproduces the fork's RGB conversion and
+requires a bitwise match with the retained binary32 output before
+computing differences. All reported table differences are absolute
+per-channel errors scaled by 255, without 8-bit rounding. Percentiles
+use the empirical distribution. `channels_over_32` counts individual
+components strictly above 32. The FFmpeg filter check alone reports
+normalized error. The tool prints only aggregate statistics and does
+not change the renderer. Keep the LUTs, test samples and diagnostic
+files in private storage.
