@@ -5,6 +5,7 @@
 
 namespace sisu360::grid {
 inline constexpr int size = 8;
+inline constexpr int max_samples = 64;
 
 struct Corner {
     LensPoint lens[2];
@@ -12,6 +13,18 @@ struct Corner {
     Vec colour;
     bool extended[2];
 };
+
+inline constexpr int vertex_count(int extent) {
+    return (extent + size - 1) / size + 1;
+}
+
+inline int strip_rows(const Job& job, int count) {
+    // Two rows form one cell row even at the largest supported width.
+    constexpr int vertices = (16 * 1024 * 1024) / int(sizeof(Corner));
+    static_assert(2 * vertex_count(16384) * max_samples <= vertices);
+    const int limit = vertices / (vertex_count(job.width) * count);
+    return bounded(vertex_count(job.height), 2, limit);
+}
 
 // The reference mixes the two row matrices before applying the ray.
 // Both the vertical coordinate and the row fraction stay in double.
@@ -94,11 +107,12 @@ S360_HD inline bool covered(const Job& j, int x, int y) {
     return false;
 }
 
-S360_HD inline bool sample(const Job& j, const Corner* points, int x, int y, Vec& color) {
+S360_HD inline bool sample(const Job& j, const Corner* points, int x, int y, Vec& color,
+                           int stride = 2) {
     const auto& a = points[0];
     const auto& b = points[1];
-    const auto& c = points[2];
-    const auto& d = points[3];
+    const auto& c = points[stride];
+    const auto& d = points[stride + 1];
     const int dx = x % size;
     const float down = float(y % size) / size;
     const Vec shift = step(a.colour, b.colour, c.colour, d.colour, dx, down);

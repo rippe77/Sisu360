@@ -31,13 +31,14 @@ struct Region {
     }
 
     // The caller guarantees a complete 4 x 4 footprint inside the region.
-    S360_HD Vec interior(float x, float y) const {
+    template <class Read>
+    S360_HD static Vec filter(float x, float y, Read read) {
         const int i = int(x), j = int(y);
         const auto across = catmull_rom(x - i);
         const auto down = catmull_rom(y - j);
         auto column = [&](int k) {
-            return level(0, k, j - 1) * down.a + level(0, k, j) * down.b +
-                   level(0, k, j + 1) * down.c + level(0, k, j + 2) * down.d;
+            return read(0, k, j - 1) * down.a + read(0, k, j) * down.b +
+                   read(0, k, j + 1) * down.c + read(0, k, j + 2) * down.d;
         };
         const float luma = column(i - 1) * across.a + column(i) * across.b +
                            column(i + 1) * across.c + column(i + 2) * across.d;
@@ -45,13 +46,17 @@ struct Region {
         const int ix = int(u), iy = int(v);
         auto chroma = [&](int channel) {
             auto vertical = [&](int k) {
-                const float a = level(channel, k, iy);
-                return a + (level(channel, k, iy + 1) - a) * (v - iy);
+                const float a = read(channel, k, iy);
+                return a + (read(channel, k, iy + 1) - a) * (v - iy);
             };
             const float left = vertical(ix);
             return left + (vertical(ix + 1) - left) * (u - ix);
         };
         return {luma, chroma(1), chroma(2)};
+    }
+
+    S360_HD Vec interior(float x, float y) const {
+        return filter(x, y, [&](int channel, int i, int j) { return level(channel, i, j); });
     }
 
     // The MAX boundary path interpolates horizontally first, within one face.

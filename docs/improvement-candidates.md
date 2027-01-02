@@ -215,7 +215,7 @@ the full two-depth sweep as a real-input control.
 
 ## 4K multi-sample exposure
 
-**Recorded 2027-01-02. Open.** The [direct 4K export stage timings](validation.md#4k-render-and-encode-stage-timings)
+**Recorded 2027-01-02. Measured.** The [direct 4K export stage timings](validation.md#4k-render-and-encode-stage-timings)
 put most wall time inside the shot renderer. In a separate short CUDA
 trace, `expose_cells` accounted for 99.8% of kernel time. NVENC encoded
 ready GPU frames at about 68 fps with the same H.264 settings.
@@ -227,3 +227,10 @@ four corners and the shutter accumulations. Compare staged timings at
 1080p and 4K on the same fixtures, plus exact RGB48 and BGR8 images and
 the ordered shutter samples. Include pictures with one source instant
 and pictures that accumulate across two source instants.
+
+The [dense vertex grid and CPU scanline reuse](validation.md#exact-x4-grid-reuse-and-4k-delivery)
+improved both delivery sizes. Reprofile the new mix of projection,
+sampling, decode and synchronization before adding stream overlap or
+long-lived scratch buffers. Measure both latency and peak device memory.
+Keep the rolling shutter, calibrated projection and ordered accumulation
+as exact controls.

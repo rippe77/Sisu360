@@ -216,6 +216,35 @@ def test_cell_corner_coordinates_and_camera_aim(tmp_path):
                                atol=2e-14, rtol=0)
 
 
+@pytest.mark.parametrize("full", [False, True])
+def test_planar_byte_filter_matches_expanded_levels(tmp_path, full):
+    # Compare every pixel of partial cells, including the seam and both
+    # single-lens paths, against the general 10-bit sampling path.
+    y, x = np.indices((128, 256))
+    planes = [(x * 19 + y * 31 + 17) % 256, (x[::2, ::2] + y[::2, ::2] * 17) % 256,
+              (x[::2, ::2] * 43 + y[::2, ::2] + 77) % 256]
+    expanded = [p * 4 for p in planes]
+    if full:
+        expanded = [64 + (p * slope + bias) // 8192 for p, slope, bias in
+                    zip(expanded, (7015, 7175, 7175), (4064, 4228, 4228), strict=True)]
+
+    def picture(values, depth, range_name):
+        path = tmp_path / f"ramp-{depth}.y4m"
+        chroma, dtype = ("420mpeg2", "u1") if depth == 8 else ("420p10", "<u2")
+        header = f"YUV4MPEG2 W256 H128 F24:1 Ip A1:1 C{chroma} XCOLORRANGE={range_name}\nFRAME\n"
+        path.write_bytes(header.encode() + b"".join(p.astype(dtype).tobytes() for p in values))
+        with s.open(calibrated(path), lens="bare", seam="reframe") as source:
+            return source.next()
+
+    byte = picture(planes, 8, "FULL" if full else "LIMITED")
+    wide = picture(expanded, 10, "LIMITED")
+    for bits in (8, 16):
+        views = [s.View(269, 113, yaw=yaw, pitch=5, fov=125, bits=bits,
+                        interpolation="reframe") for yaw in (70, 89, 107)]
+        np.testing.assert_array_equal(byte.render(views[1]), wide.render(views[1]))
+        np.testing.assert_array_equal(byte.render_exposure(views), wide.render_exposure(views))
+
+
 def test_reference_p010_filter_and_channel_rounding(tmp_path):
     # At cell vertices the exact lens position is known independently.
     # Restrict the FOV to the front lens, outside the seam fade.
@@ -544,9 +573,10 @@ def test_cuda_overlap(tmp_path):
                 assert delta.max() <= (1 if expected.dtype == np.uint8 else 257)
                 assert np.percentile(delta, 99) <= 1
         assert host.seam_updates == device.seam_updates == 6
-        # A partial tile must join the other threads at each barrier.
-        for bits in (8, 16):
-            samples = [s.View(87, 19, yaw=60 + i, pitch=i/4, roll=-i/3, fov=50 + i,
+        # Partial cells at both depths. The larger grid also crosses the
+        # 16 MiB strip boundary while accumulating all 64 shutter samples.
+        for width, height, bits in ((87, 19, 8), (641, 571, 16)):
+            samples = [s.View(width, height, yaw=60 + i, pitch=i/4, roll=-i/3, fov=50 + i,
                               interpolation="reframe", bits=bits) for i in range(64)]
             np.testing.assert_array_equal(a.render_exposure(samples), b.render_exposure(samples))
         assert host.seam_updates == device.seam_updates == 6
@@ -558,7 +588,8 @@ def test_cuda_overlap(tmp_path):
         np.testing.assert_array_equal(images[0], b.render(profiled))
         assert stats["optics_bytes"] == 3840 and stats["optics_ms"] >= 0
         assert stats["lens_flag_bytes"] == 4
-        assert stats["workspace_peak_bytes"] == (161*91*3 + 7)//8*8 + 3840 + 4
+        corners = ((161 + 7)//8 + 1) * ((91 + 7)//8 + 1)
+        assert stats["workspace_peak_bytes"] == (161*91*3 + 7)//8*8 + 3840 + 4 + corners*48
         _, direct = b._profile_views([s.View(161, 91)])
         assert direct["optics_bytes"] == 0
         assert device.downloads == 0

@@ -2625,6 +2625,54 @@ combine lens projection and sampling, accumulation in linear light and
 the output conversion. This share describes CUDA kernels in the short
 trace. Use the untraced 120-picture runs for sustained throughput.
 
+#### Exact X4 grid reuse and 4K delivery
+
+On Windows with the same RTX A1000 Laptop GPU, Nsight Compute measured
+84.7% SM throughput, 0.85% DRAM throughput and 24.9% achieved occupancy
+in the old two-sample 4K exposure kernel. Each 8 × 8 tile used just four
+threads for the expensive rolling-shutter corner calculation. Sharing
+corners across two horizontal cells reduced exposure time from about
+115 to 64 ms. Four horizontal cells took about 67 ms. A separate dense
+vertex launch for each shutter sample lets all lanes project adjacent
+corners. A second launch samples the original lenses and accumulates
+in shutter order. Overlapping strips bound corner storage to 16 MiB per
+workspace. The CPU reuses the previous cell's right edge and advances
+single-lens attributes by one rounded addition per column. Planar
+8-bit input codes use precomputed exact limited-range levels.
+
+Compare to the pre-change pixel revision 16 build with the same tagged
+bare X4 original and six OpenMP threads. Alternate order over three pairs.
+Skip opening and picture zero. Report medians of run means in ms per
+picture. The complete draw includes decode, seam work and host output.
+Hash the returned bytes outside the timed interval. All digests matched.
+
+| Backend and host target | Pictures per run | Samples per picture | Exposure before → after | Complete draw before → after |
+|---|---:|---:|---:|---:|
+| CPU 1080p BGR16 | 12 | 1 | 58.84 → 31.11 | 65.31 → 52.47 |
+| CUDA 1080p BGR16 | 16 | 1 | 11.51 → 5.33 | 22.71 → 16.27 |
+| CPU 4K BGR8 | 8 | 2 | 417.54 → 198.93 | 424.04 → 205.16 |
+| CUDA 4K BGR8 | 16 | 2 | 114.57 → 16.52 | 125.61 → 27.25 |
+
+Aggregate CPU load ranged from 24–33% for CPU runs and 10–21% for CUDA.
+Use these short runs for attribution. For sustained delivery repeat the
+120-picture 4K direct GPU export above in three alternating pairs.
+Median wall time from process start through MP4 completion fell from
+15.249 to 3.672 s (7.87 to 32.68 fps, 4.15×), including the encoder and
+muxer. Audio preparation and verification ran outside this interval.
+The three new runs reached 31.34–33.99 fps with 13–18% aggregate CPU
+use across both versions. All six files had identical compressed H.264
+payloads, expected packet times and exact decoded stereo PCM. This is
+a comparison to the previous Sisu360 implementation on one shot.
+Consumer timeline delivery and other input formats need separate tests.
+
+On the separate Windows 120-picture UHD diagnostic, both CPU and CUDA
+matched the pinned reference for all 995,328,000 pixels at each depth
+(RGB48 and BGR8), 238 shutter samples, 120 X4 clock and seam checks,
+source digests and three reverse-order rerenders. WSL2 Linux repeated
+the frame 94 rounding regression on both backends and both depths.
+The synthetic checks exercise full- and limited-range planar input,
+partial edge cells and a 64-sample exposure crossing a grid strip.
+
 ## GPU shot output and original audio export proof
 
 `render_shot_cuda` exposes the existing CUDA shot renderer through the

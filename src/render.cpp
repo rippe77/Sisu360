@@ -8,6 +8,7 @@
 #include "grid.cuh"
 #include "reduction.cuh"
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <limits>
 #include <numbers>
@@ -235,6 +236,128 @@ PreparedView::PreparedView(const FrameData& data, const View& v, bool uncorrecte
     }
 }
 
+// The reference advances each attribute by one rounded addition per
+// column. On the CPU each scanline can keep that value between pixels.
+template <class T> struct Scanline {
+    T value, delta;
+
+    Scanline(T a, T b, T c, T d, float down)
+        : value(grid::mix(a, c, down)),
+          delta((grid::mix(b, d, down) - value) * (1.f / grid::size)) {}
+
+    T next() {
+        const auto current = value;
+        value = value + delta;
+        return current;
+    }
+};
+
+// A projected sample reads 16 luma and eight chroma codes. Expand the
+// 256 possible input values once for planar 8-bit software decoding.
+struct PlaneLevels {
+    std::array<float, 256> luma{}, chroma{};
+
+    constexpr explicit PlaneLevels(bool full) {
+        for (int i = 0; i < 256; ++i) {
+            luma[i] = float(limited10(i * 4, full, false) * 64);
+            chroma[i] = float(limited10(i * 4, full, true) * 64);
+        }
+    }
+};
+
+Vec sample_region(reference::Region region, float u, float v) {
+    const auto& s = region.s;
+    if (s.depth != 8 || s.packed)
+        return region.interior(u, v);
+    static constexpr PlaneLevels full(true), limited(false);
+    const auto& levels = s.full ? full : limited;
+    return reference::Region::filter(u, v, [&](int channel, int x, int y) {
+        const auto* row = s.planes[channel] + std::ptrdiff_t(y) * s.pitch[channel];
+        const int col = x + (channel ? region.offset / 2 : region.offset);
+        return (channel ? levels.chroma : levels.luma)[row[col]];
+    });
+}
+
+int single_lens(const grid::Corner* points) {
+    const int k = points[0].weight[0] == 1 ? 0 : 1;
+    for (int i = 0; i < 4; ++i) {
+        const auto& p = points[i];
+        if (p.weight[k] != 1 || p.weight[1 - k] != 0 || !p.lens[k].visible || p.extended[k])
+            return -1;
+    }
+    return k;
+}
+
+template <class Write>
+bool draw_single_lens(const Job& job, const grid::Corner* points, int k, int left, int top,
+                      int columns, int rows, Write write) {
+    const auto& s = job.surface[k];
+    const reference::Region region{s, s.width == s.height ? 0 : k * s.height};
+    const auto& a = points[0].lens[k];
+    const auto& b = points[1].lens[k];
+    const auto& c = points[2].lens[k];
+    const auto& d = points[3].lens[k];
+    const float edge = float(s.height - 8);
+    for (int dy = 0; dy < rows; ++dy) {
+        const float down = float(dy) / grid::size;
+        Scanline u(a.u, b.u, c.u, d.u, down);
+        Scanline v(a.v, b.v, c.v, d.v, down);
+        Scanline shift(points[0].colour, points[1].colour, points[2].colour,
+                       points[3].colour, down);
+        for (int dx = 0; dx < columns; ++dx) {
+            const float x = u.next(), y = v.next();
+            const Vec correction = shift.next();
+            Vec colour;
+            if (inside_lens(x, y, s.height)) {
+                const auto pixel = sample_region(region, bounded(x, 2.f, edge),
+                                                bounded(y, 2.f, edge));
+                colour = reference::to_bgr(pixel + (k ? correction * -1.f : correction));
+            } else if (!grid::sample(job, points, left + dx, top + dy, colour)) {
+                return false;
+            }
+            write(dx, dy, colour);
+        }
+    }
+    return true;
+}
+
+// A worker walks one strip left to right. Adjacent cells share two
+// corners, including the full-precision rolling shutter calculation.
+template <class Point> struct Cell {
+    Point points[4]{};
+
+    void advance(const Job& job, int left, int top) {
+        if (job.small)
+            return;
+        if (left == 0) {
+            grid::corner(job, left, top, 0, points);
+            grid::corner(job, left, top, 2, points);
+        } else {
+            points[0] = points[1];
+            points[2] = points[3];
+        }
+        grid::corner(job, left, top, 1, points);
+        grid::corner(job, left, top, 3, points);
+    }
+
+    template <class Write>
+    bool draw(const Job& job, int left, int top, int columns, int rows, Write write) const {
+        if constexpr (std::is_same_v<Point, grid::Corner>) {
+            const int k = single_lens(points);
+            if (k >= 0)
+                return draw_single_lens(job, points, k, left, top, columns, rows, write);
+        }
+        for (int dy = 0; dy < rows; ++dy)
+            for (int dx = 0; dx < columns; ++dx) {
+                Vec colour;
+                if (!grid::sample(job, points, left + dx, top + dy, colour))
+                    return false;
+                write(dx, dy, colour);
+            }
+        return true;
+    }
+};
+
 template <class Point>
 void render_cells(const Job& j, void* dst, size_t stride) {
     int uncovered = 0;
@@ -242,17 +365,16 @@ void render_cells(const Job& j, void* dst, size_t stride) {
 #pragma omp parallel for schedule(static) reduction(| : uncovered) if (j.width * j.height >= 64000)
 #endif
     for (int top = 0; top < j.height; top += grid::size) {
+        Cell<Point> cell;
         for (int left = 0; left < j.width; left += grid::size) {
-            Point points[4];
-            for (int i = 0; i < 4; ++i)
-                grid::corner(j, left, top, i, points);
-            for (int y = top; y < std::min(top + grid::size, j.height); ++y) {
-                auto* row = static_cast<uint8_t*>(dst) + stride * y;
-                for (int x = left; x < std::min(left + grid::size, j.width); ++x) {
-                    if (!grid::draw(j, points, x, y, row + x * 3 * (j.bits / 8)))
-                        uncovered = 1;
-                }
-            }
+            cell.advance(j, left, top);
+            const int rows = std::min(j.height - top, grid::size);
+            const int columns = std::min(j.width - left, grid::size);
+            if (!cell.draw(j, left, top, columns, rows, [&](int dx, int dy, Vec colour) {
+                    auto* row = static_cast<uint8_t*>(dst) + stride * (top + dy);
+                    store_color(j, colour, row + (left + dx) * 3 * (j.bits / 8));
+                }))
+                uncovered = 1;
         }
     }
     require(!uncovered, "uncovered ray in lens projection");
@@ -268,6 +390,7 @@ void expose_cpu(std::span<const Job> jobs, grid::Pass pass, void* dst, size_t pi
 #endif
     for (int top = 0; top < first.height; top += size) {
         const int rows = std::min(first.height - top, size);
+        Cell<Point> cells[grid::max_samples];
         for (int left = 0; left < first.width; left += size) {
             const int columns = std::min(first.width - left, size);
             grid::Light tile[size][size]{};
@@ -275,20 +398,13 @@ void expose_cpu(std::span<const Job> jobs, grid::Pass pass, void* dst, size_t pi
                 for (int dy = 0; dy < rows; ++dy)
                     for (int dx = 0; dx < columns; ++dx)
                         tile[dy][dx] = pass.start((top + dy) * first.width + left + dx);
-            for (const auto& job : jobs) {
-                Point points[4];
-                if (!job.small)
-                    for (int i = 0; i < 4; ++i)
-                        grid::corner(job, left, top, i, points);
-                for (int dy = 0; dy < rows; ++dy) {
-                    for (int dx = 0; dx < columns; ++dx) {
-                        Vec colour;
-                        if (grid::sample(job, points, left + dx, top + dy, colour))
-                            tile[dy][dx].add(colour);
-                        else
-                            uncovered = 1;
-                    }
-                }
+            for (size_t i = 0; i < jobs.size(); ++i) {
+                const auto& job = jobs[i];
+                cells[i].advance(job, left, top);
+                if (!cells[i].draw(job, left, top, columns, rows, [&](int dx, int dy, Vec colour) {
+                        tile[dy][dx].add(colour);
+                    }))
+                    uncovered = 1;
             }
             for (int dy = 0; dy < rows; ++dy)
                 for (int dx = 0; dx < columns; ++dx)
@@ -300,7 +416,7 @@ void expose_cpu(std::span<const Job> jobs, grid::Pass pass, void* dst, size_t pi
 }
 
 const View& first_view(std::span<const View> views) {
-    require(!views.empty() && views.size() <= 64, "expected 1 to 64 shutter samples");
+    require(!views.empty() && views.size() <= grid::max_samples, "expected 1 to 64 shutter samples");
     return views.front();
 }
 
@@ -521,7 +637,7 @@ void Frame::render_into(const View& v, void* dst, size_t stride, size_t bytes) c
 reference::Exposure::Exposure(const View& view, size_t samples, void* output, size_t pitch,
                               size_t bytes, const DeviceTarget* device)
     : format_(view), total_(samples), output_(output), pitch_(pitch), bytes_(bytes), device_(device) {
-    require(samples >= 1 && samples <= 64, "expected 1 to 64 shutter samples");
+    require(samples >= 1 && samples <= grid::max_samples, "expected 1 to 64 shutter samples");
     require(view.interpolation == "reframe", "exposure requires reframe interpolation");
     validate_target(view, output, pitch, bytes);
 }

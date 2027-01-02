@@ -93,8 +93,12 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      with staged GPU frames and equal encoded payloads.
    - [x] [Trace the 4K multi-sample exposure](../../validation.md#4k-render-and-encode-stage-timings)
      and identify its dominant CUDA kernel.
-   - [ ] [Profile the 4K exposure kernel](../../improvement-candidates.md#4k-multi-sample-exposure)
-     and test corner reuse at exact shutter, calibration and output quality.
+   - [x] [Profile the 4K exposure kernel](../../improvement-candidates.md#4k-multi-sample-exposure)
+     and verify [exact CPU and CUDA reuse](../../validation.md#exact-x4-grid-reuse-and-4k-delivery)
+     at 1080p and 4K. Repeat direct GPU delivery against the earlier build.
+   - [ ] Measure multi-sample GPU stages separately from host delivery.
+     Retain exact output as the acceptance gate. Report any pixel-changing
+     experiments separately for owner review before adoption.
    - [ ] Qualify the consumer writer at exact fractional rates with the
      required color metadata and original audio. Compare the same export
      configuration with the pinned fork. Reuse the consumer's audio mix

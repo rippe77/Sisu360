@@ -12,7 +12,7 @@ S360_HD inline int level10(const Surface& s, int plane, int row, int col) {
     return reinterpret_cast<const std::uint16_t*>(p)[col] >> (s.packed ? 6 : 0);
 }
 
-S360_HD inline int limited10(int value, bool full, bool chroma) {
+S360_HD constexpr int limited10(int value, bool full, bool chroma) {
     if (!full)
         return value;
     // FFmpeg 9.1 scale=out_range=tv,format=p010le, no resize. A direct

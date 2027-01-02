@@ -39,10 +39,15 @@ static_assert(sizeof(Job) + 2 * sizeof(void*) + sizeof(size_t) <= 4096);
 static_assert(std::is_trivially_copyable_v<CellOptics>);
 static_assert(sizeof(CellOptics) % sizeof(unsigned) == 0);
 
-size_t scratch_bytes(const Job& job) {
+size_t scratch_bytes(const Job& job, int count = 1) {
     if (job.layout != 1)
         return 0;
-    return sizeof(unsigned) + (job.optics ? sizeof(CellOptics) : 0);
+    if (!job.optics)
+        return sizeof(unsigned);
+    // The corner grid follows the coverage flag in each private workspace.
+    static_assert(alignof(grid::Corner) <= alignof(unsigned));
+    const size_t vertices = size_t(grid::vertex_count(job.width)) * grid::strip_rows(job, count);
+    return sizeof(CellOptics) + sizeof(unsigned) + vertices * count * sizeof(grid::Corner);
 }
 
 __global__ void gather_overlap(Surface front, Surface back, const seam::Spot* spots,
@@ -311,16 +316,15 @@ void expose_cuda(std::span<Job> jobs, grid::Pass pass, std::shared_ptr<Vec>& lev
     // corrections for each selected picture. Only the last pass needs BGR.
     static_assert(alignof(Job) >= alignof(CellOptics));
     static_assert(std::is_trivially_copyable_v<Job>);
-    const size_t bytes = jobs.size_bytes() + scratch_bytes(first) +
-                         (download ? row * first.height : 0);
+    const size_t scratch = jobs.size_bytes() + scratch_bytes(first, int(jobs.size()));
+    const size_t bytes = scratch + (download ? row * first.height : 0);
     uint8_t* storage;
     check_cuda(cudaMalloc(&storage, bytes), "allocate exposure workspace");
     std::unique_ptr<void, decltype(&cudaFree)> workspace(storage, cudaFree);
     auto* descriptors = reinterpret_cast<Job*>(storage);
     auto* optics = reinterpret_cast<CellOptics*>(storage + jobs.size_bytes());
     unsigned* uncovered = host_optics ? reinterpret_cast<unsigned*>(optics + 1) : nullptr;
-    auto* pixels = target ? static_cast<uint8_t*>(target->data)
-                          : storage + jobs.size_bytes() + scratch_bytes(first);
+    auto* pixels = target ? static_cast<uint8_t*>(target->data) : storage + scratch;
     unsigned missing = 0;
     try {
         if (host_optics) {
