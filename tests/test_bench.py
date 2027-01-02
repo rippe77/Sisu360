@@ -50,8 +50,9 @@ def test_preview_fixture_selection(tmp_path, monkeypatch, kind):
     assert args.proxy == ("proxy" in options) == (kind == "x4-proxy")
 
 
+@pytest.mark.parametrize("keep", [True, False])
 @pytest.mark.parametrize("bits", [8, 16])
-def test_preview_reference_across_mounts(tmp_path, monkeypatch, bits):
+def test_preview_reference_across_mounts(tmp_path, monkeypatch, bits, keep):
     pytest.importorskip("cv2")
     monkeypatch.syspath_prepend(str(BENCH.parent))
     import bench_live_preview as preview
@@ -63,7 +64,7 @@ def test_preview_reference_across_mounts(tmp_path, monkeypatch, bits):
     args = SimpleNamespace(input="x4-original", width=32, height=16, frames=2, start=23,
                            pitch=-5, yaw=68, fov=90, stabilization="world", backend="cuda",
                            projection="stereographic", save_checksums=root, capture_only=None,
-                           diagnostic="fork", reference="plain", bgr8_only=False)
+                           diagnostic="fork", reference="plain", bgr8_only=False, keep_trace=keep)
     wide = np.full((16, 32, 3), [257, 129, 128], dtype="<u2")
 
     class Camera:
@@ -89,11 +90,16 @@ def test_preview_reference_across_mounts(tmp_path, monkeypatch, bits):
                 frame[0, 0, 2] ^= 1
             return True, frame
 
+    calls = []
+
     def diagnostic(settings, env, document, source, output, *, diagnostic):
         assert diagnostic
+        calls.append(diagnostic)
+        folder = Path(env["REFRAME360_RAW_DIR"])
+        output.write_bytes(b"encoded")
         for i in range(2):
-            wide[..., ::-1].tofile(output.parent / f"frame-{i}.rgb48le")
-            (output.parent / f"pose-{i}-0.json").write_text(
+            wide[..., ::-1].tofile(folder / f"frame-{i}.rgb48le")
+            (folder / f"pose-{i}-0.json").write_text(
                 json.dumps(dict(source_frame=i + 23, last_part=True)), encoding="ascii")
 
     def check():
@@ -103,7 +109,10 @@ def test_preview_reference_across_mounts(tmp_path, monkeypatch, bits):
     monkeypatch.setattr(preview.s, "VideoCapture", lambda *a, **kw: Camera())
     monkeypatch.setattr(preview, "reference", diagnostic)
     monkeypatch.setenv("FFMPEG", sys.executable)
-    assert check()[0] == 0
+    monkeypatch.setattr(preview.shutil, "disk_usage", lambda _: SimpleNamespace(free=2**31))
+    changed, _, _, stored = check()
+    assert changed == 0 and stored == keep
+    assert not list(root.rglob("*.mp4"))
     with pytest.raises(preview.Mismatch, match="already exists"):
         check()
     manifest, = root.glob("*/frames.json")
@@ -112,12 +121,28 @@ def test_preview_reference_across_mounts(tmp_path, monkeypatch, bits):
     original = original.rename(tmp_path / "renamed.insv")
     args.backend = "cpu"
     args.capture_only, args.save_checksums = root, None
-    monkeypatch.setattr(preview, "reference", lambda *a, **kw: pytest.fail("unexpected fork"))
-    assert check() == (0, None, None)
-    Camera.changed = bits
-    with pytest.raises(preview.Mismatch, match="output 1"):
+    args.keep_trace = True
+    with pytest.raises(preview.Mismatch, match="requires --save-checksums"):
         check()
+    args.keep_trace = False
+    assert check() == (0, None, None, None)
+    assert len(calls) == 1
+    Camera.changed = bits
+    label = "stored trace" if keep else "regenerated trace"
+    depth = "BGR8" if bits == 8 else "RGB48"
+    with pytest.raises(preview.Mismatch, match=f"output 1.*{label}.*{depth}.*pixels = 1"):
+        check()
+    assert len(calls) == (1 if keep else 2)
     assert manifest.read_bytes() == saved
+    Camera.changed = None
+    rows = json.loads(saved)
+    rows[1]["bgr16"] = "0"*64
+    manifest.write_text(json.dumps(rows), encoding="ascii")
+    with pytest.raises(preview.Mismatch, match="output 1.*matched on replay"):
+        check()
+    args.diagnostic = None
+    with pytest.raises(preview.Mismatch, match="stored trace" if keep else "supply --diagnostic"):
+        check()
     args.width = 64
     with pytest.raises(preview.Mismatch, match="missing preview"):
         check()

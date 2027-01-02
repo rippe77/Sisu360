@@ -52,6 +52,13 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      during CPU seeks. Retain the sequential read path between seeks.
    - [x] Verify [five sustained previews on WSL2](../../validation.md#preview-checksums-on-wsl2-linux)
      with CPU and CUDA using the same private Windows fork checksums.
+   - [x] Test [preview checksum failure recovery](../../../tests/reference/reframe360-9695556.md#moving-preview-checks-across-local-mounts)
+     with stored and regenerated traces. A 12-picture Windows X4 LRV
+     control used 2,028 bytes for the manifest or 37,568,864 bytes
+     including raw diagnostics. Changing only output 9's checksum in
+     disposable copies failed both runs and preserved the original
+     error after exact replays. Synthetic single-bit changes in BGR8
+     and RGB48 also failed on Windows and WSL2.
    - [x] [Compare storage on WSL2](../../validation.md#wsl2-original-preview-and-file-location).
      Recheck CUDA on both X4 originals using guest-local storage and
      monitor both host and guest load.

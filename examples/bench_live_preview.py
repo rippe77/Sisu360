@@ -113,8 +113,7 @@ def capture(args, original, options, start_pts, step, *, trace=None, rows=None):
                 wide = camera.retrieve(yaw=yaw, bits=16)[1]
                 narrow = camera.retrieve(yaw=yaw)[1]
                 actual = preview_row(args.start + index, wide, narrow, (args.height, args.width, 3))
-                require(actual == rows[index],
-                        f"preview checksum differs at output {index}, repeat with the diagnostic fork")
+                require(actual == rows[index], f"preview checksum differs at output {index}")
             else:
                 meta = json.loads((trace / f"pose-{index}-0.json").read_bytes())
                 require(meta["source_frame"] == args.start + index and meta["last_part"],
@@ -125,10 +124,12 @@ def capture(args, original, options, start_pts, step, *, trace=None, rows=None):
                 changed = np.count_nonzero(np.any(high != expected, axis=-1))
                 differing_rgb48 += int(changed)
                 require(args.bgr8_only or not changed,
-                        f"live RGB48 preview differs from pinned pixels at output {index}")
+                        f"live RGB48 preview differs at output {index} (differing pixels = {changed})")
                 expected8 = ((expected.astype(np.uint32) + 128) // 257).astype("u1")
-                require(np.array_equal(camera.retrieve(yaw=yaw)[1], expected8),
-                        f"live BGR8 preview differs from pinned pixels at output {index}")
+                image = camera.retrieve(yaw=yaw)[1]
+                if not np.array_equal(image, expected8):
+                    count = np.count_nonzero(np.any(image != expected8, axis=-1))
+                    raise Mismatch(f"live BGR8 preview differs at output {index} (differing pixels = {count})")
                 if rows is not None:
                     rows.append(preview_row(meta["source_frame"], expected, expected8,
                                             (args.height, args.width, 3)))
@@ -155,36 +156,74 @@ def preview_input(args):
     return original, options
 
 
-def check_preview(args, original, options, pts, step, payload, source):
-    root = args.save_checksums or args.capture_only
-    if root is not None:
-        require(not args.bgr8_only, "preview checksums require exact RGB48 and BGR8")
-        entry = preview_entry(root, payload, original, source, args.input)
-        if args.capture_only:
-            require(entry.is_dir(), "missing preview reference for this fixture and settings")
-            rows = json.loads((entry / "frames.json").read_bytes())
-            require(isinstance(rows, list) and len(rows) == args.frames,
-                    "invalid preview reference length")
-            capture(args, original, options, pts, step, rows=rows)
-            return 0, None, None
-        require(not entry.exists(), "preview reference already exists, use --capture-only")
-    require(args.reference and args.diagnostic, "paired timing requires --reference and --diagnostic")
-    document = json.dumps(payload, allow_nan=False).encode()
+def fork_environment():
     decoder = shutil.which(os.environ.get("FFMPEG", "ffmpeg"))
     require(decoder, "cannot find FFmpeg")
     env = dict(os.environ, FFMPEG=str(Path(decoder).resolve()))
     for key in ("REFRAME360_RAW_DIR", "REFRAME360_RAW_RGB", "REFRAME360_RAW_SOURCE",
                 "REFRAME360_INTERPOLATOR", "DEVENV_STATE"):
         env.pop(key, None)
+    return env
+
+
+def raw_preview(args, env, document, source, folder):
+    trace = folder / "trace"
+    trace.mkdir()
+    reference(args, dict(env, REFRAME360_RAW_DIR=str(trace), REFRAME360_RAW_RGB="1"),
+              document, source, folder / "check.mp4", diagnostic=True)
+    return trace
+
+
+def check_cached_preview(args, original, options, pts, step, payload, source, entry):
+    require(entry.is_dir(), "missing preview reference for this fixture and settings")
+    rows = json.loads((entry / "frames.json").read_bytes())
+    require(isinstance(rows, list) and len(rows) == args.frames, "invalid preview reference length")
+    try:
+        capture(args, original, options, pts, step, rows=rows)
+        return
+    except Mismatch as failure:
+        reason = str(failure)
+
+    trace = entry / "trace"
+    stored = trace.is_dir()
+    if not stored and not args.diagnostic:
+        raise Mismatch(f"{reason}, supply --diagnostic to repeat the comparison")
+    label = "stored trace" if stored else "regenerated trace"
+    # Restart at the same cut with a fresh camera and seam history.
+    try:
+        with nullcontext() if stored else TemporaryDirectory() as work:
+            if not stored:
+                document = json.dumps(payload, allow_nan=False).encode()
+                trace = raw_preview(args, fork_environment(), document, source, Path(work))
+            capture(args, original, options, pts, step, trace=trace)
+    except Mismatch as error:
+        raise Mismatch(f"{reason}, {label} reported {error}") from None
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.SubprocessError):
+        raise Mismatch(f"{reason}, could not compare the {label}") from None
+    raise Mismatch(f"{reason}, {label} matched on replay")
+
+
+def check_preview(args, original, options, pts, step, payload, source):
+    require(not args.keep_trace or args.save_checksums, "--keep-trace requires --save-checksums")
+    root = args.save_checksums or args.capture_only
+    if root is not None:
+        require(not args.bgr8_only, "preview checksums require exact RGB48 and BGR8")
+        entry = preview_entry(root, payload, original, source, args.input)
+        if args.capture_only:
+            check_cached_preview(args, original, options, pts, step, payload, source, entry)
+            return 0, None, None, None
+        require(not entry.exists(), "preview reference already exists, use --capture-only")
+    require(args.reference and args.diagnostic, "paired timing requires --reference and --diagnostic")
+    document = json.dumps(payload, allow_nan=False).encode()
+    env = fork_environment()
     with TemporaryDirectory() as work:
-        folder = Path(work)
-        reference(args, dict(env, REFRAME360_RAW_DIR=work, REFRAME360_RAW_RGB="1"),
-                  document, source, folder / "check.mp4", diagnostic=True)
+        folder = raw_preview(args, env, document, source, Path(work))
         rows = [] if args.save_checksums else None
         changed = capture(args, original, options, pts, step, trace=folder, rows=rows)
+        stored = None
         if rows is not None:
-            save_reference(entry, rows, folder, keep_trace=False)
-    return changed, env, document
+            stored = save_reference(entry, rows, folder, keep_trace=args.keep_trace)
+    return changed, env, document, stored
 
 
 def benchmark(args):
@@ -206,7 +245,7 @@ def benchmark(args):
         options.update(seam_reset_pts=pts, reframe_divisor=s.reframe_divisor(
             info.height, [s.View(args.width, args.height, fov=args.fov, projection=args.projection)]))
     _, payload = shot_settings(args, original, Fraction(info.den, info.num * step), 16)
-    differing_rgb48, env, document = check_preview(args, original, options, pts, step, payload, source)
+    differing_rgb48, env, document, stored = check_preview(args, original, options, pts, step, payload, source)
     for index in range(args.repeat):
         with nullcontext() if args.capture_only else TemporaryDirectory() as work:
             jobs = [("capture", capture, (args, original, options, pts, step))]
@@ -218,6 +257,8 @@ def benchmark(args):
                        width=args.width, height=args.height,
                        exact_frames=args.frames, differing_rgb48_pixels=differing_rgb48,
                        comparison="bgr8" if args.bgr8_only else "bgr8+rgb48")
+            if stored is not None:
+                row["trace_stored"] = stored
             for name, run, params in jobs if index % 2 == 0 else reversed(jobs):
                 row[name] = measure(run, *params) if args.host_load else run(*params)
             print(json.dumps(row, allow_nan=False), flush=True)
@@ -234,6 +275,8 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--save-checksums", type=Path, help="save a verified private preview in this directory")
     group.add_argument("--capture-only", type=Path, help="check saved preview hashes, then time only capture")
+    parser.add_argument("--keep-trace", action="store_true",
+                        help="also save raw preview diagnostics with --save-checksums if space allows")
     parser.add_argument("--input", choices=("x4-proxy", "x4-original", "max-original"),
                         default="x4-proxy", help="use only confirmed bare X4 optics")
     parser.add_argument("--backend", choices=("cpu", "cuda"), default="cuda",
