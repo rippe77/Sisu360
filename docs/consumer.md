@@ -41,6 +41,13 @@ python -m pytest -q -rs tests/check_consumer_inspection.py tests/check_preview_c
 
 Run `python -m pytest -q tests/test_mixed.py` with FFmpeg and FFprobe available. The test trims three artificial source files and projects the middle ten pictures across ±180°. It combines five flat, ten spherical and five flat frames at 30000/1001 with the source PCM. Guard impulses sit just outside the half-open cuts. Verify every decoded timestamp and source ID, the lossless BGR result and the 32,032-sample mono audio timeline at 48 kHz. A Windows trial placed the two impulses at samples 8,008 and 24,024 exactly. The seven cases passed on Windows and Linux including injected missing or duplicate pictures, timestamp faults, a lost impulse and an excessive delay.
 
+A second case joins three seven-picture clips at the same rate. The
+cumulative output clock places the cuts at samples 11,211 and 22,422
+and ends at 33,634 samples. Rounding each clip in isolation would end
+one sample early. Both cuts must preserve their marker exactly, and
+the checker rejects a one-sample delay. All 14 cases pass on Windows
+and WSL2 Linux with pixel revision 15.
+
 The fixture uses external FFmpeg, FFV1, PCM and NUT. Production encoder integration, original-only delivery and audio behavior after lossy compression remain open.
 
 ## Inspection checkpoint

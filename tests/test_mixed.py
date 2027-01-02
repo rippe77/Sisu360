@@ -13,14 +13,11 @@ import sisu360 as s
 FPS = Fraction(30000, 1001)
 HZ = 48000
 WIDTH, HEIGHT = 96, 54
-# All cuts are exact audio samples even though each frame is 1601.6 samples.
-LEAD, FIRST, SECOND, END = 5, 5, 15, 20
+LEAD = 5
 
 
 def samples(frame):
-    exact = frame * HZ / FPS
-    assert exact.denominator == 1
-    return int(exact)
+    return int(frame * HZ / FPS + Fraction(1, 2))
 
 
 def ffmpeg(*args, data=b""):
@@ -35,9 +32,8 @@ def raw(size, pixel_format):
             "-framerate", str(FPS), "-i", "pipe:0"]
 
 
-def recording(folder, start, stop, click):
+def recording(folder, start, stop, click, *, spherical=False):
     """Burn the global frame number into the original luma, including the spherical seam."""
-    spherical = start == FIRST
     w, h = (192, 96) if spherical else (WIDTH, HEIGHT)
     count = 2*LEAD + stop-start
     levels = np.full(count, 230, dtype=np.uint8)
@@ -52,7 +48,8 @@ def recording(folder, start, stop, click):
 
     # Guard clicks just outside the half-open trim must never reach the output.
     sound = np.zeros(samples(count), dtype="<i2")
-    sound[samples(LEAD)-1] = sound[samples(count-LEAD)] = 30000
+    audio_length = samples(stop) - samples(start)
+    sound[samples(LEAD)-1] = sound[samples(LEAD) + audio_length] = 30000
     sound[samples(LEAD)] = click
     pcm = folder / f"{start}.pcm"
     pcm.write_bytes(sound.tobytes())
@@ -62,14 +59,13 @@ def recording(folder, start, stop, click):
     return clip
 
 
-def moving_preview(path):
+def moving_preview(path, count):
     from preview import frames_at, from_y_up
 
     images = []
     with s.open(path, layout="equirect", backend="cpu") as source:
         ticks = Fraction(source.info.den, source.info.num) / FPS
         assert ticks.denominator == 1
-        count = SECOND-FIRST
         times = [source.info.start_pts + (LEAD+i)*int(ticks) for i in range(count)]
         for i, frame in enumerate(frames_at(source, times)):
             assert frame.pts == times[i]
@@ -82,17 +78,20 @@ def moving_preview(path):
     return np.stack(images)
 
 
-def assemble(folder):
-    left = recording(folder, 0, FIRST, 0)
-    middle = recording(folder, FIRST, SECOND, 10000)
-    right = recording(folder, SECOND, END, -10000)
-    projected = moving_preview(middle)
+def assemble(folder, cuts):
+    first, second, end = cuts
+    left = recording(folder, 0, first, 0)
+    middle = recording(folder, first, second, 10000, spherical=True)
+    right = recording(folder, second, end, -10000)
+    projected = moving_preview(middle, second - first)
     graph = []
-    for i, length in enumerate((FIRST, SECOND-FIRST, END-SECOND)):
+    for i, (start, stop) in enumerate(zip((0, first, second), cuts, strict=True)):
         if i != 1:
-            graph.append(f"[{i}:v]trim=start_frame={LEAD}:end_frame={LEAD+length},"
+            graph.append(f"[{i}:v]trim=start_frame={LEAD}:end_frame={LEAD+stop-start},"
                          f"setpts=PTS-STARTPTS,format=bgr24[v{i}]")
-        graph.append(f"[{i}:a]atrim=start_sample={samples(LEAD)}:end_sample={samples(LEAD+length)},"
+        # Rounding individual durations can accumulate a drift across cuts.
+        audio_length = samples(stop) - samples(start)
+        graph.append(f"[{i}:a]atrim=start_sample={samples(LEAD)}:end_sample={samples(LEAD)+audio_length},"
                      f"asetpts=PTS-STARTPTS[a{i}]")
     graph.extend(["[v0][3:v][v2]concat=n=3:v=1:a=0[v]", "[a0][a1][a2]concat=n=3:v=0:a=1[a]"])
     output = folder / "mixed.nut"
@@ -103,13 +102,17 @@ def assemble(folder):
     return output, projected
 
 
-@pytest.fixture(scope="module")
-def mixed(tmp_path_factory):
+@pytest.fixture(scope="module", params=[
+    pytest.param(((5, 15, 20), (8008, 24024, 32032)), id="whole-sample"),
+    pytest.param(((7, 14, 21), (11211, 22422, 33634)), id="fractional-cuts"),
+])
+def mixed(tmp_path_factory, request):
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         pytest.skip("Synthetic cut requires FFmpeg and FFprobe")
+    cuts, sample_boundaries = request.param
     with pytest.MonkeyPatch.context() as patch:
         patch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "examples"))
-        output, projected = assemble(tmp_path_factory.mktemp("mixed"))
+        output, projected = assemble(tmp_path_factory.mktemp("mixed"), cuts)
     probe = json.loads(subprocess.check_output([
         "ffprobe", "-v", "error", "-show_entries",
         "stream=codec_type,time_base,sample_rate:frame=media_type,pts,nb_samples",
@@ -119,16 +122,18 @@ def mixed(tmp_path_factory):
                    "-pix_fmt", "bgr24", "-f", "rawvideo", "pipe:1")
     sound = ffmpeg("-i", output, "-map", "0:a", "-f", "s16le", "pipe:1")
     pictures = np.frombuffer(video, np.uint8).reshape(-1, HEIGHT, WIDTH, 3)
-    np.testing.assert_array_equal(pictures[FIRST:SECOND], projected)
-    return probe, pictures, np.frombuffer(sound, "<i2")
+    first, second, _ = cuts
+    np.testing.assert_array_equal(pictures[first:second], projected)
+    return probe, pictures, np.frombuffer(sound, "<i2"), cuts, sample_boundaries
 
 
-def verify(probe, pictures, audio):
+def verify(probe, pictures, audio, cuts, sample_boundaries):
+    end = cuts[-1]
     video, sound = probe["streams"]
     assert video["codec_type"] == "video" and sound["codec_type"] == "audio"
     assert int(sound["sample_rate"]) == HZ
     frames = [f for f in probe["frames"] if f["media_type"] == "video"]
-    assert len(frames) == len(pictures) == END
+    assert len(frames) == len(pictures) == end
     for i, frame in enumerate(frames):
         assert frame["pts"] * Fraction(video["time_base"]) == i / FPS
         # The source ID detects duplicated or dropped pictures even on a fresh output clock.
@@ -139,11 +144,10 @@ def verify(probe, pictures, audio):
         if frame["media_type"] == "audio":
             assert frame["pts"] * Fraction(sound["time_base"]) == Fraction(cursor, HZ)
             cursor += frame["nb_samples"]
-    assert cursor == len(audio) == samples(END)
+    assert cursor == len(audio) == sample_boundaries[-1]
     hits = np.flatnonzero(audio)
     assert audio[hits].tolist() == [10000, -10000]
-    for sample, cut in zip(hits, (FIRST, SECOND), strict=True):
-        assert abs(int(sample) - samples(cut)) <= HZ / FPS
+    assert hits.tolist() == list(sample_boundaries[:-1])
 
 
 def test_timeline(mixed):
@@ -152,20 +156,21 @@ def test_timeline(mixed):
 
 @pytest.mark.parametrize("fault", ["short", "duplicate", "video_pts", "audio_pts", "late", "missing"])
 def test_failed_checks(mixed, fault):
-    metadata, pictures, audio = mixed
+    metadata, pictures, audio, cuts, sample_boundaries = mixed
+    second = cuts[1]
     probe = json.loads(json.dumps(metadata))
     broken = pictures.copy()
     sound = audio.copy()
     if fault == "short":
         broken = broken[:-1]
     elif fault == "duplicate":
-        broken[SECOND] = broken[SECOND-1]
+        broken[second] = broken[second-1]
     elif fault.endswith("_pts"):
         kind = fault.split("_")[0]
         next(f for f in probe["frames"] if f["media_type"] == kind)["pts"] += 1
     elif fault == "late":
-        sound = np.roll(sound, 1602)
+        sound = np.roll(sound, 1)
     else:
-        sound[samples(FIRST)] = 0
+        sound[sample_boundaries[0]] = 0
     with pytest.raises(AssertionError):
-        verify(probe, broken, sound)
+        verify(probe, broken, sound, cuts, sample_boundaries)

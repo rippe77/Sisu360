@@ -2288,6 +2288,11 @@ were 4.443 s for the pinned fork and 0.532 s for Sisu360 CUDA, including
 the host color conversion. The median paired speedup was 8.19×, with a
 5.79–9.66× range and about 24–45% total CPU utilisation.
 
+At pixel revision 15, the same 48 pre-encoder views matched at both
+depths on Windows CUDA. Five timed pairs gave medians of 4.115 s for
+the pinned fork and 0.482 s for Sisu360. The median paired speedup
+was 8.11× (6.32–10.17×) at 13–47% aggregate CPU utilisation.
+
 ### Moving preview delivered to OpenCV
 
 Run [the live preview check](../examples/bench_live_preview.py) on an
@@ -2347,6 +2352,19 @@ The paired speedup ranged from 1.59× to 2.21× at 24 fps and 1.91× to
 Each in-process run decoded 123 pictures including preroll. These are
 unpaced CPU BGR8 deliveries. Measure Linux, larger views and application
 display latency separately.
+
+Repeat five alternating Windows pairs at revision 15 with the default
+exact RGB48 and BGR8 comparison. All 120 pictures matched at both
+depths for both input rates. Aggregate CPU utilisation spanned 14–39%.
+
+| Source rate | Fork first / all | Sisu360 first / all | Sisu360 p95 per picture | Median paired speedup |
+|---|---:|---:|---:|---:|
+| 24/1 | 1.461 / 1.595 s | 0.101 / 0.877 s | 7.79 ms | 1.76× |
+| 30000/1001 | 1.474 / 1.630 s | 0.104 / 0.933 s | 8.90 ms | 1.77× |
+
+Paired speedups ranged from 1.70× to 2.49× at 24 fps and 1.66× to
+1.94× at 30000/1001 fps. The file-based fork renders and encodes the
+preview before OpenCV can read it. Both times end at usable host images.
 
 ### OpenCV NVENC video-only
 

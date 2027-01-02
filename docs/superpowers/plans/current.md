@@ -40,7 +40,7 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] Measure [120-picture BGR8 previews](../../validation.md#sustained-120-picture-previews)
      from the two X4 proxy rates on Windows. Fix the
      [RGB48 discrepancy](../../improvement-candidates.md#rgb48-rounding-in-a-longer-x4-preview)
-     at 24 fps and repeat the two-depth reference check.
+     at 24 fps and repeat strict two-depth timing at both rates.
    - [ ] Measure sustained interactive preview and frame-time tails on
      the supported input configurations and delivery sizes.
 2. [x] **Build and verify optional CUDA OpenCV.** Build OpenCV 5.1 with
@@ -80,10 +80,13 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] Stream encoded packets to the native test muxer one callback
      batch at a time. Verify packet cadence, decoded color and lossless
      audio on Windows and WSL2.
+   - [x] Verify cumulative audio sample boundaries in the synthetic
+     three-clip [mixed timeline](../../consumer.md#mixed-cut-and-audio)
+     on Windows and WSL2.
    - [ ] Qualify the consumer writer at exact fractional rates with the
      required color metadata and original audio. Compare the same export
-     configuration with the pinned fork. Compute audio boundaries on the
-     cumulative edit clock to avoid accumulating per-clip rounding.
+     configuration with the pinned fork. Reuse the consumer's audio mix
+     and derive its sample boundaries on the cumulative edit clock.
 
 ## What closes C6 for the first reference rendering preset
 
