@@ -212,3 +212,18 @@ corner in the second shutter view. Using the pinned `atan2` evaluation
 for X4 headings reproduced all affected row poses. The synthetic
 orientation test covers both rear quadrants and the signed axes. Retain
 the full two-depth sweep as a real-input control.
+
+## 4K multi-sample exposure
+
+**Recorded 2027-01-02. Open.** The [direct 4K export stage timings](validation.md#4k-render-and-encode-stage-timings)
+put most wall time inside the shot renderer. In a separate short CUDA
+trace, `expose_cells` accounted for 99.8% of kernel time. NVENC encoded
+ready GPU frames at about 68 fps with the same H.264 settings.
+
+Profile the fused kernel's lens sampling, accumulation and synchronization.
+Then test applying the existing [single-sample corner reuse](validation.md#shared-corners-in-single-sample-x4-projection)
+to adjacent cells in multi-sample X4 exposure. Preserve the order of the
+four corners and the shutter accumulations. Compare staged timings at
+1080p and 4K on the same fixtures, plus exact RGB48 and BGR8 images and
+the ordered shutter samples. Include pictures with one source instant
+and pictures that accumulate across two source instants.

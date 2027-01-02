@@ -2556,7 +2556,11 @@ pixel revision 16 matched all 995,328,000 uncompressed pixels at both
 depths on Windows CUDA. The same shot control verified all 238 shutter
 views, the source digests, the sensor clocks, the seam bins and three
 out-of-order replays. The Windows CPU diagnostic matches the affected
-picture at RGB48.
+picture at RGB48. The installed WSL2 Linux build matches that picture
+at RGB48 and BGR8 on CPU and CUDA. All nine Windows CTests and all 12
+WSL2 CTests passed. The external C++ consumer ran with and without
+OpenCV on WSL2. Windows ran the plain external consumer and the
+OpenCV NVENC timing program against the installed library.
 
 ### Direct GPU 4K export throughput
 
@@ -2585,6 +2589,41 @@ full-picture transfers. Its largest observed host transfer was 408,960
 bytes. These measurements cover the native export test at its selected
 quality settings. Consumer export and render timings have separate
 qualification checks.
+
+#### 4K render and encode stage timings
+
+Time three repeats of the same direct 120-picture shot at pixel revision
+16. The median wall time inside the shot renderer was 14.58 s out of
+15.31 s from opening the source through MP4 completion. The individual
+runs had median NVENC utilisation of 15–17% and median GPU utilisation
+of 87–89%, sampled with `nvidia-smi`. Aggregate host CPU use was 15%.
+
+Repeat five paired runs on the first 35 pictures of the control shot
+with the same encoder configuration and yaw sweep fitted to the shorter shot.
+On one side render each picture as the muxer requests
+it. On the other side render the same pictures into `GpuMat` buffers
+before feeding the writer. Compare MP4 packet timing, H.264 payload and
+decoded stereo PCM in every pair. The payloads matched exactly. With
+prepared pictures, the OpenCV encoder path took a median 0.514 s, or
+68.0 fps (67.6–68.3 fps), including its input preparation, packet
+callback and final flush. This interval excludes rendering and muxing.
+NVENC reached 100% in the prepared runs. Aggregate host CPU use ranged
+from 13% to 23% across the pairs. The encoder has spare capacity during
+the measured full export.
+
+Use the installed shot timer on the same 120-picture sweep with a
+BGR8 host target and no encoder. In three passes the median exposure
+rendering time was 13.72 s out of 15.15 s. Decoding took 0.93 s and
+seam sampling and solving took 0.38 s combined. The exposure time
+includes device output transfer to the host in this diagnostic. The
+shot's GPU substage counters cover single-view exposure only.
+Aggregate host CPU use ranged from 12% to 14% in these passes.
+
+A ten-picture Nsight Systems trace on the direct route attributed
+99.8% of recorded CUDA kernel time to `expose_cells`. The ten launches
+combine lens projection and sampling, accumulation in linear light and
+the output conversion. This share describes CUDA kernels in the short
+trace. Use the untraced 120-picture runs for sustained throughput.
 
 ## GPU shot output and original audio export proof
 

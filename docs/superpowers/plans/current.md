@@ -89,6 +89,12 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      and repeat the full sweep at both bit depths.
    - [x] [Time and trace 4K delivery](../../validation.md#direct-gpu-4k-export-throughput)
      directly on the GPU and with a host image round trip at equal quality.
+   - [x] [Separate 4K rendering and encoding times](../../validation.md#4k-render-and-encode-stage-timings)
+     with staged GPU frames and equal encoded payloads.
+   - [x] [Trace the 4K multi-sample exposure](../../validation.md#4k-render-and-encode-stage-timings)
+     and identify its dominant CUDA kernel.
+   - [ ] [Profile the 4K exposure kernel](../../improvement-candidates.md#4k-multi-sample-exposure)
+     and test corner reuse at exact shutter, calibration and output quality.
    - [ ] Qualify the consumer writer at exact fractional rates with the
      required color metadata and original audio. Compare the same export
      configuration with the pinned fork. Reuse the consumer's audio mix
