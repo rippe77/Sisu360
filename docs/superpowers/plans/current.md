@@ -132,6 +132,9 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] [Profile the 4K exposure kernel](../../improvement-candidates.md#4k-multi-sample-exposure)
      and verify [exact CPU and CUDA reuse](../../validation.md#exact-x4-grid-reuse-and-4k-delivery)
      at 1080p and 4K. Repeat direct GPU delivery against the earlier build.
+   - [x] [Compare OpenMP schedules](../../validation.md#cpu-scheduling-across-shutter-samples)
+     and isolate computation on a retained frame. Assign bands dynamically
+     for multi-sample CPU exposures. Preserve the order of samples.
    - [x] [Measure multi-sample GPU stages](../../validation.md#multi-sample-gpu-stage-accounting)
      separately from host delivery. Count each group and the final image.
    - [x] [Overlap one selected picture](../../validation.md#one-picture-shot-prefetch)

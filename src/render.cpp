@@ -358,7 +358,9 @@ void expose_cpu(std::span<const Job> jobs, grid::Pass pass, void* dst, size_t pi
     constexpr int size = grid::size;
     int uncovered = 0;
 #ifdef _OPENMP
-#pragma omp parallel for schedule(static) reduction(| : uncovered) if (first.width * first.height >= 64000)
+    // A band crossing the seam can cost more on every shutter sample.
+    // Assign complete bands as workers finish, keeping the sample order per pixel.
+#pragma omp parallel for schedule(dynamic) reduction(| : uncovered) if (first.width * first.height >= 64000)
 #endif
     for (int top = 0; top < first.height; top += size) {
         const int rows = std::min(first.height - top, size);

@@ -2881,6 +2881,33 @@ the frame 94 rounding regression on both backends and both depths.
 The synthetic checks exercise full- and limited-range planar input,
 partial edge cells and a 64-sample exposure crossing a grid strip.
 
+#### CPU scheduling across shutter samples
+
+On the same Windows X4 control, compare static, dynamic and guided
+OpenMP schedules across eight-row bands. Skip the first frame and time
+ten consecutive 4K BGR8 images at two samples per exposure and twelve
+1080p BGR16 images at one sample each. Rotate case order over three
+runs. Each cell below is the median of run means in ms per image.
+Every output digest matched across the three builds and thread counts.
+Aggregate CPU load ranged from 30% to 75%.
+
+| Threads | 4K static | 4K dynamic | 4K guided | 1080p static | 1080p dynamic | 1080p guided |
+|---:|---:|---:|---:|---:|---:|---:|
+| 6 | 190.29 | 183.32 | 183.84 | 54.02 | 54.61 | 55.80 |
+| 14 | 133.23 | 118.97 | 121.86 | 61.51 | 66.87 | 65.19 |
+| 28 | 116.92 | 99.05 | 107.51 | 75.66 | 75.74 | 76.01 |
+
+Isolate the 4K computation by drawing a retained X4 frame ten times
+per run. Check the digest after each draw against the corresponding
+shot. Dynamic scheduling won all five alternating Windows pairs at
+each thread count. The median run mean fell from 233.38 to 185.39 ms
+at six threads and from 105.14 to 76.44 ms at 28 threads. Aggregate
+CPU use ranged from 26% to 99%. On WSL2 Linux, three pairs with
+three threads fell from 291.97 to 251.63 ms with 10–11% aggregate
+guest CPU use. Every image matched. Use dynamic assignment for
+multi-sample CPU exposures only. Keep the single-sample schedule and
+leave the thread count under the application's control.
+
 #### Multi-sample GPU stage accounting
 
 The private `Shot._render_timed` diagnostic now sums every shutter view
