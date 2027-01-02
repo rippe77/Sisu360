@@ -11,6 +11,7 @@ This [development evidence](validation.md) applies to observed configurations on
 | X3 paired original | Footer v3 inspection only. One real 2880 × 2880 pair with submode 12. | Mode identification, LRV, optics, clock, motion, render and quality |
 | X3 packed and companion roles | Synthetic inspection only | Complete original recordings and companions |
 | X4 Air, X5 and X6 | Synthetic metadata inspection only. Rendering disabled | Separate native evidence per profile |
+| I-Log to Rec.709 | [Synthetic RGB and rendered image checks](validation.md#synthetic-i-log-rendering) on CPU and CUDA. No camera qualification | Native X5 and X6 tracks, metadata, color, optics and sensor timing |
 | GoPro MAX original 5.6K | Synthetic equal-angle chart, original recordings at 30000/1001 and 25 fps on Windows, WSL2 subset, experimental world, heading and FPV | Sensor lag, independent landmarks, held-out motion and seams |
 | MAX LRV, MAX2 | Unsupported | Independent layout and sensor evidence |
 

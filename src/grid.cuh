@@ -1,6 +1,7 @@
 // Cell projection adapted from reframe360 stitch.blood and max_eac.blood.
 #pragma once
 #include "project.cuh"
+#include "reference_grade.cuh"
 #include <cfloat>
 
 namespace sisu360::grid {
@@ -110,8 +111,8 @@ S360_HD inline bool covered(const Job& j, int x, int y) {
     return false;
 }
 
-S360_HD inline bool sample(const Job& j, const Corner* points, int x, int y, Vec& color,
-                           int stride = 2) {
+S360_HD inline bool sample_lenses(const Job& j, const Corner* points, int x, int y, Vec& color,
+                                  int stride) {
     const auto& a = points[0];
     const auto& b = points[1];
     const auto& c = points[stride];
@@ -147,6 +148,14 @@ S360_HD inline bool sample(const Job& j, const Corner* points, int x, int y, Vec
         recorded = recorded + (sample + (k ? shift * -1.f : shift)) * weight;
     }
     color = reference::to_bgr(recorded);
+    return true;
+}
+
+S360_HD inline bool sample(const Job& j, const Corner* points, int x, int y, Vec& color,
+                           int stride = 2) {
+    if (!sample_lenses(j, points, x, y, color, stride))
+        return false;
+    color = reference::grade_bgr(j.grade, color);
     return true;
 }
 

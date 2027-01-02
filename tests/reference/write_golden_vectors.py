@@ -99,3 +99,4 @@ if __name__ == "__main__":
     write_vectors(log, "SISU_GRID", "grid", 38, grid)
     write_vectors(log, "SISU_AXIS", "axis", 6, axis)
     write_vectors(log, "SISU_CUBE", "cube", 32, cube)
+    write_vectors(log, "SISU_ILOG", "ilog", 73, spots)

@@ -342,7 +342,7 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      Retain Sisu360's fallback and check six neighbouring or narrower
      views against generated reference pixels. Revisit the fallback as
      a separate image change if camera evidence warrants it.
-5. [ ] **Port I-Log to Rec.709.** Preserve the I-Log curve and gamut
+5. [x] **Port I-Log to Rec.709.** Preserve the I-Log curve and gamut
    through decoding, projection and lens blending. Match the fork's
    [range and matrix normalization](../../validation.md#synthetic-input-matrix-check-for-i-log)
    before measuring the look-up table. Port the fork's
@@ -360,6 +360,15 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    covers X5 and X6. [X4 and X4 Air](https://onlinemanual.insta360.com/x6/en-us/specs/color-chroma)
    have no Log mode. Qualifying I-Log from an original therefore also
    requires a qualified X5 or X6 input profile and sensor clock.
+   - [x] Check [synthetic rendering](../../validation.md#synthetic-i-log-rendering)
+     against the fork on CPU and CUDA. Keep the grade optional. Verify
+     matrix normalization, metadata, retained frames and the ungraded path.
+   - [ ] Qualify X5 and X6 separately on native recordings with confirmed
+     lens profiles, pairs of source and proxy tracks where available,
+     original I-Log metadata and a standard-color control. Verify sensor
+     clocks, optics and normalized planes before comparing raw RGB48,
+     BGR8, encoded tags and a moving exposure. Leave camera rendering
+     disabled until the corresponding input profile is qualified.
 
 ## Reference behavior for this phase
 

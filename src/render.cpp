@@ -161,6 +161,8 @@ PreparedView::PreparedView(const FrameData& data, const View& v, bool uncorrecte
     auto& j = job;
     j.supersample = v.interpolation == "bilinear_2x2";
     j.cells = v.interpolation == "reframe";
+    j.grade = data.meta->grade.get();
+    require(!j.grade || j.cells, "I-Log conversion requires reframe interpolation");
     require(v.interpolation == "bilinear" || v.interpolation == "cubic" || j.supersample || j.cells,
             "unknown interpolation");
     j.bits = v.bits;
@@ -283,7 +285,8 @@ bool draw_single_lens(const Job& job, const grid::Corner* points, int k, int lef
             Vec colour;
             if (inside_lens(x, y, s.height)) {
                 const auto pixel = region.interior(bounded(x, 2.f, edge), bounded(y, 2.f, edge));
-                colour = reference::to_bgr(pixel + (k ? correction * -1.f : correction));
+                const auto bgr = reference::to_bgr(pixel + (k ? correction * -1.f : correction));
+                colour = reference::grade_bgr(job.grade, bgr);
             } else if (!grid::sample(job, points, left + dx, top + dy, colour)) {
                 return false;
             }

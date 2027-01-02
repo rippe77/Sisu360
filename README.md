@@ -438,6 +438,33 @@ image for the integer reduction on the host. The still retains the
 frame's decoded input and existing seam state. Open at the intended
 shot boundary for a fresh single-picture seam.
 
+### I-Log and output color
+
+The default `color_grade="none"` preserves the recorded curve. Set
+`color_grade="rec709"` on `open`, `VideoCapture` or `open_shot`, or use
+the same string in C++ `Options` or `ShotOptions`. For I-Log, use the
+reference seam and `interpolation="reframe"`. Reference shots already
+select both. The converter reads the camera trailer's `I_Log` marker.
+A BT.709 video stream tag alone cannot identify the camera curve.
+
+The reference path normalizes the YUV matrix and range as needed, blends
+the lenses, then applies the 65³ display table to each RGB sample before
+shutter accumulation and still downsampling. The ungraded path has no
+table allocation. A Rec.709 input is unchanged. Conversion of X3 LOG or
+HLG is unsupported and fails explicitly.
+
+Read `info.output_color`, `info.output_primaries` and
+`info.output_transfer` to decide how to label output. The original
+`color`, `primaries`, `transfer`, `matrix` and `range` describe the
+source. `info.ilog_to_rec709` records whether conversion is active.
+Ungraded I-Log leaves output primaries and transfer tags empty. Do not
+apply another I-Log LUT to a converted image.
+
+The [color tests](docs/validation.md#synthetic-i-log-rendering) use
+generated inputs. The camera profile checks still block X5 and X6
+rendering. Native I-Log footage, optics and motion timing remain open
+for both models. See the [support table](docs/support.md).
+
 ### Reference shots
 
 Use the C++ `Shot` API from `<sisu360/shot.hpp>` or Python's

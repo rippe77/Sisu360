@@ -37,6 +37,8 @@ struct Options {
     // "selected" updates the reference seam in acquisition order, including
     // repeated or backward seeks. Use a fresh source for each still batch.
     std::string seam_history = "timeline";
+    // "none" preserves the recorded curve. "rec709" converts I-Log before exposure.
+    std::string color_grade = "none";
 };
 struct Info {
     std::string layout, model, color, calibration, backend, fallback, lens;
@@ -59,6 +61,10 @@ struct Info {
     // Width and height describe the selected stream before reduction.
     int reframe_divisor = 1;
     std::string seam_history = "timeline";
+    // Output interpretation, separate from the source stream and camera tags.
+    // Log curves without a standard transfer identifier have empty output tags.
+    std::string output_color = "unknown", output_primaries, output_transfer;
+    bool ilog_to_rec709 = false;
 };
 // Choose one X4 reduction for all views of a shot. Use the actual lens
 // height of the selected original or proxy. MAX stays at native size.

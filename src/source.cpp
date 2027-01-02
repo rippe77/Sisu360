@@ -525,6 +525,7 @@ struct Source::Impl {
     Impl(const std::filesystem::path& path, const Options& opt, bool headers_only = false,
          std::optional<ShotRequest> request = std::nullopt) {
         Info& i=m->info;
+        require(opt.color_grade == "none" || opt.color_grade == "rec709", "unknown color grade");
         const bool resident = opt.backend == "cuda";
         const bool software_decode = request && request->options.software_decode;
         require(!software_decode || resident, "software_decode requires CUDA rendering");
@@ -573,6 +574,7 @@ struct Source::Impl {
                 require(headers_only, "X3 is inspection-only");
                 require(!opt.motion, "unverified motion profile");
                 inspect_legacy(i, path, opt, tracks[0]);
+                reference::configure_color(i, opt.color_grade == "rec709");
                 return;
             }
             require((i.tracks==2 && i.width==i.height) || (i.tracks==1 && i.width==2*i.height),"unknown native lens layout");
@@ -725,13 +727,14 @@ struct Source::Impl {
                         "seam reset outside motion timeline");
             }
         }
+        reference::configure_color(i, opt.color_grade == "rec709");
         if (headers_only) return;
         if (request) {
             prepare_shot(request->spec, request->options);
             divisor = i.reframe_divisor;
         }
         const bool fast_color = i.matrix == "bt709" && (i.range == "tv" || i.range == "pc");
-        if (x4_motion_profile && i.seam == "reframe" && !fast_color) {
+        if ((x4_motion_profile || i.color == "I_Log") && i.seam == "reframe" && !fast_color) {
             normalization.emplace();
             i.warnings.emplace_back("X4 reference color normalization uses FFmpeg host filters.");
         } else if (divisor > 1) {
@@ -762,6 +765,14 @@ struct Source::Impl {
         i.backend=resident?"cuda":(device?"nvdec":"cpu");
         try_initial_nvdec = device && opt.backend == "auto";
         try {
+            if (i.ilog_to_rec709) {
+#ifdef SISU360_CUDA
+                if (resident)
+                    m->grade = reference::cuda_ilog_table(device);
+                else
+#endif
+                    m->grade = reference::ilog_table();
+            }
             if (resident && (divisor > 1 || normalization))
                 reduction_pool = make_cuda_pool(device, i.width / divisor, i.height / divisor,
                                                 AV_PIX_FMT_P010LE);
@@ -1123,6 +1134,7 @@ struct Shot::Impl {
         opts.backend = spec.backend;
         opts.lens = spec.lens;
         opts.proxy = spec.proxy;
+        opts.color_grade = spec.color_grade;
         opts.seam = "reframe";
         opts.motion = true;
         opts.orientation = "reframe";

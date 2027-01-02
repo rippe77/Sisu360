@@ -216,7 +216,8 @@ def compare(args):
             "fixture source rate mismatch")
     rate = args.rate or source_rate
     spec, payload = shot_settings(args, original, source_rate, 16)
-    options = dict(backend=args.backend, lens=lens, proxy=proxy, preview=preview,
+    grade = getattr(args, "color_grade", "none")
+    options = dict(backend=args.backend, lens=lens, proxy=proxy, preview=preview, color_grade=grade,
                    start_frame=start, end_frame=stop)
     if getattr(args, "prefetch", False):
         options["prefetch"] = True
@@ -233,7 +234,6 @@ def compare(args):
         return shot, byte_shot
 
     shot, byte_shot = open_pair()
-    grade = getattr(args, "color_grade", "none")
     mode = getattr(args, "encoder", "prores")
     encoder = {"prores": "prores_ks", "software": "libx264", "nvenc": "h264_nvenc"}[mode]
     binary = shutil.which(video_tool(args, "ffmpeg"))
@@ -292,8 +292,12 @@ def compare(args):
         render.allow_vfi_fallback = True
         color = check_export(render, run.stdout, source, dest, rate, shot_frames=args.frames,
                              preview_start=start if preview else None, encoder=encoder)
-        require(grade == "none" or color == "Rec.709",
-                "rec709 comparison requires a reference Rec.709 source without a grade conversion")
+        if grade == "rec709":
+            require(color in ("I-Log", "Rec.709") and shot.info.output_color == "Rec.709"
+                    and shot.info.ilog_to_rec709 == (color == "I-Log")
+                    and byte_shot.info.ilog_to_rec709 == shot.info.ilog_to_rec709,
+                    "reference and installed color grade disagree")
+            color = "Rec.709"
         if args.check_export:
             version = ffmpeg(env["FFMPEG"], "version", "-version").split()
             require(len(version) >= 3 and version[:2] == [b"ffmpeg", b"version"]
@@ -352,7 +356,7 @@ def main():
     parser.add_argument("--replay", action="store_true")
     parser.add_argument("--check-export", action="store_true")
     parser.add_argument("--color-grade", choices=("none", "rec709"), default="none",
-                        help="rec709 compares the consumer preset on verified Rec.709 input")
+                        help="rec709 converts I-Log per sample and preserves Rec.709 inputs")
     parser.add_argument("--encoder", choices=("prores", "software", "nvenc"), default="prores",
                         help="delivery comparison with ProRes, libx264 or H.264 NVENC")
     try:

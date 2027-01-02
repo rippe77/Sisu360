@@ -1,4 +1,4 @@
-#include "grid_fixture.hpp"
+#include "grade_fixture.hpp"
 #include "grid.cuh"
 #include <algorithm>
 #include <cstring>
@@ -127,6 +127,10 @@ int main() try {
     }
     check_planar_levels();
     check_fork_spots();
+    test::check_grade_table();
+    const auto graded = test::dual_metadata(128);
+    graded->grade = reference::ilog_table();
+    test::check_grade_images(test::dual_picture(graded, test::grid_texture()));
     test::check_fork_grid(test::dual_picture(test::dual_metadata(128), test::grid_texture()));
     test::check_fork_cube(Frame(test::cube_texture()));
     exercise(8);

@@ -53,6 +53,8 @@ struct ShotOptions {
     // With backend "cuda", decode on the CPU and upload selected pictures.
     // The default CUDA shot decodes directly into device memory with NVDEC.
     bool software_decode = false;
+    // See Options::color_grade. Apply the transform to each shutter sample.
+    std::string color_grade = "none";
 };
 
 // A video-only shot with its own decoder and the reference seam history.

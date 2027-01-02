@@ -1,6 +1,7 @@
 #pragma once
 #include "sisu360/sisu360.hpp"
 #include "math.hpp"
+#include "reference_grade.cuh"
 #include "seam.hpp"
 #include <stdexcept>
 #include <array>
@@ -28,8 +29,13 @@ inline void check(int result, const char* action) {
 inline void require(bool ok, const char* message) {
     if (!ok) throw std::invalid_argument(message);
 }
+namespace reference {
+void configure_color(Info&, bool convert);
+Grade cuda_ilog_table(AVBufferRef* device);
+}
 struct Metadata {
     Info info;
+    reference::Grade grade;
     Lens lens[2]{};
     SamplingLens sampling_lens[2]{};
     int front=0;

@@ -1,3 +1,4 @@
+#include "cuda_context.hpp"
 #include "cuda_launch.cuh"
 #include "grid.cuh"
 #include "exposure.hpp"
@@ -18,22 +19,6 @@ void check_cuda(cudaError_t result, const char* operation) {
     if (result != cudaSuccess)
         throw std::runtime_error(std::string(operation) + ": " + cudaGetErrorString(result));
 }
-
-// A retained frame can be rendered by a thread different from the one that decoded it.
-// Keep the decoder's context current for both the launch and temporary storage lifetime.
-class CurrentContext {
-  public:
-    explicit CurrentContext(CUcontext context) {
-        if (cuCtxPushCurrent(context) != CUDA_SUCCESS)
-            throw std::runtime_error("cannot enter the decoder's CUDA context");
-    }
-    CurrentContext(const CurrentContext&) = delete;
-    CurrentContext& operator=(const CurrentContext&) = delete;
-    ~CurrentContext() {
-        CUcontext previous;
-        cuCtxPopCurrent(&previous);
-    }
-};
 
 // Keep by-value kernel parameters within the portable 4 KiB launch budget.
 static_assert(sizeof(Job) + 2 * sizeof(void*) + sizeof(size_t) <= 4096);

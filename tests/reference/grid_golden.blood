@@ -133,3 +133,87 @@ test "sisu360 golden seam placement and projection cells" {
         }
     }
 }
+
+// Preserve the fork's actual interpolation, transfer curve and RGB order.
+// Emit only checksums of synthetic code ramps, cube layers and finished views.
+test "sisu360 golden I-Log grade" {
+    provide { std.sys.SystemStdio, std.tasks.PoolTasks } {
+        let table = Grade.i_log()
+        for b in 0..65 {
+            let sum: u64 = 0
+            for g in 0..65 {
+                for r in 0..65 {
+                    let colour = table.apply(std.simd.f32x4.from_array([r.to_f32() / 64.0, g.to_f32() / 64.0, b.to_f32() / 64.0, 0.0]))
+                    for lane in 0..3 {
+                        sum = golden_checksum(sum, colour.lane(lane).to_bits().to_u64())
+                    }
+                }
+            }
+            std.sys.Stdio.eprintln("SISU_ILOG,$b,$sum")
+        }
+        for kind in 0..5 {
+            let sum: u64 = 0
+            for i in 0..1027 {
+                let x = (i.to_f32() - 1.0) / 1024.0
+                let rgb = match kind {
+                    0 => [x, x, x, 0.0],
+                    1 => [x, 0.0, 1.0, 0.0],
+                    2 => [1.0f32, x, 0.0, 0.0],
+                    3 => [0.0f32, 1.0, x, 0.0],
+                    _ => [x, 1.0 - x, 0.3721, 0.0],
+                }
+                let colour = table.apply(std.simd.f32x4.from_array(rgb))
+                for lane in 0..3 {
+                    sum = golden_checksum(sum, colour.lane(lane).to_bits().to_u64())
+                }
+            }
+            let key = kind + 65
+            std.sys.Stdio.eprintln("SISU_ILOG,$key,$sum")
+        }
+        let grade: Option<Grade> = .Some(table)
+        let front = FisheyeLens {
+            mirror: 1.0, focal_x: 48.0, focal_y: 48.0, centre_x: 64.0, centre_y: 64.0
+            distortion: [0.0; 13], lens_from_camera: NO_ROTATION.matrix(), cover_scale: 1.0
+        }
+        let rear = FisheyeLens { lens_from_camera: Quat.about_y(PI).matrix(), ..front }
+        let stitcher = Stitcher.new([front, rear])
+        let size = lens_pictures_bytes(128)
+        let bytes = std.bytes.Bytes.zeroed(size)
+        golden_texture(mut bytes.slice_mut(0, size))
+        let pictures = LensPictures { bytes: bytes.view_of(), lens_px: 128 }
+        let pose = FramePose { camera_from_world: [[NO_ROTATION.matrix(); 17]; 2] }
+        let a = View.through_camera(Aim { yaw: -90.0, pitch: 3.0, roll: 5.0, fov: 50.0 }, 37, 19)
+        let b = View.through_camera(Aim { yaw: 90.0, pitch: 3.0, roll: 5.0, fov: 50.0 }, 37, 19)
+        for test_case in 0..3 {
+            let fine: u64 = if test_case == 2 { 2 } else { 1 }
+            let width = 37 * fine
+            let height = 19 * fine
+            let light = Light.dark(width, height)
+            let rgb = blank_picture(width, height)
+            if test_case == 0 {
+                stitcher.expose(pictures, [a], pose, grade, fine, mut light)
+            } else {
+                stitcher.expose(pictures, [a, b], pose, grade, fine, mut light)
+            }
+            light.develop(mut rgb.slice_mut(0, rgb.len()))
+            let pixels = rgb.view_of()
+            let sum: u64 = 0
+            for y in 0..19 {
+                for x in 0..37 {
+                    for channel in 0..3 {
+                        let value: u64 = 0
+                        for dy in 0..fine {
+                            for dx in 0..fine {
+                                let at = (y * fine + dy) * width + x * fine + dx
+                                value = value + pixels.load_u16_le(2 * (3 * at + channel)).to_u64()
+                            }
+                        }
+                        sum = golden_checksum(sum, value / (fine * fine))
+                    }
+                }
+            }
+            let key = test_case + 70
+            std.sys.Stdio.eprintln("SISU_ILOG,$key,$sum")
+        }
+    }
+}

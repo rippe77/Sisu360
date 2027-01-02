@@ -3165,3 +3165,33 @@ specified times and preserved the original decoded samples through
 ALAC. Its mean absolute BGR error against the uncompressed output was
 2.22 codes. An application-owned writer and equivalent full-cut
 comparison remain open.
+
+### Synthetic I-Log rendering
+
+Use the [pinned fork's color controls](../tests/reference/reframe360-9695556.md#regenerate-the-synthetic-golden-vectors)
+with the unmodified `grade.blood` implementation. The host test hashes
+the three output float bit patterns in RGB order over 274,625 cube
+nodes and 5,135 ramp samples. The other three checksums cover a single
+37 × 19 RGB48 view, a shutter averaging two different lens directions,
+and those views accumulated at double size before integer downsampling.
+This distinguishes a per-sample grade from grading the finished picture.
+The host checks and all three image checks matched on MSVC and GCC.
+NVCC reproduced the same image checksums on Windows and WSL2 Linux.
+The CPU controls also passed with clang-cl and Linux Clang.
+
+The default grade is off. A graded camera source shares one 65³ table
+with its retained frames. The immutable CPU table is built lazily.
+CUDA uploads 4,394,000 bytes once for a graded source in its decoder
+context. A retained frame can still render after closing the source.
+See [the Python regressions](../tests/test_grade.py) for exact 8- and
+16-bit CPU/CUDA output, unmodified seam values, output tags, Rec.709
+pass-through, conflicting primaries and unavailable curves.
+
+The 10-bit FFV1 tests repeat the [matrix controls](#synthetic-input-matrix-check-for-i-log)
+with a synthetic trailer before and after enabling the grade. Check the
+encoded stream tags as well as the decoded P010 codes. Omitting the
+frame-level `setparams` filter lost color tags during fixture creation
+and changed the two non-neutral results. The expected codes were kept.
+This covers software normalization. No original X5 or X6 I-Log take
+has been qualified. These tests establish neither camera support nor
+how a display should be calibrated.

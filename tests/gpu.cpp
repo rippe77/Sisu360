@@ -1,5 +1,5 @@
 #include <sisu360/cuda.hpp>
-#include "grid_fixture.hpp"
+#include "grade_fixture.hpp"
 #include <cuda_runtime_api.h>
 #include <algorithm>
 #include <cmath>
@@ -174,6 +174,10 @@ Picture upload_texture(const Frame& first, const Picture& texture) {
 void check_device_grid(const Frame& first) {
     auto device = upload_texture(first, test::grid_texture());
     test::check_fork_grid(test::dual_picture(test::dual_metadata(128), device));
+    const auto graded = test::dual_metadata(128);
+    const auto* pool = reinterpret_cast<const AVHWFramesContext*>(device->hw_frames_ctx->data);
+    graded->grade = reference::cuda_ilog_table(pool->device_ref);
+    test::check_grade_images(test::dual_picture(graded, device));
     auto cube = test::cube_texture();
     for (auto& strip : cube->pic)
         strip = upload_texture(first, strip);

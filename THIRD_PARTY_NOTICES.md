@@ -14,6 +14,10 @@ The optical mapping, overlap grid and blend in `src/metadata.cpp`, `src/render.c
 The shot-wide lens size selection in `src/render.cpp` follows `clip.blood`
 and `view.blood`. The area filter in `src/reduction.cuh` was implemented
 independently against measured FFmpeg output.
+The I-Log transfer curve, display mapping and trilinear interpolation in
+`src/reference_grade.cpp` and `src/reference_grade.cuh` follow
+`grade.blood`. The placement of the grade in `src/grid.cuh` and
+`src/render.cpp` follows `graded_light` in `stitch.blood`.
 The virtual shutter accumulation in `src/grid.cuh` and `src/render.cpp`
 follows `Light.develop` and `graded_light` in `stitch.blood`.
 The camera and time curves and exposure planning in `src/reference_curve.cpp`

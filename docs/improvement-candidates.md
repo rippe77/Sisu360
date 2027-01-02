@@ -324,3 +324,15 @@ spanned 16–46%. Keep one thread. The measurements do not separate
 decoder, filter and transfer time. Profile the normalization stage
 and check exact P010 planes on both platforms before attempting a
 different filter or transfer schedule.
+
+## Native I-Log input normalization
+
+The two non-neutral synthetic 10-bit patches in the
+[grade checks](validation.md#synthetic-i-log-rendering) changed when the
+FFV1 fixture lost its range and matrix tags. Neutral grey alone cannot
+detect this failure. A BT.709 transfer flag can coexist with BT.2020
+primaries or a camera I-Log marker. For each native X5 and X6 mode
+record the trailer and stream color fields separately, compare P010
+codes on saturated patches after software and NVDEC normalization, then
+compare the graded RGB48 before encoding. Do not infer the recording
+curve from the output appearance or the transfer flag alone.

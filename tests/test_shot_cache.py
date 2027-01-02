@@ -53,6 +53,9 @@ def case(tmp_path, monkeypatch):
 
         def __init__(self, path, spec, **options):
             self.bits = spec.bits
+            state.grade = options["color_grade"]
+            self.info = SimpleNamespace(ilog_to_rec709=getattr(state, "convert", False),
+                                        output_color="Rec.709")
             state.opens += 1
 
         def samples(self, index):
@@ -93,7 +96,7 @@ def case(tmp_path, monkeypatch):
                         SimpleNamespace(den=24, num=1, motion_step_pts=1))
     monkeypatch.setattr(compare.subprocess, "run", diagnostic)
     monkeypatch.setattr(compare, "compare_images", trace)
-    monkeypatch.setattr(compare, "check_export", lambda *a, **k: "Rec.709")
+    monkeypatch.setattr(compare, "check_export", lambda *a, **k: getattr(state, "color", "Rec.709"))
     monkeypatch.setattr(compare, "probe_output", lambda *a, **k: None)
     args = SimpleNamespace(diagnostic=sys.executable, frames=2, width=32, height=16, freeze=0,
                            layout="insta", proxy=False, rate=None, advance=1, yaw=0, end_yaw=1,
@@ -211,3 +214,20 @@ def test_cross_volume_disk_full_preserves_only_checksums(case, monkeypatch):
     assert case.run()["reference"] == "checksums"
     case.state.changed = (1, 8)
     assert case.run()["reference"] == "regenerated"
+
+
+@pytest.mark.parametrize("recorded,convert", [("Rec.709", False), ("I-Log", True)])
+def test_comparison_forwards_and_checks_grade(case, recorded, convert):
+    case.args.color_grade = "rec709"
+    case.state.color = recorded
+    case.state.convert = not convert
+    with pytest.raises(case.error, match="grade disagree"):
+        case.run()
+    case.state.convert = convert
+    case.run()
+    assert case.state.grade == "rec709"
+    assert case.run()["reference"] == "checksums"
+    case.args.color_grade = "none"
+    case.run()
+    assert case.state.grade == "none"
+    assert case.state.commands == 3

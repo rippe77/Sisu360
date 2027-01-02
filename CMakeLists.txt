@@ -13,7 +13,7 @@ include(cmake/FFmpeg.cmake)
 add_library(sisu360 STATIC src/source.cpp src/metadata.cpp src/render.cpp
   src/orientation.cpp src/reference_orientation.cpp src/motion.cpp src/max.cpp
   src/legacy.cpp src/seam.cpp src/reference_curve.cpp src/reference_plan.cpp
-  src/reference_normalization.cpp)
+  src/reference_normalization.cpp src/reference_grade.cpp)
 sisu360_development_options(sisu360)
 target_compile_features(sisu360 PUBLIC cxx_std_20)
 target_include_directories(sisu360 PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
@@ -27,7 +27,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
     set(reference_rounding "/clang:-ffp-contract=off")
   endif()
   set_source_files_properties(src/render.cpp src/reference_orientation.cpp src/reference_curve.cpp
-    src/reference_plan.cpp PROPERTIES
+    src/reference_plan.cpp src/reference_grade.cpp tests/exposure.cpp PROPERTIES
     COMPILE_OPTIONS "${reference_rounding}")
   unset(reference_rounding)
 endif()

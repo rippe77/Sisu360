@@ -288,17 +288,20 @@ PYBIND11_MODULE(_sisu360,m) {
     m.def("open_shot",
           [](std::filesystem::path path, ShotSpec spec, std::string backend, std::string lens,
              std::filesystem::path proxy, bool preview, int start_frame,
-             std::optional<int> end_frame, bool prefetch, bool software_decode) {
+             std::optional<int> end_frame, bool prefetch, bool software_decode,
+             std::string color_grade) {
               py::gil_scoped_release release;
               ShotOptions options{.backend = std::move(backend), .lens = std::move(lens),
                                   .proxy = std::move(proxy), .preview = preview,
                                   .start_frame = start_frame, .end_frame = end_frame,
-                                  .prefetch = prefetch, .software_decode = software_decode};
+                                  .prefetch = prefetch, .software_decode = software_decode,
+                                  .color_grade = std::move(color_grade)};
               return std::make_unique<PythonShot>(Shot(path, spec, options));
           },
           "path"_a, "spec"_a, "backend"_a = "cpu", "lens"_a = "auto",
           "proxy"_a = "", py::kw_only(), "preview"_a = false, "start_frame"_a = 0,
-          "end_frame"_a = py::none(), "prefetch"_a = false, "software_decode"_a = false);
+          "end_frame"_a = py::none(), "prefetch"_a = false, "software_decode"_a = false,
+          "color_grade"_a = "none");
     py::class_<Info>(m,"Info")
 #define FIELD(name) .def_readonly(#name,&Info::name)
         FIELD(layout) FIELD(model) FIELD(color) FIELD(calibration) FIELD(backend) FIELD(fallback)
@@ -308,7 +311,8 @@ PYBIND11_MODULE(_sisu360,m) {
         FIELD(primaries) FIELD(transfer) FIELD(matrix) FIELD(range) FIELD(source_bits)
         FIELD(stream_probes) FIELD(motion_frames) FIELD(motion_step_pts) FIELD(lens_explicit)
         FIELD(seam) FIELD(orientation) FIELD(seam_reset_pts) FIELD(reframe_divisor)
-        FIELD(seam_history);
+        FIELD(seam_history) FIELD(output_color) FIELD(output_primaries) FIELD(output_transfer)
+        FIELD(ilog_to_rec709);
 #undef FIELD
     py::class_<Frame>(m,"Frame")
         .def_property_readonly("pts",&Frame::pts)
@@ -411,29 +415,33 @@ PYBIND11_MODULE(_sisu360,m) {
         "inspect",
         [](std::filesystem::path path, std::string layout, std::string backend, std::string lens,
            std::filesystem::path proxy, bool motion, std::string seam, std::string orientation,
-           std::optional<int64_t> seam_reset_pts, int divisor, std::string seam_history) {
+           std::optional<int64_t> seam_reset_pts, int divisor, std::string seam_history,
+           std::string color_grade) {
             py::gil_scoped_release release;
             return sisu360::inspect(path, {.layout = layout, .backend = backend, .lens = lens,
                 .proxy = proxy, .motion = motion, .seam = seam, .orientation = orientation,
                 .seam_reset_pts = seam_reset_pts, .reframe_divisor = divisor,
-                .seam_history = seam_history});
+                .seam_history = seam_history, .color_grade = std::move(color_grade)});
         },
         "path"_a, "layout"_a = "auto", "backend"_a = "cpu", "lens"_a = "auto", "proxy"_a = "",
         "motion"_a = false, "seam"_a = "fixed", "orientation"_a = "native",
-        "seam_reset_pts"_a = py::none(), "reframe_divisor"_a = 1, "seam_history"_a = "timeline");
+        "seam_reset_pts"_a = py::none(), "reframe_divisor"_a = 1, "seam_history"_a = "timeline",
+        "color_grade"_a = "none");
     m.def(
         "open",
         [](std::filesystem::path path, std::string layout, std::string backend, std::string lens,
            std::filesystem::path proxy, bool motion, std::string seam, std::string orientation,
-           std::optional<int64_t> seam_reset_pts, int divisor, std::string seam_history) {
+           std::optional<int64_t> seam_reset_pts, int divisor, std::string seam_history,
+           std::string color_grade) {
             py::gil_scoped_release release;
             return std::make_unique<PythonSource>(
                 sisu360::open(path, {.layout = layout, .backend = backend, .lens = lens,
                     .proxy = proxy, .motion = motion, .seam = seam, .orientation = orientation,
                     .seam_reset_pts = seam_reset_pts, .reframe_divisor = divisor,
-                    .seam_history = seam_history}));
+                    .seam_history = seam_history, .color_grade = std::move(color_grade)}));
         },
         "path"_a, "layout"_a = "auto", "backend"_a = "cpu", "lens"_a = "auto", "proxy"_a = "",
         "motion"_a = false, "seam"_a = "fixed", "orientation"_a = "native",
-        "seam_reset_pts"_a = py::none(), "reframe_divisor"_a = 1, "seam_history"_a = "timeline");
+        "seam_reset_pts"_a = py::none(), "reframe_divisor"_a = 1, "seam_history"_a = "timeline",
+        "color_grade"_a = "none");
 }

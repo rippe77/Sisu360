@@ -68,6 +68,9 @@ struct SeamShift {
     float apart;
     Vec colour;
 };
+namespace reference {
+struct GradePoint;
+}
 struct Job {
     Surface surface[2];
     Lens lens[2];
@@ -78,6 +81,7 @@ struct Job {
     double focal = 1;
     Mat64 precise_view, image_from_world;
     const CellOptics* optics = nullptr;
+    const reference::GradePoint* grade = nullptr;
     Mat pose[2][17];
     bool rolling=false, supersample=false, adaptive=false, cells=false, small=false;
     SeamShift shifts[seam_steps];
