@@ -2396,7 +2396,34 @@ The slowest took 23.23 ms. Aggregate CPU use spanned 10–59% with
 concurrent work. Repeat under matched load before drawing conclusions
 about small differences. The CPU route at 960 pixels did not beat the
 fork's total time. These measurements exclude the display and user
-interaction. Original recordings and MAX need separate coverage.
+interaction.
+
+#### Steady preview latency from originals
+
+Repeat the same Windows benchmark at 960 × 540 with `--input x4-original`
+and `SISU360_ORIGINAL` for each bare X4, or `--input max-original` and
+`SISU360_MAX` for MAX. The default remains `--input x4-proxy`. Require
+the selected file, source quality, layout and output size to agree.
+All six 120-picture runs matched the pinned fork's source selections,
+RGB48 and BGR8 before timing. These measurements used build `48942f6`.
+
+| Original | Backend | First ms | Steady p95 ms | Steady p99 ms | Over interval / 357 | All ms | Fork all ms |
+|---|---|---:|---:|---:|---:|---:|---:|
+| X4 24 | CPU | 917 | 190.28 | 203.79 | 320 | 14946 | 4650 |
+| X4 24 | CUDA | 177 | 21.19 | 24.42 | 0 | 2077 | 6012 |
+| X4 30000/1001 | CPU | 783 | 117.21 | 137.37 | 329 | 9234 | 5078 |
+| X4 30000/1001 | CUDA | 172 | 26.08 | 28.14 | 1 | 2535 | 6986 |
+| MAX 30000/1001 | CPU | 897 | 49.27 | 66.39 | 59 | 4682 | 2307 |
+| MAX 30000/1001 | CUDA | 124 | 6.31 | 6.85 | 0 | 670 | 2527 |
+
+Times are medians of three alternating pairs. Counts include all
+119 steady requests per pair. The slowest CUDA request for the
+30000/1001 X4 took 33.46 ms. CPU delivery exceeded a frame interval
+frequently on originals. Aggregate CPU usage spanned 14–55% and some
+runs overlapped synthetic builds. The fork always used NVDEC, NVENC
+and file playback. The totals compare workflows and include different
+delivery costs. Repeat on Linux and measure the consumer display loop
+before drawing conclusions about interactive playback.
 
 ### OpenCV NVENC video-only
 
@@ -2765,7 +2792,10 @@ time for throughput.
 On Windows, all 40 cached X4 and MAX shot comparisons passed with
 `--prefetch`. The two independent 120-picture UHD checksum passes
 on CPU and CUDA matched the same fork output at both depths, including
-three backward requests each. Windows and WSL2 Linux synthetic tests
+three backward requests each. WSL2 Linux repeated the complete UHD
+checksum sweep on CPU and CUDA using the same private per-picture
+expectations and passed both depths and all replay requests.
+Windows and WSL2 Linux synthetic tests
 cover repeated access, seeks with an unused prefetched picture, a
 clipped range, recovery around a damaged next packet and CUDA OpenCV
 targets with pitched storage across multiple shutter groups.

@@ -43,9 +43,12 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      at 24 fps and repeat strict two-depth timing at both rates.
    - [x] Measure [steady preview latency](../../validation.md#steady-preview-latency-after-grid-reuse)
      at both X4 LRV rates and two host sizes with Windows CPU and CUDA.
-   - [ ] Extend the sustained preview checks to original X4 and MAX,
-     Linux and the consumer's display loop. Report load and time to
-     first image separately from steady delivery.
+   - [x] Measure [original X4 and MAX preview](../../validation.md#steady-preview-latency-from-originals)
+     on Windows CPU and CUDA. Separate first image time and steady
+     delivery and count requests over the source frame interval.
+   - [ ] Extend the sustained preview checks to Linux and the consumer's
+     display loop. Investigate software decoding on originals separately
+     from projection of a retained picture.
 2. [x] **Build and verify optional CUDA OpenCV.** Build OpenCV 5.1 with
    Python bindings and the CUDA modules on Windows and Linux in isolated
    development environments. Verify four views from one decoded X4 instant

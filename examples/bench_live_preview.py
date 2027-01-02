@@ -1,4 +1,4 @@
-"""Time delivery of a moving X4 LRV preview to a host image consumer."""
+"""Time delivery of a moving X4 or MAX preview to a host image consumer."""
 
 import argparse
 from fractions import Fraction
@@ -23,12 +23,16 @@ def reference(args, env, payload, source, output, *, diagnostic=False):
     tool = args.diagnostic if diagnostic else args.reference
     cmd = [tool, "shot-preview", "-", "--decoder", "nvdec", "--encoder", "nvenc",
            "--color-grade", "rec709", "-o", str(output)]
+    if not args.proxy:
+        cmd.append("--original")
     start = perf_counter()
     run = subprocess.run(cmd, input=payload, env=env, capture_output=True, timeout=120)
     require(run.returncode == 0 and output.is_file(), "pinned preview failed")
     result = json.loads(run.stdout)
     require(same_file(source, result.get("rendered_from")) and result["is_preview"]
-            and result["source_quality"] == "proxy" and result["validation"]["valid"]
+            and result["source_quality"] == ("proxy" if args.proxy else "original")
+            and result["validation"]["valid"]
+            and result["width"] == args.width and result["height"] == args.height
             and result["validation"]["recorded_colour"] == "Rec.709",
             "pinned preview selected different material or colour")
     require(result.get("decoder") == "nvdec" and result.get("encoder") == "h264_nvenc",
@@ -100,24 +104,39 @@ def capture(args, original, options, start_pts, step, *, trace=None):
     return differing_rgb48
 
 
+def preview_input(args):
+    args.proxy = args.input == "x4-proxy"
+    args.layout = "max_eac" if args.input == "max-original" else "insta"
+    variable = "SISU360_MAX" if args.layout == "max_eac" else "SISU360_ORIGINAL"
+    original = Path(os.environ[variable]).resolve(strict=True)
+    options = dict(motion=True, orientation="reframe")
+    if args.layout == "insta":
+        options.update(lens="bare", seam="reframe")
+    if args.proxy:
+        proxy = Path(os.environ["SISU360_PROXY"]).resolve(strict=True)
+        require(not original.samefile(proxy), "expected a matching distinct LRV")
+        options.update(proxy=proxy)
+    return original, options
+
+
 def benchmark(args):
     require(2 <= args.frames <= 120 and args.start >= 0 and args.repeat > 0, "invalid preview range")
     require(all(16 <= n <= 960 and n % 2 == 0 for n in (args.width, args.height)),
             "preview dimensions must be even and between 16 and 960")
     require(args.frames * args.width * args.height * 6 <= 512 * 1024**2,
             "diagnostic budget exceeded")
-    original = Path(os.environ["SISU360_ORIGINAL"]).resolve(strict=True)
-    proxy = Path(os.environ["SISU360_PROXY"]).resolve(strict=True)
-    require(not original.samefile(proxy), "expected a matching distinct LRV")
-    options = dict(lens="bare", proxy=proxy, motion=True, orientation="reframe", seam="reframe")
+    original, options = preview_input(args)
+    source = options.get("proxy", original)
     info = s.inspect(original, **options)
+    require(info.layout == args.layout, "unexpected camera layout")
     step = info.motion_step_pts
     require(step > 0 and args.start + args.frames <= info.motion_frames, "missing source coverage")
     args.interval = info.num * step / info.den
     pts = info.start_pts + args.start * step
     args.end_yaw = args.yaw + 2 * (args.frames - 1)
-    options.update(seam_reset_pts=pts, reframe_divisor=s.reframe_divisor(
-        info.height, [s.View(args.width, args.height, fov=args.fov, projection=args.projection)]))
+    if args.layout == "insta":
+        options.update(seam_reset_pts=pts, reframe_divisor=s.reframe_divisor(
+            info.height, [s.View(args.width, args.height, fov=args.fov, projection=args.projection)]))
     _, payload = shot_settings(args, original, Fraction(info.den, info.num * step), 16)
     document = json.dumps(payload, allow_nan=False).encode()
     decoder = shutil.which(os.environ.get("FFMPEG", "ffmpeg"))
@@ -129,13 +148,14 @@ def benchmark(args):
     with TemporaryDirectory() as work:
         folder = Path(work)
         reference(args, dict(env, REFRAME360_RAW_DIR=work, REFRAME360_RAW_RGB="1"),
-                  document, proxy, folder / "check.mp4", diagnostic=True)
+                  document, source, folder / "check.mp4", diagnostic=True)
         differing_rgb48 = capture(args, original, options, pts, step, trace=folder)
     for index in range(args.repeat):
         with TemporaryDirectory() as work:
-            jobs = (("reference", reference, (args, env, document, proxy, Path(work) / "preview.mp4")),
+            jobs = (("reference", reference, (args, env, document, source, Path(work) / "preview.mp4")),
                     ("capture", capture, (args, original, options, pts, step)))
-            row = dict(pair=index + 1, backend=args.backend, width=args.width, height=args.height,
+            row = dict(pair=index + 1, backend=args.backend, input=args.input,
+                       width=args.width, height=args.height,
                        exact_frames=args.frames, differing_rgb48_pixels=differing_rgb48,
                        comparison="bgr8" if args.bgr8_only else "bgr8+rgb48")
             for name, run, params in jobs if index % 2 == 0 else reversed(jobs):
@@ -151,6 +171,8 @@ def main():
                         freeze=0, shutter=0, end_shutter=0, advance=1)
     parser.add_argument("--reference", required=True, help="plain pinned reframe360 executable")
     parser.add_argument("--diagnostic", required=True, help="pinned fork with raw exposure trace")
+    parser.add_argument("--input", choices=("x4-proxy", "x4-original", "max-original"),
+                        default="x4-proxy", help="use only confirmed bare X4 optics")
     parser.add_argument("--backend", choices=("cpu", "cuda"), default="cuda",
                         help="Sisu360 backend, the fork always uses NVDEC and NVENC")
     parser.add_argument("--width", type=int, default=960)

@@ -29,6 +29,27 @@ def test_preview_latency_excludes_first_seek(monkeypatch):
     assert steady_latency([1., .01], .04)["p99_s"] == .01
 
 
+@pytest.mark.parametrize("kind", ["x4-proxy", "x4-original", "max-original"])
+def test_preview_fixture_selection(tmp_path, monkeypatch, kind):
+    pytest.importorskip("cv2")
+    monkeypatch.syspath_prepend(str(BENCH.parent))
+    from bench_live_preview import preview_input
+
+    for key in ("MAX", "ORIGINAL", "PROXY"):
+        path = tmp_path / key
+        path.touch()
+        monkeypatch.setenv("SISU360_" + key, str(path))
+    args = SimpleNamespace(input=kind)
+    original, options = preview_input(args)
+    assert original == tmp_path / ("MAX" if kind == "max-original" else "ORIGINAL")
+    assert options["motion"] and options["orientation"] == "reframe"
+    if kind == "max-original":
+        assert args.layout == "max_eac" and "lens" not in options and "seam" not in options
+    else:
+        assert args.layout == "insta" and options["lens"] == "bare" and options["seam"] == "reframe"
+    assert args.proxy == ("proxy" in options) == (kind == "x4-proxy")
+
+
 @pytest.fixture
 def command(tmp_path):
     clip = tmp_path / "private-name.y4m"
