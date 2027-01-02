@@ -2296,6 +2296,16 @@ at 2× with a virtual shutter varying from 210° to 180°. Across the
 three originals, 100 ordered shutter samples and nine replayed outputs
 matched per backend.
 
+Three additional original MAX recordings at 25 fps group several SHUT
+streams inside a GPMF packet and omit the device name. The pinned fork
+accepted these recordings. The port now validates each exposure group
+against its own timestamp and cumulative counter, while retaining the
+HEVC strip, track clock and raw sensor checks. Windows CPU and CUDA each
+matched all four 1536 × 864 directions at both bit depths on all three
+recordings. An installed WSL2 CUDA wheel matched the eight Windows
+rasters on one of them. Synthetic checks also reject overlapping groups
+and ambiguous split-group tails.
+
 On WSL2, an installed wheel built with GCC 14.2 and CUDA 13.1 matched
 seven pictures from a clipped X4 LRV and five from a MAX original in the
 pinned comparison traces. CPU and CUDA each matched both output

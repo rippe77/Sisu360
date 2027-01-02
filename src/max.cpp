@@ -9,6 +9,7 @@
 #include <limits>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 namespace sisu360 {
 namespace {
@@ -90,7 +91,8 @@ struct Channel {
 
 // Non-owning views into one demuxed packet.
 struct Sensors {
-    Channel camera, gravity, image, shutter, gyro, accel;
+    Channel camera, gravity, image, gyro, accel;
+    std::vector<Channel> shutters;
     Mat gyro_axes;
 };
 
@@ -134,12 +136,13 @@ void channel(Bytes bytes, Sensors& sensors, bool motion, bool read_accel) {
     }
     if (rows.key.empty())
         return;
+    Channel shutter_rows;
     auto& out = rows.key == "CORI"   ? sensors.camera
                 : rows.key == "GRAV" ? sensors.gravity
                 : rows.key == "IORI" ? sensors.image
                 : rows.key == "GYRO" ? sensors.gyro
                 : rows.key == "ACCL" ? sensors.accel
-                                     : sensors.shutter;
+                                     : shutter_rows;
     const bool shutter = rows.key == "SHUT";
     const bool vector = rows.key == "GRAV" || rows.key == "GYRO" || rows.key == "ACCL";
     const auto width = shutter ? 4u : vector ? 6u : 8u;
@@ -166,10 +169,12 @@ void channel(Bytes bytes, Sensors& sensors, bool motion, bool read_accel) {
     out.rows = rows.data;
     out.width = width;
     out.timestamp = unsigned_value(stamp.data);
+    if (shutter)
+        sensors.shutters.push_back(shutter_rows);
 }
 
-// Check identity only in the device that owns both attitude channels. Ignore
-// unrelated sensor contents and never copy arbitrary metadata to Info.
+// Some MAX footage omits the device name. Validate any supplied name in the
+// device with both attitude channels and retain the independent strip checks.
 Sensors sensors(Bytes bytes, bool motion, bool read_accel) {
     Sensors result;
     while (!bytes.empty()) {
@@ -191,9 +196,9 @@ Sensors sensors(Bytes bytes, bool motion, bool read_accel) {
         }
         if (values.camera.count() || values.gravity.count() || values.image.count()) {
             require(!result.camera.count() && values.camera.count() && values.gravity.count() &&
-                        name.data == "GoPro Max",
+                        (name.key.empty() || name.data == "GoPro Max"),
                     "unsupported MAX device or missing sensor channels");
-            result = values;
+            result = std::move(values);
         }
     }
     require(result.camera.count(), "missing MAX device and sensor evidence");
@@ -304,7 +309,6 @@ template <class T> struct Timeline {
     static constexpr bool reference = std::is_same_v<T, double>;
     struct Boundary {
         size_t poses, exposures;
-        double shutter_error_us;
     };
     std::int64_t ticks;
     std::vector<MotionQuaternion> attitudes;
@@ -313,6 +317,7 @@ template <class T> struct Timeline {
     GyroClock<T> gyro;
     AccelerometerClock accel;
     std::vector<Boundary> packets;
+    std::vector<double> shutter_errors;
     std::optional<std::uint64_t> origins[4];
     std::uint64_t start_us = 0;
     bool image = false, shutter = false;
@@ -343,7 +348,7 @@ template <class T> struct Timeline {
         auto& origin = origins[index];
         if (c.total) {
             require(*c.total >= end, "invalid MAX cumulative count");
-            if (packets.empty())
+            if (offset == 0)
                 origin = *c.total - end;
             require(origin && *origin == *c.total - end, "gap in MAX sensor counter");
         } else {
@@ -355,10 +360,11 @@ template <class T> struct Timeline {
     }
 
     void append(const Sensors& s) {
+        const bool has_shutter = !s.shutters.empty();
         if (packets.empty()) {
             start_us = s.camera.timestamp;
             image = s.image.count() != 0;
-            shutter = s.shutter.count() != 0;
+            shutter = has_shutter;
         }
         const size_t count = s.camera.count(), at = pose_count();
         if (!packets.empty())
@@ -370,19 +376,23 @@ template <class T> struct Timeline {
                 accel.append(s.accel, start_us, period_s);
         }
         require(s.gravity.count() == count && s.image.count() == (image ? count : 0) &&
-                    bool(s.shutter.count()) == shutter,
+                    has_shutter == shutter,
                 "inconsistent MAX sensor packet");
         require(error_us(s.camera, at, 0) <= 1000 && error_us(s.gravity, at, 1) <= 1000 &&
                     (!image || error_us(s.image, at, 2) <= 1000),
                 "shifted MAX attitude clock");
         require(origins[0] == origins[1] && (!image || origins[0] == origins[2]),
                 "inconsistent MAX attitude counters");
-        const size_t exposures = packets.empty() ? 0 : packets.back().exposures;
-        const double error = shutter ? error_us(s.shutter, exposures, 3) : 0;
-        for (size_t i = 0; i < s.shutter.count(); ++i) {
-            const auto bits = std::uint32_t(unsigned_value(s.shutter.rows.substr(4 * i, 4)));
-            const float seconds = std::bit_cast<float>(bits);
-            require(seconds > 0 && seconds <= 1, "invalid MAX exposure");
+        size_t exposures = packets.empty() ? 0 : packets.back().exposures;
+        // A MAX GPMF packet can carry several consecutive SHUT streams.
+        for (const auto& group : s.shutters) {
+            shutter_errors.push_back(error_us(group, exposures, 3));
+            for (size_t i = 0; i < group.count(); ++i) {
+                const auto bits = std::uint32_t(unsigned_value(group.rows.substr(4 * i, 4)));
+                const float seconds = std::bit_cast<float>(bits);
+                require(seconds > 0 && seconds <= 1, "invalid MAX exposure");
+            }
+            exposures += group.count();
         }
         for (size_t i = 0; i < count; ++i) {
             const auto body = s.camera.rotation<reference>(i, false);
@@ -394,13 +404,14 @@ template <class T> struct Timeline {
                 attitudes.push_back(body * roll);
             }
         }
-        packets.push_back({at + count, exposures + s.shutter.count(), error});
+        packets.push_back({at + count, exposures});
     }
 
     void check_shutter(bool tail) const {
-        const size_t n = packets.size(), count = packets.back().exposures;
+        const size_t n = shutter_errors.size(), count = packets.back().exposures;
         if (tail) {
-            require(n >= 3 && image && shutter && origins[0] && origins[0] == origins[1] &&
+            require(n >= 3 && n == packets.size() && image && shutter && origins[0] &&
+                        origins[0] == origins[1] &&
                         origins[0] == origins[2] && origins[0] == origins[3] &&
                         (count == frames || count + 1 == frames),
                     "unverified MAX orientation tail");
@@ -411,12 +422,14 @@ template <class T> struct Timeline {
         // Never relax the CORI, GRAV or IORI clock tolerance.
         size_t late = 0, run = 0;
         for (size_t i = 0; i < n; ++i) {
-            const auto [poses, exposures, error] = packets[i];
             const bool last = i + 1 == n;
-            if (tail && !last)
+            if (tail && !last) {
+                const auto [poses, exposures] = packets[i];
                 require(poses <= exposures + 2 && exposures <= poses + 1 &&
                             (i + 2 != n || poses == exposures || poses == exposures + 1),
                         "unaligned MAX exposure tail");
+            }
+            const auto error = shutter_errors[i];
             if (error <= 1000) {
                 run = 0;
                 continue;

@@ -453,7 +453,8 @@ def motion_packet(offset, change):
         return field(b"STRM", b"\0", clock + divisor + field(key, b"s", packed, len(packed)//3))
 
     name = b"Other Max" if offset and change == "switched" else b"GoPro Max"
-    payload = field(b"DVNM", b"c", name) + channel(b"CORI", rotations) + channel(b"GRAV", gravity)
+    payload = b"" if change.startswith("split-shutter") else field(b"DVNM", b"c", name)
+    payload += channel(b"CORI", rotations) + channel(b"GRAV", gravity)
     if change != "absent-gyro":
         payload += gyro_packet(offset, change)
     if change != "absent-accel":
@@ -461,18 +462,22 @@ def motion_packet(offset, change):
     if change in ("image-roll", "image-pitch"):
         turn = (9962, 0, 0, 872) if change == "image-roll" else (9962, 872, 0, 0)
         payload += channel(b"IORI", [one] * 3 + [turn] * 3)
-    if change.startswith("tail"):
-        if change != "tail-no-image":
+    if change.startswith("tail") or change.startswith("split-shutter"):
+        if change.startswith("tail") and change != "tail-no-image":
             payload += channel(b"IORI", [one] * 9)
         # A counted final exposure may lack a corresponding attitude sample.
         n = 4 if offset == 6 and change != "tail-closed" else 3
-        delay = 7300 if offset == 3 else 0
+        delay = 7300 if change.startswith("tail") and offset == 3 else 0
         if change == "tail-late" and offset == 6:
             delay = 1001
         start = 901 if change == "tail-misaligned" else 900
-        clock = field(b"STMP", b"J", struct.pack(">Q", 1000000 + offset * 40000 + delay), 8)
-        clock += field(b"TSMP", b"L", struct.pack(">I", start + offset + n), 4)
-        payload += field(b"STRM", b"\0", clock + field(b"SHUT", b"f", struct.pack(">f", .004) * n, 4))
+        split = change == "tail-split" or change.startswith("split-shutter")
+        for first, rows in ((0, 1), (1, n - 1)) if split else ((0, n),):
+            stamp = offset if change == "split-shutter-overlap" else offset + first
+            clock = field(b"STMP", b"J", struct.pack(">Q", 1000000 + stamp * 40000 + delay), 8)
+            clock += field(b"TSMP", b"L", struct.pack(">I", start + offset + first + rows), 4)
+            shutter = field(b"SHUT", b"f", struct.pack(">f", .004) * rows, 4)
+            payload += field(b"STRM", b"\0", clock + shutter)
     # Keep the raw demuxer packet size fixed even if the last sensor
     # group contains a different number of rows.
     payload += field(b"JUNK", b"c", bytes(1536 - len(payload)))
@@ -556,7 +561,8 @@ def test_max_reference_basis(tmp_path, strips, change, pitch, roll):
 
 @pytest.mark.parametrize("change", [
     "switched", "drift", "lost-sample", "short", "null-rotation", "null-gravity", "image-pitch",
-    "tail-late", "tail-misaligned", "tail-no-image", "shifted-counter",
+    "tail-late", "tail-misaligned", "tail-no-image", "tail-split", "split-shutter-overlap",
+    "shifted-counter",
     "gyro-shift", "gyro-rate", "gyro-backwards", "gyro-short", "gyro-count", "gyro-missing",
     "gyro-mirror", "gyro-nan",
 ])
@@ -609,6 +615,13 @@ def test_max_forward_seek_recovers_after_a_damaged_intermediate_picture(tmp_path
             source.seek_pts(3600)
         assert source.next() is None
         assert source.seek_pts(7200).pts == 7200
+
+
+def test_split_shutter_groups(tmp_path, strips):
+    path = moving_chart(tmp_path, strips, "split-shutter")
+    with s.open(path, motion=True, orientation="reframe") as source:
+        assert source.info.motion_frames == 6
+        assert source.seek_pts(5 * source.info.motion_step_pts).pts == 5 * source.info.motion_step_pts
 
 
 @pytest.mark.parametrize("change", ["tail", "tail-closed"])
