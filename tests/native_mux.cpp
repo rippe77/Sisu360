@@ -3,7 +3,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
+#include <numeric>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -83,10 +85,15 @@ std::vector<int16_t> read_pcm(const char* audio, int channels) {
     return pcm;
 }
 
-void write_mp4(AVFormatContext* input, std::span<const int16_t> pcm, const char* filename, int channels) {
+void write_mp4(AVFormatContext* input, std::span<const int16_t> pcm, const char* filename, int channels,
+               int fps_num, int fps_den) {
     constexpr int sample_rate = 48000;
-    constexpr AVRational clock{1, 30000};
-    constexpr int duration = 1001;
+    require(fps_num > 0 && fps_den > 0, "invalid video frame rate");
+    const int divisor = std::gcd(fps_num, fps_den);
+    const AVRational clock{1, fps_num / divisor};
+    const int duration = fps_den / divisor;
+    const auto movie_scale = std::lcm(int64_t{sample_rate}, int64_t{clock.den});
+    require(movie_scale <= std::numeric_limits<int>::max(), "video and audio clocks exceed MP4 timescale");
     check_ffmpeg(avformat_find_stream_info(input, nullptr), "read stream parameters");
     require(input->nb_streams == 1 && input->streams[0]->codecpar->video_delay == 0,
             "expected one H.264 stream without frame reordering");
@@ -96,7 +103,8 @@ void write_mp4(AVFormatContext* input, std::span<const int16_t> pcm, const char*
     auto bsf = own<av_bsf_free>(bsf_context);
     check_ffmpeg(avcodec_parameters_copy(bsf->par_in, input->streams[0]->codecpar), "copy input parameters");
     bsf->time_base_in = input->streams[0]->time_base;
-    check_ffmpeg(av_opt_set(bsf->priv_data, "tick_rate", "60000/1001", 0), "set H.264 clock");
+    const auto ticks = std::to_string(int64_t{clock.den} * 2) + "/" + std::to_string(duration);
+    check_ffmpeg(av_opt_set(bsf->priv_data, "tick_rate", ticks.c_str(), 0), "set H.264 clock");
     for (const auto* key : {"colour_primaries", "transfer_characteristics", "matrix_coefficients"})
         check_ffmpeg(av_opt_set_int(bsf->priv_data, key, 1, 0), "set known H.264 Rec.709 metadata");
     check_ffmpeg(av_opt_set_int(bsf->priv_data, "video_full_range_flag", 0, 0), "set limited range");
@@ -132,7 +140,8 @@ void write_mp4(AVFormatContext* input, std::span<const int16_t> pcm, const char*
     check_ffmpeg(avcodec_parameters_from_context(sound->codecpar, codec.get()), "export audio parameters");
     sound->time_base = codec->time_base;
     check_ffmpeg(avio_open(&output->pb, temporary.c_str(), AVIO_FLAG_WRITE), "open movie");
-    check_ffmpeg(av_opt_set_int(output->priv_data, "movie_timescale", 240000, 0), "set movie timescale");
+    check_ffmpeg(av_opt_set_int(output->priv_data, "video_track_timescale", clock.den, 0), "set video timescale");
+    check_ffmpeg(av_opt_set_int(output->priv_data, "movie_timescale", movie_scale, 0), "set movie timescale");
     check_ffmpeg(avformat_write_header(output.get(), nullptr), "write movie header");
 
     auto compressed = own<av_packet_free>(av_packet_alloc());
@@ -189,7 +198,8 @@ void write_mp4(AVFormatContext* input, std::span<const int16_t> pcm, const char*
         av_packet_rescale_ts(packet.get(), clock, picture->time_base);
         check_ffmpeg(av_interleaved_write_frame(output.get(), packet.get()), "mux video packet");
     }
-    require(next_picture > 0 && av_compare_ts(next_picture * duration, clock, samples, codec->time_base) == 0,
+    // Audio ends on the closest sample boundary. Video keeps its exact packet clock.
+    require(next_picture > 0 && av_rescale_q(next_picture * duration, clock, codec->time_base) == samples,
             "video and audio coverage differ");
     write_until(samples);
     write_audio(nullptr);

@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 from fractions import Fraction
+from math import lcm
 
 import numpy as np
 import pytest
@@ -60,13 +61,18 @@ def test_capture_opencv_nvenc(tmp_path):
 
 
 @pytest.mark.skipif(os.getenv("SISU360_TEST_NVENC") != "1", reason="optional OpenCV NVENC")
-def test_fractional_nvenc_stream_can_be_muxed_with_exact_video_and_audio_times(tmp_path):
+@pytest.mark.parametrize(("rate", "count"), [
+    (Fraction(30000, 1001), 10),
+    (Fraction(30000, 1001), 7),
+    (Fraction(30000, 1001), 8),
+    (Fraction(24), 7),
+])
+def test_nvenc_stream_preserves_exact_video_and_nearest_audio_boundary(tmp_path, rate, count):
     import cv2 as cv
 
     raw = tmp_path / "nv12.h264"
     movie = tmp_path / "fractional.mp4"
-    rate = Fraction(30000, 1001)
-    width, height, count = 320, 180, 10
+    width, height = 320, 180
     target = cv.cuda.GpuMat(height * 3 // 2, width, cv.CV_8UC1)
     chart = np.empty((height * 3 // 2, width), np.uint8)
     chart[:height, width//2:] = 195
@@ -90,33 +96,33 @@ def test_fractional_nvenc_stream_can_be_muxed_with_exact_video_and_audio_times(t
     raw_duration = 1 / (rate * Fraction(raw_probe["streams"][0]["time_base"]))
     assert raw_duration.denominator == 1
     sample_rate = 48000
-    sample_count = count * sample_rate / rate
-    midpoint = sample_count / 2
-    assert midpoint.denominator == 1
-    audio = np.zeros(int(sample_count), dtype="<i2")
-    audio[[int(midpoint), -1]] = [12000, -12000]
+    endpoint = count * sample_rate / rate
+    sample_count = int(endpoint + Fraction(1, 2))
+    audio = np.zeros(sample_count, dtype="<i2")
+    audio[[sample_count // 2, -1]] = [12000, -12000]
 
     # This fixture supplies limited-range BT.709 NV12 directly. Assign its
     # known color metadata and reconstruct the exact packet clock at muxing.
     ffmpeg = ["ffmpeg", "-v", "error", "-nostdin"]
     if native_mux := os.getenv("SISU360_TEST_NATIVE_MUX"):
+        mux_options = ["1", str(rate.numerator), str(rate.denominator)]
         pcm = tmp_path / "source.pcm"
         pcm.write_bytes(audio.tobytes())
-        subprocess.run([native_mux, raw, pcm, movie, "1"], check=True)
+        subprocess.run([native_mux, raw, pcm, movie, *mux_options], check=True)
         pcm.write_bytes(audio[:-1].tobytes())
         partial = tmp_path / "incomplete.mp4"
-        failed = subprocess.run([native_mux, raw, pcm, partial, "1"], capture_output=True)
+        failed = subprocess.run([native_mux, raw, pcm, partial, *mux_options], capture_output=True)
         assert failed.returncode and b"video and audio coverage differ" in failed.stderr
         assert not partial.exists() and not partial.with_suffix(".mp4.mux-work").exists()
     else:
-        h264 = ("h264_metadata=tick_rate=60000/1001:fixed_frame_rate_flag=1:"
+        h264 = (f"h264_metadata=tick_rate={2*rate.numerator}/{rate.denominator}:fixed_frame_rate_flag=1:"
                 "colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0")
         timing = f"setts=pts=N*{raw_duration}:dts=N*{raw_duration}:duration={raw_duration}"
         subprocess.run([
             *ffmpeg, "-f", "h264", "-i", raw, "-f", "s16le", "-ar", str(sample_rate), "-ac", "1",
             "-i", "pipe:0", "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "alac",
             "-bsf:v", f"{h264},{timing}", "-video_track_timescale", str(rate.numerator),
-            "-movie_timescale", "240000", movie,
+            "-movie_timescale", str(lcm(rate.numerator, sample_rate)), movie,
         ], input=audio.tobytes(), check=True)
     probe = json.loads(subprocess.check_output([*probe_args, movie]))
     video, sound = probe["streams"]
@@ -125,6 +131,7 @@ def test_fractional_nvenc_stream_can_be_muxed_with_exact_video_and_audio_times(t
     assert video["color_range"] == "tv"
     assert {video[key] for key in ("color_space", "color_primaries", "color_transfer")} == {"bt709"}
     assert int(sound["sample_rate"]) == sample_rate
+    assert int(sound["duration_ts"]) * Fraction(sound["time_base"]) == Fraction(sample_count, sample_rate)
     pictures = [packet for packet in probe["packets"] if packet["codec_type"] == "video"]
     assert [int(packet["pts"]) for packet in pictures] == [i * rate.denominator for i in range(count)]
     assert [int(packet["duration"]) for packet in pictures] == [rate.denominator] * count

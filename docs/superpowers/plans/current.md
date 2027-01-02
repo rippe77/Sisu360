@@ -74,9 +74,13 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      out-of-order access on Windows and WSL2.
    - [x] Exercise native FFmpeg muxing with the OpenCV encoder callback
      and one exact X4 shot. Verify color, timing and original PCM.
+   - [x] Check [cuts between audio samples](../../validation.md#fractional-rate-nvenc-muxing)
+     with exact video packets at 30000/1001 fps. Verify both rounding
+     directions and the 24 fps case in the standalone mux test.
    - [ ] Qualify the consumer writer at exact fractional rates with the
      required color metadata and original audio. Compare the same export
-     configuration with the pinned fork.
+     configuration with the pinned fork. Compute audio boundaries on the
+     cumulative edit clock to avoid accumulating per-clip rounding.
 
 ## What closes C6 for the first reference rendering preset
 

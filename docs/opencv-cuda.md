@@ -131,7 +131,10 @@ Set `SISU360_TEST_NATIVE_MUX` to the built executable's path
 (`native_mux.exe` on Windows), alongside `SISU360_TEST_NVENC=1`, and
 rerun `python -m pytest -q tests/test_capture_nvenc.py`. The test uses
 low-latency H.264 and lossless 48 kHz audio as independent controls for
-the rational clock and color metadata.
+the rational clock and color metadata. In addition to the ten-picture
+control, it tests seven and eight pictures at 30000/1001 fps and seven
+at 24 fps. Video keeps its exact packet cadence and the audio span
+ends at the nearest sample boundary.
 
 ### In-memory native export proof
 
@@ -152,7 +155,7 @@ approved bare X4 original at 30000/1001 fps with 48 kHz audio starting
 at zero. The test extracts the matching PCM and verifies the MP4.
 The test executable renders to a GpuMat and hands the encoded packets
 from OpenCV's callback to libavformat through an in-memory reader.
-The proof uses a ten-picture window with a 180° shutter at 1080p.
+The proof uses seven- and ten-picture windows with a 180° shutter at 1080p.
 
 The pinned OpenCV mux wrapper takes an integer frame rate. Establish
 timestamps on the exact rational clock and assign verified color metadata

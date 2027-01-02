@@ -2470,6 +2470,17 @@ checker uses a temporary PCM input to establish an independent audio
 control. The synthetic mux test shortens this input by one sample and
 verifies that the program leaves no partial movie behind.
 
+The seven-picture 1080p window at 30000/1001 fps ends between audio
+samples. On Windows and WSL2 Linux, the native test retained all seven
+1001-tick video packets and all 11,211 original samples per stereo
+channel. The ten-picture check still retained 16,016 samples. Mean
+absolute BGR error was 2.18 and 2.22 codes respectively on both systems.
+The synthetic checks also exercise an eight-picture window that rounds
+up to 12,813 samples and a seven-picture 24 fps window with 14,000
+samples. Shortening any input by one sample still fails without publishing
+an incomplete file. A multi-shot edit must derive each interval from the
+cumulative output clock before passing its audio to a writer.
+
 OpenCV's BGR input leaves the color conversion to NVENC. A red RGB patch
 encoded as limited-range YUV 81/90/240 at 320 × 180 (BT.601) and
 63/102/240 at 1920 × 1080 (BT.709). Both Windows and WSL2 produced

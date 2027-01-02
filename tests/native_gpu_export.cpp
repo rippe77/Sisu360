@@ -57,15 +57,17 @@ void free_io(AVIOContext* io) {
     avio_context_free(&io);
 }
 
-void export_shot(const char* original, const char* audio, const char* output, int channels) {
+void export_shot(const char* original, const char* audio, const char* output, int channels, int count) {
+    require(count > 0 && count <= 10, "expected one to ten pictures");
     sisu360::ShotSpec spec;
-    spec.duration_frames = 10;
+    spec.duration_frames = count;
     spec.fps_num = 30000;
     spec.fps_den = 1001;
     spec.bits = 8;
     spec.projection = "stereographic";
-    spec.source_time_s = {{0, 30*1001. / 30000, "linear"}, {10, 40*1001. / 30000, "linear"}};
-    spec.yaw_deg = {{0, 68, "linear"}, {10, 100, "linear"}};
+    const double end = count;
+    spec.source_time_s = {{0, 30 * 1001. / 30000, "linear"}, {end, (30 + end) * 1001. / 30000, "linear"}};
+    spec.yaw_deg = {{0, 68, "linear"}, {end, 100, "linear"}};
     spec.pitch_deg = {{0, -5}};
     spec.horizontal_fov_deg = {{0, 110}};
     spec.virtual_shutter_angle_deg = {{0, 180}};
@@ -107,14 +109,14 @@ void export_shot(const char* original, const char* audio, const char* output, in
     auto close = [](AVFormatContext* context) { avformat_close_input(&context); };
     auto input = std::unique_ptr<AVFormatContext, decltype(close)>(av_input, close);
     auto pcm = sisu360::test::read_pcm(audio, channels);
-    sisu360::test::write_mp4(input.get(), pcm, output, channels);
+    sisu360::test::write_mp4(input.get(), pcm, output, channels, spec.fps_num, spec.fps_den);
 }
 }
 
 int main(int argc, char** argv) {
     try {
-        require(argc == 5, "expected original, S16LE, MP4 and channel count");
-        export_shot(argv[1], argv[2], argv[3], std::stoi(argv[4]));
+        require(argc == 6, "expected original, S16LE, MP4, channel count and picture count");
+        export_shot(argv[1], argv[2], argv[3], std::stoi(argv[4]), std::stoi(argv[5]));
         return 0;
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
