@@ -47,8 +47,13 @@ def case(tmp_path, monkeypatch):
 
     def diagnostic(cmd, **kwargs):
         state.commands += 1
+        state.large = kwargs["env"].get("REFRAME360_RAW_LARGE")
         Path(cmd[cmd.index("-o") + 1]).touch()
-        Path(kwargs["env"]["REFRAME360_RAW_DIR"], "trace").write_bytes(b"synthetic")
+        folder = Path(kwargs["env"]["REFRAME360_RAW_DIR"])
+        state.volume = folder.parent.parent
+        (folder / "trace").write_bytes(b"synthetic")
+        if state.large == "1" and not getattr(state, "old_binary", False):
+            (folder / "frame-1.rgb48le").touch()
         return SimpleNamespace(returncode=0, stdout=b"")
 
     def trace(args, folder, wide, byte, *, reference=None):
@@ -123,6 +128,35 @@ def test_failed_baseline_and_incomplete_manifest(case):
     manifest.write_text("[]", encoding="ascii")
     with pytest.raises(case.error, match="cache length"):
         case.run()
+
+
+def test_large_trace_is_explicit_and_checks_the_destination(case, monkeypatch):
+    case.args.width = case.args.height = 7680
+    with pytest.raises(case.error, match="diagnostic budget"):
+        case.run()
+    case.args.large_trace = True
+    required = 7680**2 * 6 * 2 + 1024**3
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(free=required - 1))
+    with pytest.raises(case.error, match="free space"):
+        case.run()
+    assert case.state.commands == 0
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(free=required))
+    case.state.old_binary = True
+    with pytest.raises(case.error, match="large trace"):
+        case.run()
+    assert not list(case.cache.glob("*/frames.json"))
+    case.state.old_binary = False
+    assert case.run()["reference"] == "created"
+    assert case.state.volume == case.cache and case.state.large == "1"
+    case.args.frames = 19
+    with pytest.raises(case.error, match="diagnostic budget"):
+        case.run()
+
+
+def test_small_trace_ignores_inherited_large_setting(case, monkeypatch):
+    monkeypatch.setenv("REFRAME360_RAW_LARGE", "1")
+    assert case.run()["reference"] == "created"
+    assert case.state.large != "1"
 
 
 def test_trace_on_same_volume_needs_no_second_copy(case, monkeypatch):

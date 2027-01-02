@@ -181,7 +181,10 @@ def compare(args):
     if preview and longest > 960:
         width = max(16, 2 * (width * 480 // longest))
         height = max(16, 2 * (height * 480 // longest))
-    require((stop - start) * width * height * 6 <= 512 * 1024**2, "diagnostic budget exceeded")
+    trace_bytes = (stop - start) * width * height * 6
+    large = trace_bytes > 512 * 1024**2
+    require(not large or (getattr(args, "large_trace", False) and trace_bytes <= 6 * 1024**3),
+            "diagnostic budget exceeded (512 MiB by default, 6 GiB with --large-trace)")
     require(math.isfinite(args.start) and args.start >= 0
             and math.isfinite(args.advance) and args.advance >= 0,
             "invalid source time or advance")
@@ -241,12 +244,19 @@ def compare(args):
             if trace.is_dir():
                 result = compare_images(render, trace, shot, byte_shot)
                 return dict(result, reference="stored-trace", failed_checksum_frame=failed)
-    with TemporaryDirectory() as root:
+    # Check space only when we need a fresh trace. Keep large files on
+    # the cache volume so retaining them does not require another copy.
+    if large and cache is not None:
+        cache.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=cache if large else None) as root:
+        if large:
+            require(shutil.disk_usage(root).free >= trace_bytes + 1024**3,
+                    "insufficient free space for the raw trace and 1 GiB reserve")
         dest = Path(root) / ("export.mov" if mode == "prores" else "export.mp4")
         folder = Path(root) / "trace"
         folder.mkdir()
         env = dict(os.environ, REFRAME360_RAW_DIR=str(folder), REFRAME360_RAW_RGB="1",
-                   REFRAME360_RAW_SOURCE="1")
+                   REFRAME360_RAW_SOURCE="1", REFRAME360_RAW_LARGE="1" if large else "0")
         env.pop("REFRAME360_INTERPOLATOR", None)
         env.pop("DEVENV_STATE", None)
         env["FFMPEG"] = str(Path(binary).absolute())
@@ -263,6 +273,9 @@ def compare(args):
         run = subprocess.run(cmd, input=json.dumps(payload, allow_nan=False).encode(), env=env,
                              capture_output=True, timeout=600)
         require(run.returncode == 0 and dest.is_file(), "local diagnostic export failed")
+        if large:
+            require((folder / f"frame-{render.frames - 1}.rgb48le").is_file(),
+                    "incomplete large trace, check the optional diagnostic patch")
         render.allow_vfi_fallback = True
         color = check_export(render, run.stdout, source, dest, rate, shot_frames=args.frames,
                              preview_start=start if preview else None, encoder=encoder)
@@ -296,6 +309,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--diagnostic", required=True)
     cache_options(parser)
+    parser.add_argument("--large-trace", action="store_true",
+                        help="allow up to 6 GiB of raw RGB with the optional large diagnostic patch")
     parser.add_argument("--layout", choices=("insta", "max_eac"), default="insta")
     parser.add_argument("--backend", choices=("cpu", "cuda", "nvdec"), default="cpu")
     parser.add_argument("--proxy", action="store_true", help="compare a preview from an X4 LRV")

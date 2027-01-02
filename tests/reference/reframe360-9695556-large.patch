@@ -1,0 +1,9 @@
+diff --git a/src/shot.blood b/src/shot.blood
+--- a/src/shot.blood
++++ b/src/shot.blood
+@@ -404,3 +404,4 @@
+     let left: u64 = 360
+-    let budget: u64 = 536870912
++    let large = (std.sys.Env.var("REFRAME360_RAW_LARGE") ?? "") == "1"
++    let budget: u64 = if large { 6442450944 } else { 536870912 }
+     let settle_frames = SEAM_SETTLE_SECONDS * shot.clip.frame_rate.per_second()

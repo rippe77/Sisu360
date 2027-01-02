@@ -190,6 +190,15 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
   20 reference entries shared across CPU and CUDA. The second matched
   all 40 cases without launching the reference. Manifests used 22,646
   bytes and the complete cache with retained traces used 30,527,260 bytes.
+- [x] Repeat a [continuous 120-picture 4K check](../../../tests/reference/reframe360-9695556.md#long-4k-regression)
+  with an opt-in 6 GiB RGB allowance. On Windows the fresh X4 CUDA
+  comparison matched the pinned fork on all 120 clock and seam checks,
+  238 shutter samples and 995,328,000 pixels at both depths. CPU and CUDA
+  reused the 21,211-byte manifest with three backward checks and zero
+  differing pixels. Including the optional trace took 5,974,462,298 bytes.
+  The normal 512 MiB limit remains in place. The extension passed all 120
+  Blood tests. Synthetic Windows and WSL2 tests cover low space, the
+  upper bound and rejection of an incomplete diagnostic.
 
 ## Reference and performance backlog
 
