@@ -103,6 +103,11 @@ def test_fractional_nvenc_stream_can_be_muxed_with_exact_video_and_audio_times(t
         pcm = tmp_path / "source.pcm"
         pcm.write_bytes(audio.tobytes())
         subprocess.run([native_mux, raw, pcm, movie, "1"], check=True)
+        pcm.write_bytes(audio[:-1].tobytes())
+        partial = tmp_path / "incomplete.mp4"
+        failed = subprocess.run([native_mux, raw, pcm, partial, "1"], capture_output=True)
+        assert failed.returncode and b"video and audio coverage differ" in failed.stderr
+        assert not partial.exists() and not partial.with_suffix(".mp4.mux-work").exists()
     else:
         h264 = ("h264_metadata=tick_rate=60000/1001:fixed_frame_rate_flag=1:"
                 "colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0")

@@ -7,6 +7,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <vector>
 
 extern "C" {
@@ -43,6 +44,33 @@ void close_output(AVFormatContext* context) {
     avformat_free_context(context);
 }
 
+class OutputFile {
+    std::filesystem::path destination_;
+    std::filesystem::path workspace_;
+    std::filesystem::path temporary_;
+
+public:
+    explicit OutputFile(const char* filename)
+        : destination_(filename), workspace_(destination_.string() + ".mux-work"),
+          temporary_(workspace_ / "movie.mp4") {
+        require(!std::filesystem::exists(destination_), "movie destination already exists");
+        require(std::filesystem::create_directory(workspace_), "movie workspace already exists");
+    }
+
+    ~OutputFile() {
+        std::error_code ignored;
+        std::filesystem::remove(temporary_, ignored);
+        std::filesystem::remove(workspace_, ignored);
+    }
+
+    std::string path() const { return temporary_.string(); }
+
+    void finish() const {
+        require(!std::filesystem::exists(destination_), "movie destination already exists");
+        std::filesystem::rename(temporary_, destination_);
+    }
+};
+
 std::vector<int16_t> read_pcm(const char* audio, int channels) {
     require(channels == 1 || channels == 2, "expected mono or stereo input");
     std::ifstream pcm_file(audio, std::ios::binary | std::ios::ate);
@@ -59,7 +87,6 @@ void write_mp4(AVFormatContext* input, std::span<const int16_t> pcm, const char*
     constexpr int sample_rate = 48000;
     constexpr AVRational clock{1, 30000};
     constexpr int duration = 1001;
-    require(!std::filesystem::exists(filename), "movie destination already exists");
     check_ffmpeg(avformat_find_stream_info(input, nullptr), "read stream parameters");
     require(input->nb_streams == 1 && input->streams[0]->codecpar->video_delay == 0,
             "expected one H.264 stream without frame reordering");
@@ -75,8 +102,10 @@ void write_mp4(AVFormatContext* input, std::span<const int16_t> pcm, const char*
     check_ffmpeg(av_opt_set_int(bsf->priv_data, "video_full_range_flag", 0, 0), "set limited range");
     check_ffmpeg(av_bsf_init(bsf.get()), "start H.264 filter");
 
+    const OutputFile file(filename);
+    const auto temporary = file.path();
     AVFormatContext* context = nullptr;
-    check_ffmpeg(avformat_alloc_output_context2(&context, nullptr, "mp4", filename), "allocate MP4");
+    check_ffmpeg(avformat_alloc_output_context2(&context, nullptr, "mp4", temporary.c_str()), "allocate MP4");
     auto output = std::unique_ptr<AVFormatContext, decltype(&close_output)>(context, &close_output);
     auto* picture = avformat_new_stream(output.get(), nullptr);
     auto* sound = avformat_new_stream(output.get(), nullptr);
@@ -102,7 +131,7 @@ void write_mp4(AVFormatContext* input, std::span<const int16_t> pcm, const char*
     check_ffmpeg(avcodec_open2(codec.get(), lossless, nullptr), "open ALAC encoder");
     check_ffmpeg(avcodec_parameters_from_context(sound->codecpar, codec.get()), "export audio parameters");
     sound->time_base = codec->time_base;
-    check_ffmpeg(avio_open(&output->pb, filename, AVIO_FLAG_WRITE), "open movie");
+    check_ffmpeg(avio_open(&output->pb, temporary.c_str(), AVIO_FLAG_WRITE), "open movie");
     check_ffmpeg(av_opt_set_int(output->priv_data, "movie_timescale", 240000, 0), "set movie timescale");
     check_ffmpeg(avformat_write_header(output.get(), nullptr), "write movie header");
 
@@ -165,6 +194,9 @@ void write_mp4(AVFormatContext* input, std::span<const int16_t> pcm, const char*
     write_until(samples);
     write_audio(nullptr);
     check_ffmpeg(av_write_trailer(output.get()), "finish movie");
+    check_ffmpeg(avio_closep(&output->pb), "close movie");
+    output.reset();
+    file.finish();
 }
 
 }

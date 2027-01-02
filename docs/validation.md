@@ -2443,9 +2443,11 @@ by the test. Windows and WSL2 Linux both reproduced the same ten
 1080p video timestamps and 16,016 decoded source samples per stereo
 channel on the approved bare X4 original. Independent inspection
 confirmed the BT.709 signaling and a mean absolute BGR error of 2.22
-codes on each platform. The final MP4 is the only file written by the
-native exporter. The checker uses a temporary PCM input to establish
-an independent audio control.
+codes on each platform. The exporter writes the finished MP4 in a
+private staging directory and renames it once writing succeeds. The
+checker uses a temporary PCM input to establish an independent audio
+control. The synthetic mux test shortens this input by one sample and
+verifies that the program leaves no partial movie behind.
 
 OpenCV's BGR input leaves the color conversion to NVENC. A red RGB patch
 encoded as limited-range YUV 81/90/240 at 320 × 180 (BT.601) and
