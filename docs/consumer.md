@@ -50,6 +50,31 @@ and WSL2 Linux with pixel revision 15.
 
 The fixture uses external FFmpeg, FFV1, PCM and NUT. Production encoder integration, original-only delivery and audio behavior after lossy compression remain open.
 
+### Continuous NVENC writer across two cuts
+
+The [native export proof](opencv-cuda.md#in-memory-native-export-proof)
+also runs a mixed 1080p timeline at 30000/1001 fps. One OpenCV NVENC
+writer receives seven flat grey test images, seven 180° shutter images
+from an approved bare X4 original and seven more flat images. Each
+flat image encodes its output index. At 48 kHz the original stereo
+interval occupies samples [11,211, 22,422) in the 33,634-sample track.
+Test impulses immediately outside the interval and at the last sample
+detect drift. The checker supplies the PCM and compares every sample
+after lossless ALAC decoding.
+
+Windows and WSL2 Linux each stopped before the fourth X4 image without
+publishing a movie or leaving a staging folder. Fresh writers then
+completed the timeline with and without prefetch. Both produced the same
+H.264 bytes and packet information on each platform. Both preserved the
+exact PCM. The checker verified all 21 video timestamps, packet durations,
+limited-range BT.709 metadata and decoded pictures. The largest per-frame
+mean absolute error after H.264 compression was 2.22 BGR codes in the
+prefetched output. The callback held at most 134,212 of 312,748 bytes.
+
+This tests cancellation between frame requests in a standalone consumer.
+The host application's audio mix, cancellation during a frame and a
+full project export still need separate checks.
+
 ## Inspection checkpoint
 
 [SisuCutAI revision fb62de6](https://github.com/rippe77/sisucutai/commit/fb62de6) adds the optional top-level setting `native_inspector = "sisu360"`. It probes an X4 original and companion and preserves the existing alignment check, asset ID and lens question. On failure it reports the issue. It retains a previously accepted inventory if an existing native entry would be rejected. On the consumer main branch MAX still needs the legacy inspector to determine the oriented tail. Remove the setting or use `"legacy"` for rollback. Neither setting changes the renderer.

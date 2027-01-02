@@ -48,9 +48,26 @@ struct MemoryVideo {
     cv::cuda::GpuMat& target;
     cv::cudacodec::VideoWriter& writer;
     VideoPackets& packets;
+    int padding;
+    bool cancel;
     std::exception_ptr failure{};
     std::size_t offset = 0;
     int frame = 0;
+
+    void submit() {
+        const int index = frame - padding;
+        if (cancel && index == 3)
+            throw std::runtime_error("cancelled during shot");
+        if (index >= 0 && index < shot.frame_count()) {
+            sisu360::render_shot_device(shot, index, {target.data, target.step,
+                target.step * target.rows, 0, nullptr});
+        } else {
+            // Flat frames carry a unique grey level across both edit boundaries.
+            target.setTo(cv::Scalar::all(20 + 10 * frame));
+        }
+        writer.write(target);
+        ++frame;
+    }
 
     // Let libavformat pull encoded data. Stop pumping the writer as soon
     // as another batch is available and drain it before writing again.
@@ -62,10 +79,8 @@ struct MemoryVideo {
             while (self.offset == self.packets.bytes.size()) {
                 self.packets.bytes.clear();
                 self.offset = 0;
-                if (self.frame < self.shot.frame_count()) {
-                    sisu360::render_shot_device(self.shot, self.frame++, {self.target.data, self.target.step,
-                        self.target.step * self.target.rows, 0, nullptr});
-                    self.writer.write(self.target);
+                if (self.frame < self.shot.frame_count() + 2 * self.padding) {
+                    self.submit();
                 } else if (!self.packets.finished) {
                     self.writer.release();
                     require(self.packets.finished && self.packets.next == static_cast<std::size_t>(self.frame),
@@ -90,8 +105,12 @@ void free_io(AVIOContext* io) {
     avio_context_free(&io);
 }
 
-void export_shot(const char* original, const char* audio, const char* output, int channels, int count) {
+void export_shot(const char* original, const char* audio, const char* output, int channels, int count,
+                 const std::string& mode) {
     require(count > 0 && count <= 10, "expected one to ten pictures");
+    const bool cancel = mode == "cancel-prefetch";
+    const bool mixed = mode == "mixed" || mode == "mixed-prefetch" || cancel;
+    require(mode == "shot" || (mixed && count == 7), "expected a single shot or a seven-picture mixed cut");
     sisu360::ShotSpec spec;
     spec.duration_frames = count;
     spec.fps_num = 30000;
@@ -108,6 +127,7 @@ void export_shot(const char* original, const char* audio, const char* output, in
     sisu360::ShotOptions options;
     options.backend = "cuda";
     options.lens = "bare";
+    options.prefetch = mode == "mixed-prefetch" || cancel;
     sisu360::Shot shot(original, spec, options);
     cv::cuda::GpuMat target(spec.height, spec.width, CV_8UC3);
     auto callback = cv::makePtr<VideoPackets>();
@@ -115,7 +135,7 @@ void export_shot(const char* original, const char* audio, const char* output, in
     params.tuningInfo = cv::cudacodec::ENC_TUNING_INFO_LOW_LATENCY;
     auto writer = cv::cudacodec::createVideoWriter("", {spec.width, spec.height}, cv::cudacodec::Codec::H264,
         spec.fps_num / double(spec.fps_den), cv::cudacodec::ColorFormat::BGR, params, callback);
-    MemoryVideo memory{shot, target, *writer, *callback};
+    MemoryVideo memory{shot, target, *writer, *callback, mixed ? count : 0, cancel};
     constexpr int buffer_size = 16384;
     auto* buffer = static_cast<uint8_t*>(av_malloc(buffer_size));
     require(buffer != nullptr, "allocate H.264 reader buffer");
@@ -140,6 +160,8 @@ void export_shot(const char* original, const char* audio, const char* output, in
         auto pcm = sisu360::test::read_pcm(audio, channels);
         sisu360::test::write_mp4(input.get(), pcm, output, channels, spec.fps_num, spec.fps_den);
     } catch (...) {
+        if (!callback->finished)
+            writer->release();
         if (memory.failure)
             std::rethrow_exception(memory.failure);
         throw;
@@ -150,8 +172,9 @@ void export_shot(const char* original, const char* audio, const char* output, in
 
 int main(int argc, char** argv) {
     try {
-        require(argc == 6, "expected original, S16LE, MP4, channel count and picture count");
-        export_shot(argv[1], argv[2], argv[3], std::stoi(argv[4]), std::stoi(argv[5]));
+        require(argc == 6 || argc == 7, "expected original, S16LE, MP4, channels, pictures and optional mode");
+        export_shot(argv[1], argv[2], argv[3], std::stoi(argv[4]), std::stoi(argv[5]),
+                    argc == 7 ? argv[6] : "shot");
         return 0;
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

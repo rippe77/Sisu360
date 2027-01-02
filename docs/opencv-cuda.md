@@ -165,6 +165,12 @@ The reader requests more pictures as it needs packets and drains each
 callback batch before encoding more. The probe window in libavformat
 has its own limits. The test still receives its audio as PCM input.
 The proof uses seven- and ten-picture windows with a 180° shutter at 1080p.
+It also runs a 21-picture timeline through one writer. Seven flat test
+frames precede and follow the seven X4 frames. The check interrupts the
+middle clip, verifies cleanup, then compares the full sequential and
+prefetched H.264 payloads, packet information and decoded audio. It
+requires enough host memory to decode 21 BGR images at once
+(about 131 MB) and reads the camera original without modifying it.
 
 The pinned OpenCV mux wrapper takes an integer frame rate. Establish
 timestamps on the exact rational clock and assign verified color metadata

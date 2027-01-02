@@ -130,9 +130,10 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] [Check CUDA prefetch across nine shot instances](../../validation.md#prefetch-across-edits-and-early-stops)
      with repeated edit points, early stops between requests and traced
      peak device allocations. Compare all 795 output images.
-   - [ ] Check prefetch with a consumer writer on a continuous mixed
-     timeline, including cancellation, encoder drain and audio offsets,
-     before enabling it in a consumer.
+   - [x] Check [prefetch with a continuous NVENC writer](../../consumer.md#continuous-nvenc-writer-across-two-cuts)
+     in a standalone consumer on Windows and WSL2. Verify cancellation
+     between requests, encoder drain, packet identity and cumulative
+     audio offsets around an X4 shot.
    - [ ] Qualify the consumer writer at exact fractional rates with the
      required color metadata and original audio. Compare the same export
      configuration with the pinned fork. Reuse the consumer's audio mix
