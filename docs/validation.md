@@ -3313,3 +3313,21 @@ per picture, with a 408,960-byte readback. The other downloads were
 `cudaFree` can include a wait. Test reusing the grid and storage
 without changing any of the overlap codes. Recheck both the trace and
 unprofiled throughput before accepting an optimization.
+
+### X5 inspection with stream discovery
+
+Use the original sample linked from the [Bennetts X5 review](https://www.bennetts.co.uk/bikesocial/reviews/products/motorcycle-technology/insta360-x5-review-honest-unbiased-best).
+Set `SISU360_X5_STANDARD_25` to the local original. Run
+`python -m pytest -q tests/test_models.py -k x5_standard` with the
+installed package. This is a local check. The manual CI uses generated
+inputs only.
+
+The trailer identifies a standard-color X5 with factory27 calibration.
+FFprobe reports two HEVC 3840 × 3840 tracks of 611 pictures each at
+25/1, full-range 8-bit 4:2:0 and BT.709 matrix, transfer and primaries.
+The lightweight inspection returned zero bit depth and unknown stream
+tags. On Windows and WSL2 the explicit `probe_streams=True` inspection
+used two FFmpeg stream probes and recovered those color fields. The
+camera identity, lack of verified capabilities and rejection of rendering
+were preserved. No lens cover was assumed. No image, stabilization
+or I-Log qualification follows from this file.

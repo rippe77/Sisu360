@@ -116,3 +116,33 @@ def test_unknown_accessory_is_not_bare(native_video, flags):
     with s.open(native_video, lens="bare") as src:
         assert src.info.lens == "bare"
         assert any("override" in warning for warning in src.info.warnings)
+
+def test_explicit_stream_probe_preserves_camera_identity(native_video):
+    append_camera(native_video, {2: "Insta360 X5", 22: "I_Log"})
+    quick = s.inspect(native_video)
+    full = s.inspect(native_video, probe_streams=True)
+    assert full.stream_probes == full.tracks == 2
+    assert (full.model, full.color, full.calibration_id, full.duration) == (
+        quick.model, quick.color, quick.calibration_id, quick.duration)
+    assert full.source_bits == 8 and full.output_color == "I-Log"
+    assert not full.capabilities and not full.imu and not full.ilog_to_rec709
+    with pytest.raises(ValueError, match="unverified"):
+        s.open(native_video)
+
+
+def test_x5_standard_probe():
+    source = os.environ.get("SISU360_X5_STANDARD_25")
+    if not source:
+        pytest.skip("optional X5 standard-color 25 fps sample")
+    quick = s.inspect(source)
+    full = s.inspect(source, probe_streams=True)
+    assert quick.model == full.model == "Insta360 X5"
+    assert full.stream_probes == full.tracks == 2
+    assert (full.width, full.height, full.fps) == (3840, 3840, 25)
+    assert full.color == "standard" and full.calibration == "factory27"
+    assert full.source_bits == 8 and full.range == "pc"
+    assert full.transfer == full.primaries == full.matrix == "bt709"
+    assert full.output_color == "Rec.709" and not full.ilog_to_rec709
+    assert not full.capabilities and not full.imu
+    with pytest.raises(ValueError, match="unverified"):
+        s.open(source)

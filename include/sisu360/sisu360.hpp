@@ -39,6 +39,8 @@ struct Options {
     std::string seam_history = "timeline";
     // "none" preserves the recorded curve. "rec709" converts I-Log before exposure.
     std::string color_grade = "none";
+    // Request FFmpeg stream discovery during inspect(). open() always probes.
+    bool probe_streams = false;
 };
 struct Info {
     std::string layout, model, color, calibration, backend, fallback, lens;

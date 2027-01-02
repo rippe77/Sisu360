@@ -416,17 +416,18 @@ PYBIND11_MODULE(_sisu360,m) {
         [](std::filesystem::path path, std::string layout, std::string backend, std::string lens,
            std::filesystem::path proxy, bool motion, std::string seam, std::string orientation,
            std::optional<int64_t> seam_reset_pts, int divisor, std::string seam_history,
-           std::string color_grade) {
+           std::string color_grade, bool probe_streams) {
             py::gil_scoped_release release;
             return sisu360::inspect(path, {.layout = layout, .backend = backend, .lens = lens,
                 .proxy = proxy, .motion = motion, .seam = seam, .orientation = orientation,
                 .seam_reset_pts = seam_reset_pts, .reframe_divisor = divisor,
-                .seam_history = seam_history, .color_grade = std::move(color_grade)});
+                .seam_history = seam_history, .color_grade = std::move(color_grade),
+                .probe_streams = probe_streams});
         },
         "path"_a, "layout"_a = "auto", "backend"_a = "cpu", "lens"_a = "auto", "proxy"_a = "",
         "motion"_a = false, "seam"_a = "fixed", "orientation"_a = "native",
         "seam_reset_pts"_a = py::none(), "reframe_divisor"_a = 1, "seam_history"_a = "timeline",
-        "color_grade"_a = "none");
+        "color_grade"_a = "none", py::kw_only(), "probe_streams"_a = false);
     m.def(
         "open",
         [](std::filesystem::path path, std::string layout, std::string backend, std::string lens,

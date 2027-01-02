@@ -550,7 +550,8 @@ struct Source::Impl {
         require(!reference || opt.motion, "reframe orientation requires motion");
         i.orientation = opt.orientation;
         i.proxy=!opt.proxy.empty();
-        i.tracks=tracks[0].inspect(i.proxy?opt.proxy:path,0,headers_only);
+        const bool quick_inspection = headers_only && !opt.probe_streams;
+        i.tracks=tracks[0].inspect(i.proxy?opt.proxy:path,0,quick_inspection);
         i.stream_probes = tracks[0].probed;
         auto s=tracks[0].stream;
         color_info(i, *s->codecpar);
@@ -630,7 +631,7 @@ struct Source::Impl {
             i.warnings.emplace_back("Experimental reference seam. Seeks may replay earlier pictures.");
         }
         if (i.tracks==2) {
-            tracks[1].inspect(path,1,headers_only);
+            tracks[1].inspect(path,1,quick_inspection);
             i.stream_probes += tracks[1].probed;
             auto t=tracks[1].stream;
             require(s->codecpar->codec_id==t->codecpar->codec_id && t->codecpar->width==i.width && t->codecpar->height==i.height &&

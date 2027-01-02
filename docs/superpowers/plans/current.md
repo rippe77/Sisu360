@@ -366,6 +366,9 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] Check [synthetic rendering](../../validation.md#synthetic-i-log-rendering)
      against the fork on CPU and CUDA. Keep the grade optional. Verify
      matrix normalization, metadata, retained frames and the ungraded path.
+   - [x] [Inspect one public X5 original](../../validation.md#x5-inspection-with-stream-discovery)
+     without enabling rendering. Verify full-stream color discovery on both
+     platforms. This file uses the standard curve and has no confirmed cover.
    - [ ] Qualify X5 and X6 separately on native recordings with confirmed
      lens profiles, pairs of source and proxy tracks where available,
      original I-Log metadata and a standard-color control. Verify sensor
