@@ -128,6 +128,7 @@ int main() try {
     check_planar_levels();
     check_fork_spots();
     test::check_fork_grid(test::dual_picture(test::dual_metadata(128), test::grid_texture()));
+    test::check_fork_cube(Frame(test::cube_texture()));
     exercise(8);
     exercise(16);
     std::cout << "synthetic exposure passed\n";

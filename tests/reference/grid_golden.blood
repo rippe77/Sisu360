@@ -5,6 +5,50 @@ priv fn golden_checksum(previous: u64, value: u64) -> u64 {
     (previous * 65537 + value) % 4294967291
 }
 
+priv fn golden_max_texture(mut bytes: [u8]) {
+    let pixels = MAX_STRIDE * MAX_CENTRE * 2
+    for i in 0..pixels {
+        let x = i % MAX_STRIDE
+        let y = i / MAX_STRIDE
+        let code = 40 + (13 * x + 17 * y + x * y % 41) % 176
+        std.bytes.store_u16_le_slice(mut bytes, 2 * i, (256 * code).to_u16())
+    }
+    for i in 0..pixels / 2 {
+        let code = if i % 2 == 0 { 109u64 } else { 145u64 }
+        std.bytes.store_u16_le_slice(mut bytes, 2 * (pixels + i), (256 * code).to_u16())
+    }
+}
+
+test "sisu360 golden MAX cell boundaries" {
+    provide { std.sys.SystemStdio, std.tasks.PoolTasks } {
+        let size = max_eac_picture_bytes()
+        let bytes = std.bytes.Bytes.zeroed(size)
+        golden_max_texture(mut bytes.slice_mut(0, size))
+        let pictures = LensPictures { bytes: bytes.view_of(), lens_px: MAX_CENTRE }
+        let pose = FramePose { camera_from_world: [[NO_ROTATION.matrix(); 17]; 2] }
+        let grade: Option<Grade> = .None
+        let stitcher = Stitcher.max_eac()
+        // Twelve edges and four face centres, above and below the small-view cutoff.
+        for fov in [5.0f64, 9.0] {
+            for turn in [0.0f64, 90.0, 180.0, 270.0] {
+                for (yaw, pitch) in [(turn + 45.0, 0.0f64), (turn, 45.0), (turn, -45.0), (turn, 0.0)] {
+                    let view = View.through_camera(Aim { yaw, pitch, roll: 0.0, fov }, 28, 8)
+                    let light = Light.dark(28, 8)
+                    let rgb = blank_picture(28, 8)
+                    stitcher.expose(pictures, [view], pose, grade, 1, mut light)
+                    light.develop(mut rgb.slice_mut(0, rgb.len()))
+                    let samples = rgb.view_of()
+                    let sum: u64 = 0
+                    for i in 0..672 {
+                        sum = golden_checksum(sum, samples.load_u16_le(2 * i).to_u64())
+                    }
+                    std.sys.Stdio.eprintln("SISU_CUBE,$yaw,$pitch,$fov,$sum")
+                }
+            }
+        }
+    }
+}
+
 priv fn golden_labels(mut bytes: [u8]) {
     for i in 0..32768 {
         std.bytes.store_u16_le_slice(mut bytes, 2 * i, i.to_u16())

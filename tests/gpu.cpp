@@ -149,7 +149,7 @@ void trace(const std::filesystem::path& path, std::string_view mode) {
           "unexpected decode or full-frame download count");
 }
 
-void check_device_grid(const Frame& first) {
+Picture upload_texture(const Frame& first, const Picture& texture) {
     // Upload the exact synthetic texture in the decoder's CUDA context.
     // Encoding it for NVDEC would change its luma and chroma codes.
     const auto& input = FrameAccess::get(first).pic[0];
@@ -158,7 +158,6 @@ void check_device_grid(const Frame& first) {
                                              [](AVBufferRef* ref) { av_buffer_unref(&ref); });
     if (!pool)
         throw std::bad_alloc();
-    auto texture = test::grid_texture();
     auto* config = reinterpret_cast<AVHWFramesContext*>(pool->data);
     config->format = AV_PIX_FMT_CUDA;
     config->sw_format = AV_PIX_FMT_NV12;
@@ -169,7 +168,16 @@ void check_device_grid(const Frame& first) {
     sisu360::check(av_hwframe_get_buffer(pool.get(), device.get(), 0), "allocate grid texture");
     sisu360::check(av_hwframe_transfer_data(device.get(), texture.get(), 0), "upload grid texture");
     sisu360::check(av_frame_copy_props(device.get(), texture.get()), "copy grid texture properties");
+    return device;
+}
+
+void check_device_grid(const Frame& first) {
+    auto device = upload_texture(first, test::grid_texture());
     test::check_fork_grid(test::dual_picture(test::dual_metadata(128), device));
+    auto cube = test::cube_texture();
+    for (auto& strip : cube->pic)
+        strip = upload_texture(first, strip);
+    test::check_fork_cube(Frame(cube));
 }
 
 void shutter_target(const Frame& first, const Frame& second, const Frame& host,

@@ -225,8 +225,12 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      in both projection and source selection. Apply the Clang rounding
      rule to the same four files for the MSVC-style compiler driver.
      Verify the portable and AVX2 controls and the NVCC reference flag.
-   - [ ] Add MAX cell boundary controls alongside the existing face and
-     coordinate tests. Repeat the local matrix in the manual CI workflow.
+   - [x] Add [MAX cell boundary controls](../../../tests/reference/grid_golden.blood)
+     at all 12 edges and four horizontal face centres. Exercise partial
+     cells and the small-view path with 32 fork-generated checksums.
+   - [ ] Repeat the local matrix in the manual CI workflow. The new
+     tests run in the existing exposure and reference plan executables,
+     with device checks in the optional GPU contract.
 2. [x] **Reuse decoder progress.** Preserve the repeated-picture hold and
    adjacent-frame read already used by Shot. Reuse an exact held pair for
    repeated `seek_pts` requests and advance across bounded forward skips

@@ -445,11 +445,13 @@ Median paired ratio 2.40 and median saving 5.959 seconds. The absolute Sisu360 t
 ## Synthetic projection and shutter rounding
 
 The [fork generators](../tests/reference/reframe360-9695556.md#regenerate-the-synthetic-golden-vectors)
-ran in a disposable archive of `9695556` with Blood 0.0.24. All five
+ran in a disposable archive of `9695556` with Blood 0.0.24. All six
 generators passed. Regeneration preserved the original orientation,
 seam and MAX vectors. The new controls cover 544 shutter samples, 36
 lens sizes, 34,080 pairs of nearest seam samples and 38 RGB48 scanlines
-crossing the two seams. These use synthetic geometry and colors.
+crossing the two seams. The MAX checks add 32 images at cube edges
+and face centres on both sides of the five-pixels-per-degree cutoff.
+These use synthetic geometry and colors.
 
 The portable Windows clang-cl 22.1.8 Release build passed. A separate
 build on an AVX2-capable host with `/arch:AVX2` failed two of nine tests.

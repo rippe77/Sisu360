@@ -62,6 +62,11 @@ def grid(fields: list[str]) -> str:
     return f"    {{{literal(yaw)}, {row}, {checksum}u}},"
 
 
+def cube(fields: list[str]) -> str:
+    yaw, pitch, fov, checksum = fields
+    return f"    {{{literal(yaw)}, {literal(pitch)}, {literal(fov)}, {checksum}u}},"
+
+
 def write_vectors(
     log: str, prefix: str, name: str, count: int, format_row: Callable[[list[str]], str]
 ) -> None:
@@ -87,3 +92,4 @@ if __name__ == "__main__":
     write_vectors(log, "SISU_SIZE", "lens_size", 36, lens_size)
     write_vectors(log, "SISU_SPOTS", "spot", 120, spots)
     write_vectors(log, "SISU_GRID", "grid", 38, grid)
+    write_vectors(log, "SISU_CUBE", "cube", 32, cube)
