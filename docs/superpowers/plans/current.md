@@ -23,13 +23,13 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] Measure the [four-view X4 analysis request](../../validation.md#four-view-analysis-through-videocapture)
      on an original and its LRV with equivalent still settings.
    - [x] Measure the [moving preview](../../validation.md#moving-preview-delivered-to-opencv)
-     from a matching X4 LRV. Repeat under quieter load and validate the
-     opt-in consumer boundary before adoption.
+     from a matching X4 LRV and repeat under quieter load.
    - [x] Match the [multi-instant analysis batch](../../validation.md#selected-x4-still-batches)
      for a 30000/1001 fps X4 LRV with request-order still settling and
-     reference sheet dimensions. Compare Windows and WSL2.
-   - [ ] Qualify 24 fps and measure multi-instant latency before testing
-     the opt-in consumer adapter on the verified configurations.
+     reference sheet dimensions. Compare Windows and WSL2. Measure the
+     12-instant, 48-view workflow against the pinned fork.
+   - [ ] Qualify 24 fps with a confirmed proxy pair and exercise the
+     opt-in consumer adapter on the verified configurations.
 2. [x] **Build and verify optional CUDA OpenCV.** Build OpenCV 5.1 with
    Python bindings and the CUDA modules on Windows and Linux in isolated
    development environments. Verify four views from one decoded X4 instant

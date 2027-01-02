@@ -69,6 +69,15 @@ tile that combines its four developed codes in registers. Measure GPU
 working set and latency at the same output sizes. Preserve integer
 division, the same sensor samples, padding and exact output.
 
+### Decoder work in selected still batches
+
+The [12-instant X4 comparison](validation.md#selected-x4-still-batches)
+decoded 138 proxy pictures including preroll. Test short exact forward
+reads on a validated X4 clock against the current per-request seek.
+Preserve the selected seam observations and the order of repeat or
+backward requests. Measure timings and decoder counts at dense and
+sparse request intervals and retain exact decoded input and still pixels.
+
 ## GPU-resident YUV output for video
 
 **Recorded 2027-01-01. Candidate.** The current renderer exposes packed

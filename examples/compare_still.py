@@ -29,6 +29,15 @@ def still_spec(args, source, yaw, rate):
                 virtual_shutter_angle_deg=key(0), sound="none")
 
 
+def still_batch_spec(args, source, yaw, rate, count):
+    payload = still_spec(args, source, yaw, rate)
+    payload.update(duration_frames=count, source_time_s=[
+        dict(frame=0, value=0, ease="linear"),
+        dict(frame=count - 1, value=(count - 1) / float(rate), ease="linear"),
+    ])
+    return payload
+
+
 def reference(args, source, yaw, rate, folder):
     trace = folder / "trace"
     trace.mkdir()

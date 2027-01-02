@@ -13,7 +13,7 @@ import numpy as np
 import sisu360 as s
 
 from compare_fork import Mismatch, require, same_file
-from compare_still import still_spec
+from compare_still import still_batch_spec
 
 
 def compare(args):
@@ -27,11 +27,7 @@ def compare(args):
     step = info.motion_step_pts
     require(step > 0 and max(keys) < info.motion_frames, "missing source coverage")
     rate = Fraction(info.den, info.num * step)
-    payload = still_spec(args, proxy, args.yaw, rate)
-    payload.update(duration_frames=info.motion_frames, source_time_s=[
-        dict(frame=0, value=0, ease="linear"),
-        dict(frame=info.motion_frames - 1, value=(info.motion_frames - 1) / float(rate), ease="linear"),
-    ])
+    payload = still_batch_spec(args, proxy, args.yaw, rate, info.motion_frames)
     decoder = shutil.which(os.environ.get("FFMPEG", "ffmpeg"))
     require(decoder, "cannot find FFmpeg")
     with TemporaryDirectory() as work:

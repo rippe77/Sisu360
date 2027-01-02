@@ -2191,6 +2191,8 @@ its matching LRV. The eight-instant [X4 OpenCV workload](#cuda-opencv-capture)
 also passed with `fine=True` on Windows and WSL2. Its Windows Nsight trace contained no
 complete image transfers between device and host. Seam samples, optics
 tables and coverage flags accounted for all host/device transfers.
+Windows CUDA also matched the pinned fork on four 1536 × 864 views
+from an original GoPro MAX with a validated reference sensor track.
 
 Compare the [same four-view host request](#four-view-analysis-through-videocapture)
 before and after moving the filter, with five alternating pairs per
@@ -2213,14 +2215,24 @@ differences because the playback filter still used time-based settling.
 
 The explicit selected history matches the fork at both bit depths on
 the 30000/1001 fps bare Rec.709 X4 LRV. Windows CUDA matched all four
-angles at three source instants and a separate 12-instant batch at yaw
-90°. Windows CPU matched the three-instant comparison at yaw 90°.
+angles in separate three-instant and 12-instant batches. Windows CPU
+matched the three-instant comparison at yaw 90°.
 The installed GCC/CUDA wheel on WSL2 produced the same 24 BGR8 and
 BGR16 rasters across the three instants and four views as Windows CUDA.
 Run [the ordered still comparison](../examples/compare_still_batch.py)
 one direction at a time with the pinned raw still diagnostic and approved
 fixture variables. Synthetic checks compare skipped, repeated and
 backward selections to the same pictures packed in the requested order.
+
+Time the 12-instant request with `examples/bench_capture.py --proxy`,
+`--host-load --repeat 5` and `--frames 23 28 33 38 43 48 53 58 63 68 73 78`.
+The legacy route produces four JPEG sheets with 512 × 288 image tiles,
+and both routes deliver 48 separate 384 × 216 RGB images. The medians
+were 4.523 s for reframe360 and 0.757 s for Sisu360 CUDA. The median
+paired speedup was 5.97× with a range of 4.97–7.26×. Aggregate CPU
+utilisation over these pairs ranged from about 30% to 59%. Sisu360
+decoded 138 track pictures including preroll and reused each selected
+picture for its four views.
 
 ### Moving preview delivered to OpenCV
 
@@ -2245,10 +2257,13 @@ a median of 13 ms across the five runs.
 | Sisu360 VideoCapture | 0.155 s | 0.426 s |
 
 OpenCV SDK builds were active during these pairs. Total CPU utilisation
-was about 48–71%, so repeat under comparable load before treating these
-latencies as representative. This check compares two ways to obtain the
-same moving views and measures file encoding only in the file-based
-control. End-to-end export retains a separate quality and timing check.
+was about 48–71%. Repeat five alternating pairs without the SDK builds
+at about 15–41% aggregate CPU utilisation. Median times to the first
+and last host image were 1.002 s and 1.045 s with the fork and 0.091 s
+and 0.257 s with Sisu360. The median in-process p95 per-picture latency
+was 8 ms. This check compares two ways to obtain the same moving views
+and measures file encoding only in the file-based control. End-to-end
+export retains a separate quality and timing check.
 
 ### OpenCV NVENC video-only
 
