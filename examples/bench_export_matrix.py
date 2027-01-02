@@ -69,9 +69,10 @@ def native(case, args, env, original, movie):
     elapsed = perf_counter() - start
     require(run.returncode == 0, "native in-memory export failed")
     values = run.stdout.split()
-    require(len(values) == (7 if case == "prepared" else 6), "unexpected writer diagnostics")
+    staged = case in ("prepared", "replay")
+    require(len(values) == (7 if staged else 6), "unexpected writer diagnostics")
     peak, total, render, upload, writer, flush = values[:6]
-    selected = {"prepared_writer_s": float(values[-1])} if case == "prepared" else {}
+    selected = {"prepared_writer_s": float(values[-1])} if staged else {}
     return dict(seconds=elapsed, peak_packet_bytes=int(peak), payload_bytes=int(total),
                 draw_s=float(render), upload_s=float(upload), write_s=float(writer),
                 flush_s=float(flush), **selected)

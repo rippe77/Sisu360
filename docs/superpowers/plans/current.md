@@ -325,6 +325,9 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      and exact output. Keep caller and per-picture state independent.
    - [x] [Profile corner projection and sampling](../../validation.md#projection-kernel-profile)
      with hardware counters and identify register use and cache traffic.
+   - [x] [Isolate 1,350 GPU draws and writer submissions](../../validation.md#isolating-the-native-4k-writer).
+     Check the shared image prefix, exact clocks, repeated files and
+     measured NVDEC and NVENC activity.
    - [ ] Compare single- and multi-sample exposure costs on matched
      camera moves. Repeat the matched timings for four analysis views,
      fine stills and longer preview and export runs. Measure the now larger

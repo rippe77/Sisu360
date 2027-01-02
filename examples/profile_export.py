@@ -18,6 +18,8 @@ from host_load import measure
 
 ROUTES = ("cpu", "upload", "cuda", "prefetch")
 WRITERS = ("device", "prepared")
+ISOLATED = ("draw", "prefetch", "replay")
+REPLAY_PICTURES = 30
 
 
 def distribution(samples):
@@ -55,32 +57,64 @@ def stages(route, args, original, spec, warmup):
                 probes=shot.info.stream_probes, **shot._decoder_counts())
 
 
+def draw_only(args, env, original):
+    """Time the same synchronous prefetched GPU draws without creating a writer."""
+    start = perf_counter()
+    run = subprocess.run([env["SISU360_EXPORT"], "--draw", str(original), str(args.frames)],
+                         env=env, capture_output=True, timeout=3600)
+    elapsed = perf_counter() - start
+    fields = run.stdout.split()
+    require(run.returncode == 0 and len(fields) == 2 and int(fields[0]) == args.frames,
+            "incomplete native draw control")
+    seconds = float(fields[1])
+    require(math.isfinite(seconds) and 0 < seconds <= elapsed, "invalid draw time")
+    return dict(seconds=elapsed, draw_s=seconds)
+
+
 def run(opts):
     args = settings(opts.frames)
     require(opts.repeat > 0, "positive repeat count required")
     if opts.writer:
         require(args.frames <= 36, "writer control accepts at most 36 pictures")
         routes = WRITERS
+    elif opts.isolate:
+        require(args.frames > REPLAY_PICTURES, "isolation requires more than 30 pictures")
+        routes = ISOLATED
     else:
         require(0 <= opts.warmup < args.frames, "warmup must leave at least one measured frame")
         routes = opts.route or ROUTES
     env, original = inputs(args)
     spec, _ = shot_settings(args, original, RATE, opts.bits)
     checked = {}
+    prefixes = {}
     with TemporaryDirectory(dir=opts.work) as folder:
         for iteration in range(opts.repeat):
             for route in (routes if iteration % 2 == 0 else reversed(routes)):
-                if opts.writer:
+                movie = None
+                if route == "draw":
+                    job = (draw_only, args, env, original)
+                elif opts.writer or opts.isolate:
                     movie = Path(folder).resolve() / f"{iteration}-{route}.mp4"
                     job = (native, route, args, env, original, movie)
                 else:
                     job = (stages, route, args, original, spec, opts.warmup)
                 row = measure(*job) if opts.host_load else job[0](*job[1:])
-                if opts.writer:
-                    verify_once(args, env, movie, checked)
-                    # The cache is keyed by the SHA-256 of the entire file.
-                    require(len(checked) == 1, "writer controls produced different MP4 bytes")
-                    row.update(bytes=movie.stat().st_size, identical_mp4=True)
+                if movie is not None:
+                    # Each control must be repeatable. Replay has a different timeline
+                    # after its 30 unique frames so only its prefix matches prefetch.
+                    group = "matched" if opts.writer else route
+                    cache = checked.setdefault(group, {})
+                    hashes = verify_once(args, env, movie, cache)
+                    require(len(cache) == 1, "writer controls produced different MP4 bytes")
+                    if opts.writer:
+                        row.update(identical_mp4=True)
+                    else:
+                        prefixes[group] = hashes[:REPLAY_PICTURES]
+                        require(all(p == prefixes[group] for p in prefixes.values()),
+                                "writer replay prefix mismatch")
+                        if route == "replay":
+                            row.update(replayed_pictures=REPLAY_PICTURES)
+                    row.update(bytes=movie.stat().st_size)
                     movie.unlink()
                 print(json.dumps(dict(route=route, frames=args.frames, run=iteration + 1, **row),
                                  allow_nan=False), flush=True)
@@ -91,6 +125,8 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--route", choices=ROUTES, action="append")
     mode.add_argument("--writer", action="store_true", help="compare direct and staged 4K BGR8 input")
+    mode.add_argument("--isolate", action="store_true",
+                      help="compare prefetch with no writer and a writer cycling 30 prepared pictures")
     parser.add_argument("--frames", type=int, default=36)
     parser.add_argument("--warmup", type=int, help="exclude the first N draws from the stage distribution")
     parser.add_argument("--bits", type=int, choices=(8, 16))
@@ -98,8 +134,8 @@ def main():
     parser.add_argument("--host-load", action="store_true")
     parser.add_argument("--work", type=Path)
     opts = parser.parse_args()
-    if opts.writer and (opts.warmup is not None or opts.bits is not None):
-        parser.error("--writer always uses every picture at 8 bits")
+    if (opts.writer or opts.isolate) and (opts.warmup is not None or opts.bits is not None):
+        parser.error("writer diagnostics always use every picture at 8 bits")
     opts.warmup = 4 if opts.warmup is None else opts.warmup
     opts.bits = opts.bits or 8
     try:

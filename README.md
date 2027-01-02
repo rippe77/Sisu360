@@ -63,6 +63,12 @@ Against the same uncompressed sequence, [mean luma SSIM](docs/validation.md#enco
 was 0.98575 for P6 (570 MB) and 0.99117 for P5 (958 MB). The higher
 P5 data rate matters when comparing delivery quality.
 
+In a [follow-up with reusable CUDA storage](docs/validation.md#isolating-the-native-4k-writer),
+prefetch delivered **48.38 fps** with NVENC at 99.4% mean utilization.
+The same camera move without encoding reached 64.65 fps including
+startup. The writer alone processed 57.95 fps after staging a repeating
+30-picture sequence in GPU memory.
+
 See the [full measurements](docs/validation.md#sustained-4k-x4-export)
 for ranges, background load, encoder settings, checksums and limits.
 [Reproduce the matrix](tests/reference/reframe360-9695556.md#moving-4k-export-matrix)

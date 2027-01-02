@@ -3683,3 +3683,58 @@ Prefetch drove encoder activity to 97.5–99.1% across the three
 runs with reuse. This makes the hardware encoder a likely constraint
 on this route. Low decoder activity can coexist with high wall time
 on the critical path while waiting for a particular input picture.
+
+## Isolating the native 4K writer
+
+Use the [moving X4 matrix](#sustained-4k-x4-export) environment with
+the release build of `native_gpu_export` and NVML monitoring.
+
+```text
+python examples/profile_export.py --isolate --frames 1350 --repeat 3 --host-load
+```
+
+Each repetition starts three fresh processes, with order reversed
+on alternate repetitions. All three construct the same 1,350-picture
+shot. Wall time includes process startup and shutdown. Timing and
+color checks and a full software decode of each distinct file take
+place outside that interval.
+
+- `draw` decodes and projects with one picture of lookahead to a
+  reusable GPU target. No encoder or muxer is created. `draw_s`
+  covers the entire sequence after opening the shot and target.
+- `prefetch` delivers that sequence with the OpenCV P5 NVENC writer
+  and native MP4 muxer. It is the only full export in this test.
+- `replay` renders the first 30 pictures to separate GPU buffers,
+  then cycles those buffers through the same writer. The 30 images
+  contain 746,496,000 active BGR bytes. `prepared_writer_s` starts
+  after staging, includes writer creation, conversion from BGR,
+  encoding, drain and muxing, and ends before process teardown.
+  Use this to estimate throughput with a full input queue. A repeated
+  second has different motion and compression demands from the turn.
+
+Check exact PTS, durations, color tags and all decoded YUV frames.
+Require byte-identical repeats within each writer route and matching
+decoded frames on their shared prefix. Use the separate `--writer`
+test for one-to-one comparisons on all pictures up to 36 frames.
+
+Three rounds on the same Windows machine with the bounded workspace
+gave these medians. NVML sampled the whole native process, including
+the staging step on replay. System load includes unrelated activity.
+One replay overlapped other development work. Its post-staging rate
+was 57.95 fps, between the other two observations.
+
+| Control | Whole process fps | Inner loop fps | NVDEC | NVENC | System CPU range |
+|---|---:|---:|---:|---:|---:|
+| Prefetched sequence without writer | 64.65 | 65.80 | 40.9% | 0.0% | 17.5–19.2% |
+| Prefetched full export | 48.38 | — | 31.2% | 99.4% | 16.4–21.3% |
+| Replayed GPU pictures | 55.22 | 57.95 | 1.0% | 95.8% | 17.4–29.1% |
+
+The full export sustained 48.18–48.40 fps. NVENC activity averaged
+99.4–99.9% across its runs. The post-staging writer achieved
+57.53–58.01 fps in isolation. The prefetched pipeline keeps the encoder
+busy. Standalone writer throughput cannot predict the end-to-end rate
+when projection and encoding share GPU resources. The direct and
+replayed files both repeated exactly and their first 30 decoded
+frames matched. All 1,350 RGB48 frames of each CUDA delivery mode
+also matched the cached fork hashes in separate unencoded checks
+with the bounded workspace installation.

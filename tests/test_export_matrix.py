@@ -156,7 +156,7 @@ def test_prepared_writer_requires_identical_files(matrix, tmp_path, monkeypatch,
     import profile_export as profile
 
     monkeypatch.setenv("SISU360_EXPORT", "test")
-    args = SimpleNamespace(frames=36, writer=True, repeat=2, bits=8, host_load=False, work=tmp_path)
+    args = SimpleNamespace(frames=36, writer=True, isolate=False, repeat=2, bits=8, host_load=False, work=tmp_path)
     calls = []
 
     def export(command, **kwargs):
@@ -180,3 +180,46 @@ def test_prepared_writer_requires_identical_files(matrix, tmp_path, monkeypatch,
     args.frames = 37
     with pytest.raises(profile.Mismatch, match="36 pictures"):
         profile.run(args)
+
+
+@pytest.mark.parametrize("fault", [None, "prefix", "repeat", "draw"])
+def test_isolated_export_checks_only_matching_inputs(matrix, tmp_path, monkeypatch, capsys, fault):
+    import profile_export as profile
+
+    monkeypatch.setenv("SISU360_EXPORT", "test")
+    clock = iter(range(12))
+    monkeypatch.setattr(profile, "perf_counter", lambda: next(clock))
+    opts = SimpleNamespace(frames=90, writer=False, isolate=True, repeat=2, bits=8,
+                           work=tmp_path, host_load=False)
+    calls = []
+
+    def export(command, **kwargs):
+        if command[1] == "--draw":
+            calls.append("draw")
+            return SimpleNamespace(returncode=0, stdout=b"89 0.9" if fault == "draw" else b"90 0.9")
+        case = command[-1]
+        different = fault == "repeat" and case in calls
+        calls.append(case)
+        Path(command[-3]).write_bytes(case.encode() + (b"!" if different else b""))
+        return SimpleNamespace(returncode=0, stdout=b"100 1000 2 0 0.5 0.01"
+                               + (b" 0.6" if case == "replay" else b""))
+
+    def verify(args, env, movie):
+        same = 29 if fault == "prefix" else 30
+        return [b"yuv"] * same + [movie.read_bytes()] * (90 - same)
+
+    monkeypatch.setattr(matrix.subprocess, "run", export)
+    monkeypatch.setattr(matrix, "verify", verify)
+    if fault:
+        with pytest.raises(profile.Mismatch, match={"prefix": "prefix", "repeat": "MP4", "draw": "draw"}[fault]):
+            profile.run(opts)
+        return
+    profile.run(opts)
+    rows = list(map(json.loads, capsys.readouterr().out.splitlines()))
+    assert calls == ["draw", "prefetch", "replay", "replay", "prefetch", "draw"]
+    assert rows[0]["draw_s"] == .9 and "bytes" not in rows[0]
+    assert rows[2]["replayed_pictures"] == 30 and rows[2]["prepared_writer_s"] == .6
+    assert all("identical_mp4" not in row for row in rows)
+    opts.frames = 30
+    with pytest.raises(profile.Mismatch, match="more than 30"):
+        profile.run(opts)

@@ -71,7 +71,7 @@ struct MemoryVideo {
         if (cancel && index == 3)
             throw std::runtime_error("cancelled during shot");
         if (!prepared.empty()) {
-            target = prepared.at(static_cast<size_t>(index));
+            target = prepared.at(static_cast<size_t>(index) % prepared.size());
         } else if (index >= 0 && index < shot.frame_count()) {
             if (host.empty()) {
                 sisu360::render_shot_device(shot, index, {target.data, target.step,
@@ -134,12 +134,15 @@ void free_io(AVIOContext* io) {
 void export_shot(const char* original, const char* audio, const char* output, int channels, int count,
                  const std::string& mode) {
     const bool benchmark = audio == nullptr;
+    const bool draw_only = output == nullptr;
     const bool cancel = mode == "cancel-prefetch";
     const bool mixed = mode == "mixed" || mode == "mixed-prefetch" || cancel;
     if (benchmark) {
         require(count >= 2 && count <= 1350, "expected 2 to 1350 pictures");
-        require(mode == "roundtrip" || mode == "device" || mode == "prefetch" || mode == "prepared",
+        require(mode == "roundtrip" || mode == "device" || mode == "prefetch" ||
+                    mode == "prepared" || mode == "replay",
                 "unknown benchmark mode");
+        require(mode != "replay" || count > 30, "replay requires more than 30 pictures");
         require(mode != "prepared" || count <= 36, "expected up to 36 staged GPU pictures");
     } else {
         require(count > 0 && count <= 10, "expected one to ten pictures");
@@ -173,12 +176,22 @@ void export_shot(const char* original, const char* audio, const char* output, in
     options.prefetch = mode == "prefetch" || mode == "mixed-prefetch" || cancel;
     sisu360::Shot shot(original, spec, options);
     cv::cuda::GpuMat target(spec.height, spec.width, CV_8UC3);
+    if (draw_only) {
+        const auto start = Clock::now();
+        for (int i = 0; i < shot.frame_count(); ++i)
+            sisu360::render_shot_device(shot, i, {target.data, target.step,
+                                        target.step * target.rows, 0, nullptr});
+        std::cout << shot.frame_count() << ' ' << elapsed(start) << '\n';
+        return;
+    }
     // Diagnostic only. Fill bounded, independent BGR targets before starting
     // the writer timer. No projection or extra device copy in the timed loop.
     std::vector<cv::cuda::GpuMat> prepared;
-    if (mode == "prepared") {
-        prepared.reserve(count);
-        for (int i = 0; i < count; ++i) {
+    if (mode == "prepared" || mode == "replay") {
+        // Replay cycles the same 30 pictures to keep VRAM independent of duration.
+        const auto staged = mode == "replay" ? 30 : count;
+        prepared.reserve(staged);
+        for (int i = 0; i < staged; ++i) {
             auto& image = prepared.emplace_back(spec.height, spec.width, CV_8UC3);
             sisu360::render_shot_device(shot, i, {image.data, image.step,
                                         image.step * image.rows, 0, nullptr});
@@ -238,7 +251,7 @@ void export_shot(const char* original, const char* audio, const char* output, in
     if (benchmark)
         std::cout << ' ' << memory.render_s - memory.upload_s << ' ' << memory.upload_s
                   << ' ' << memory.write_s << ' ' << memory.flush_s;
-    if (mode == "prepared")
+    if (mode == "prepared" || mode == "replay")
         std::cout << ' ' << writer_s;
     std::cout << '\n';
 }
@@ -246,6 +259,10 @@ void export_shot(const char* original, const char* audio, const char* output, in
 
 int main(int argc, char** argv) {
     try {
+        if (argc == 4 && std::string(argv[1]) == "--draw") {
+            export_shot(argv[2], nullptr, nullptr, 0, std::stoi(argv[3]), "prefetch");
+            return 0;
+        }
         if (argc == 6 && std::string(argv[1]) == "--benchmark") {
             export_shot(argv[2], nullptr, argv[3], 0, std::stoi(argv[4]), argv[5]);
             return 0;
