@@ -86,6 +86,8 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] Compare the [120-picture 1080p and 4K outputs](../../validation.md#moving-1080p-and-4k-export)
      before and after NVENC on Windows. Track the remaining
      [RGB48 rounding difference](../../improvement-candidates.md#rgb48-rounding-in-a-4k-shutter-sweep).
+   - [x] [Time and trace 4K delivery](../../validation.md#direct-gpu-4k-export-throughput)
+     directly on the GPU and with a host image round trip at equal quality.
    - [ ] Qualify the consumer writer at exact fractional rates with the
      required color metadata and original audio. Compare the same export
      configuration with the pinned fork. Reuse the consumer's audio mix

@@ -2551,6 +2551,34 @@ higher-quality H.264 export had 1.39 codes of mean decoded channel
 error and preserved all 192,192 original samples per stereo channel.
 Video packet timestamps followed the exact 30000/1001 fps clock.
 
+### Direct GPU 4K export throughput
+
+On Windows with the RTX A1000 Laptop GPU, use a tagged bare X4
+original and render the same 120-picture 3840 × 2160 shot through NVDEC,
+CUDA projection and OpenCV NVENC. Use low-latency H.264 P5, constant
+QP 17, a 60-frame GOP and lossless 48 kHz stereo. The comparison route
+downloads the rendered picture into a reusable page-locked host
+buffer and uploads it into the same OpenCV encoder target.
+
+After one warmup pair, alternate delivery order for five timed pairs.
+Elapsed time covers source opening through completed MP4 writing and
+excludes source-audio extraction and independent inspection. Both routes
+produced the same H.264 payload and original audio in every run.
+Aggregate CPU utilisation ranged from 12% to 14%.
+
+| Delivery | Median elapsed | Median throughput |
+|---|---:|---:|
+| Device buffers | 15.513 s | 7.74 fps |
+| Host round trip | 16.087 s | 7.46 fps |
+
+The paired median improvement was 3.70%, with a range of 2.99–4.89%.
+A separate ten-picture Nsight Systems trace measured ten 24,883,200-byte
+downloads and uploads in the host route. The device route had zero
+full-picture transfers. Its largest observed host transfer was 408,960
+bytes. These measurements cover the native export test at its selected
+quality settings. Consumer export and render timings have separate
+qualification checks.
+
 ## GPU shot output and original audio export proof
 
 `render_shot_cuda` exposes the existing CUDA shot renderer through the
