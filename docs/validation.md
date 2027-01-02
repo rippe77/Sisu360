@@ -3331,3 +3331,65 @@ used two FFmpeg stream probes and recovered those color fields. The
 camera identity, lack of verified capabilities and rejection of rendering
 were preserved. No lens cover was assumed. No image, stabilization
 or I-Log qualification follows from this file.
+
+## Sustained 4K X4 export
+
+See the [README timings](../README.md#x4-to-4k-export) and
+[reproduction commands](../tests/reference/reframe360-9695556.md#moving-4k-export-matrix).
+Use the same tagged, full-range bare X4 original, two HEVC 3840 × 3840
+tracks, no proxy or audio. Start at source picture 30. A stereographic
+110° horizontal view turns almost 360° from yaw 68°, pitch −5° over
+1,350 outputs with world stabilization and a 180° shutter. The 30000/1001
+clock gives exactly 45.045 s. A Sisu360 run selects 2,698 shutter samples
+and updates the seam 1,350 times. It decodes 2,720 pictures across two
+tracks including preroll.
+
+Windows 11 x64, i7-13850HX, RTX A1000 Laptop 6 GB, driver 621.47,
+MSVC 19.44 Release, CUDA 12.8 (sm_86), FFmpeg 9.1, OpenCV CUDA 5.1,
+18 OpenMP threads. Use the fixed Sisu360 executable and package from
+the `6b1a32b` benchmark, before the I-Log and scratch-storage changes.
+Time the unmodified Blood 0.0.24 reference executables. Each reference
+includes its own CLI verification. The native OpenCV times include
+process startup. Python pipe timing starts at shot opening and ends
+after FFmpeg exits. All independent timing, decoded picture and
+pre-encoder comparisons are outside the measured interval.
+
+One job at a time. Repeat in reverse and forward order, with aggregate
+host load recorded on every path. Exclude one CPU export that overlapped
+a local build and replace it with a separate run. Other activity,
+including VM workloads, was not controlled. Total CPU usage includes
+the codecs, renderer and background applications. Values are ranges
+over three runs and median MP4 sizes in decimal MB.
+
+| Route | Export fps | Total CPU | MB |
+|---|---:|---:|---:|
+| `upstream` | 5.04–5.19 | 69.0–73.3% | 422.1 |
+| `cpu` | 6.05–6.28 | 99.0–99.2% | 422.2 |
+| `upload` | 9.38–10.02 | 72.9–75.3% | 426.1 |
+| `fork` | 9.45–9.78 | 76.3–77.2% | 570.1 |
+| `pipe` | 18.51–22.60 | 23.0–28.8% | 570.1 |
+| `roundtrip` | 31.17–33.05 | 16.7–19.2% | 958.3 |
+| `device` | 38.31–39.17 | 15.9–19.9% | 958.3 |
+| `prefetch` | 47.33–50.69 | 15.5–21.6% | 958.3 |
+
+Compare with the same encoder and delivery settings. x264 uses fast,
+CRF 18 and the reference VBV limits. FFmpeg NVENC uses P6 HQ VBR CQ 18.
+OpenCV NVENC uses P5 low latency, QP 17 and a 60-frame GOP. These
+three groups have different output sizes. Do not divide their frame
+rates to estimate a renderer speedup.
+
+At fixed P6 settings Sisu360 ran at 2.28× the fork's throughput.
+The two P6 programs produced identical MP4 files, including repeated
+exports. At fixed P5 settings direct output was 20% faster than the
+pinned host round trip. One-picture prefetch added 23% over direct
+output. Prefetch overlaps the next adjacent selected decode and seam
+update with the current exposure and joins before returning. It adds
+no interpolated or skipped pictures. All three P5 routes produced the
+same MP4 bytes. Frame checks covered the entire decoded video,
+including exact 30000/1001 timestamps. Full-file matches could reuse
+a previously checked local decode outside the timer.
+
+The strict decoded-frame comparison **failed** for x264. See the
+[separate uncompressed comparison and repeated synthetic encodes](#rgb48-and-x264-repeatability-on-the-long-x4-export).
+No raw difference was waived. Keep this failure visible when rerunning
+the matrix with the original codec settings.

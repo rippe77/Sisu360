@@ -304,7 +304,7 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      with software decode plus CUDA as a separate shot option. Verify
      timestamps and decoded images by encoder group. Distinguish renderer
      output from encoder effects with streaming RGB48 checksums.
-   - [ ] Publish sustained 1,350-picture X4 timings in the README. Check
+   - [x] Publish [1,350-picture X4 timings](../../validation.md#sustained-4k-x4-export) in the README. Check
      the first long x264 mismatch at index 109 against raw RGB48 and
      repeat the software encoder controls. Retain the pinned unmodified
      binaries for timing and isolate instrumentation from measured runs.

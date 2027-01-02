@@ -23,6 +23,47 @@ metadata, pose and seam decisions. Small overlap samples and status flags cross 
 bus. Untagged X4 footage may require a full host transfer for color normalization.
 The application owns encoding, audio and container output.
 
+## X4 to 4K export
+
+The camera turns once with world stabilization and a 180° shutter
+on the same 8K X4 original. Each run writes **1,350 H.264 frames at 3840 × 2160** in a
+video-only MP4. That is 45.045 seconds at 30000/1001 fps. The table shows
+medians of three exports per route on Windows 11, Core i7-13850HX and
+RTX A1000 Laptop GPU (6 GB). Times include opening, rendering, encoding
+and finishing the file. The reference CLIs include their own checks.
+Independent verification runs separately.
+
+| Renderer | Decode | Projection and delivery | H.264 encoder | Seconds | fps |
+|---|---|---|---|---:|---:|
+| [Josh's reframe360](https://github.com/joshp123/reframe360/commit/2c32239a7b32960861e955cbecaba8f92b3b77f4) | CPU | CPU → host | x264 fast | 264.98 | 5.09 |
+| Sisu360 | CPU | CPU → host | x264 fast | 222.39 | 6.07 |
+| Sisu360 | CPU | Upload → CUDA → host | x264 fast | 140.25 | 9.63 |
+| [MAX-capable fork](https://github.com/rippe77/reframe360/commit/969555648c4b95d203faa097dd96c83dc4bc9333) | NVDEC | CPU → host | FFmpeg NVENC P6 | 140.00 | 9.64 |
+| Sisu360 | NVDEC | CUDA → host | FFmpeg NVENC P6 | 61.53 | 21.94 |
+| Sisu360 | NVDEC | CUDA → host → GPU | OpenCV NVENC P5 | 41.64 | 32.42 |
+| Sisu360 | NVDEC | CUDA → GPU writer | OpenCV NVENC P5 | 34.65 | 38.97 |
+| Sisu360 | NVDEC | CUDA → GPU writer with prefetch | OpenCV NVENC P5 | **28.11** | **48.02** |
+
+Compare rows **within the same encoder group**. The first five routes
+deliver 16 bits per RGB channel to FFmpeg. The last three use 8-bit BGR
+and OpenCV CUDA with a different NVENC preset and a larger output file.
+The host round trip downloads each 4K frame and uploads it again.
+Direct delivery renders into the writer's GPU buffer. Prefetch also lets
+one reader decode the next selected source picture and update the seam
+while CUDA renders the current view.
+
+The P6 exports were byte-identical across both renderers. Sisu360 was
+**2.28× as fast as the fork** in this comparison. The three P5 routes
+also produced identical files within their group. In a separate check,
+all 1,350 uncompressed RGB48 frames from CPU and CUDA matched both
+reference renderers. Threaded x264 with rate limits produced different
+files even on repeated encodes of identical input.
+
+See the [full measurements](docs/validation.md#sustained-4k-x4-export)
+for ranges, background load, encoder settings, checksums and limits.
+[Reproduce the matrix](tests/reference/reframe360-9695556.md#moving-4k-export-matrix)
+with a private recording.
+
 ## Build and install
 
 Use CMake 3.24+, Ninja, an ISO C++20 compiler and shared FFmpeg 9.1 development libraries. The CPU core works without OpenCV, Python or NVIDIA. OpenMP is detected automatically. Use an empty build tree per compiler. After changing SDKs, configure with `--fresh`, reinstall and rebuild consumers and wheels.
