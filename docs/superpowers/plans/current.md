@@ -38,9 +38,9 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      to the in-process shot renderer. Compare the selected views and
      verify normal preview and rollback.
    - [x] Measure [120-picture BGR8 previews](../../validation.md#sustained-120-picture-previews)
-     from the two X4 proxy rates on Windows. Track the independent
+     from the two X4 proxy rates on Windows. Fix the
      [RGB48 discrepancy](../../improvement-candidates.md#rgb48-rounding-in-a-longer-x4-preview)
-     before extending the exact two-depth coverage.
+     at 24 fps and repeat the two-depth reference check.
    - [ ] Measure sustained interactive preview and frame-time tails on
      the supported input configurations and delivery sizes.
 2. [x] **Build and verify optional CUDA OpenCV.** Build OpenCV 5.1 with
@@ -104,11 +104,12 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
   controls exact. The [support table](../../support.md) records unqualified
   modes and input restrictions.
 - The [reference matrix](../../validation.md#repeatable-shot-parity-matrix)
-  matched all 40 Windows cases across CPU and CUDA. WSL2 Linux now
-  matches the full 40-case matrix for the approved X4 pairs and MAX
-  original at pixel revision 14. Finish sustained consumer use and
-  full-cut delivery separately. Keep stabilization improvements in
-  the candidate list until reference parity is established. Validate
+  matched all 40 cases each on Windows and WSL2 across CPU and CUDA
+  for the approved X4 pairs and MAX original. The
+  [pixel revision 15 repeat](../../validation.md#sustained-120-picture-previews)
+  confirmed the full matrix and the longer 24 fps preview. Finish
+  sustained consumer use and full-cut delivery separately. Keep further
+  stabilization experiments in the candidate list. Validate
   I-Log as a separate reference rendering configuration.
 
 ## Reference and performance backlog
@@ -128,6 +129,8 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      and history from camera geometry.
    - [x] Compare exact MAX faces and float coordinates against 96
      fork-generated rays at face ties, corners and interiors.
+   - [x] Check exact double-precision gyro integration for a synthetic
+     two-sample rotation that exposed platform trig rounding on Windows.
 2. [ ] **Reuse decoder progress.** Preserve the repeated-picture hold and
    adjacent-frame read already used by Shot. Reuse an exact held pair for
    repeated `seek_pts` requests and advance across bounded forward skips

@@ -63,6 +63,18 @@ void shutter_rows() {
     within(angle(track.camera_to_world(1).c, track.camera_to_world(.32).c), .00001, "post-roll");
 }
 
+void gyro_rounding() {
+    constexpr double interval = 1. / 32;
+    constexpr double half_turn = 120 * .000731;
+    constexpr Vec64 rate{0, 2 * half_turn / interval, 0};
+    const ReferenceMotionSample samples[] = {{0, rate, {0, -1, 0}}, {interval, rate, {0, -1, 0}}};
+    const auto pose = ReferenceOrientation(samples, 0).frame_pose64(1, Hold::world);
+    // The pinned trig result integrates to this forward component. The MSVC
+    // standard trig result lands one double-precision step away.
+    if (pose.c.x != -0x1.6575f6343bd2cp-3)
+        throw std::runtime_error("reference gyro integration rounding");
+}
+
 void gyro_prior() {
     // At rest gravity cannot observe yaw. Two full stationary seconds contribute
     // two independent direct readings to the zero-centered prior. The fork treats
@@ -390,6 +402,7 @@ void invalid() {
 
 int main() try {
     shutter_rows();
+    gyro_rounding();
     gyro_prior();
     x4_follow();
     handheld();

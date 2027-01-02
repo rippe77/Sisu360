@@ -99,8 +99,10 @@ Q mix(Q a, Q b, double share) {
 
 Q rotation_vector(DVec v) {
     const double half = v.length() * .5;
-    const double k = half < 1.e-8 ? .5 : std::sin(half) / (half * 2);
-    return {std::cos(half), v.x * k, v.y * k, v.z * k};
+    // Keep the fork's rounding through repeated gyro integration.
+    const auto turn = reference::camera_sincos(half);
+    const double k = half < 1.e-8 ? .5 : turn.sin / (half * 2);
+    return {turn.cos, v.x * k, v.y * k, v.z * k};
 }
 
 Q to_up(DVec from) {
@@ -468,7 +470,8 @@ MotionQuaternion ReferenceOrientation::camera_rotation(double seconds, Hold hold
     } else {
         check(hold == Hold::world, "invalid reference hold");
     }
-    const Q anchor{std::cos(-.5 * yaw), 0, std::sin(-.5 * yaw), 0};
+    const auto turn = reference::camera_sincos(-.5 * yaw);
+    const Q anchor{turn.cos, 0, turn.sin, 0};
     return after(anchor, at(times_, world_, seconds));
 }
 

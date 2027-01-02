@@ -2326,8 +2326,16 @@ Use the same 960 × 540 World stereographic preview and yaw step, starting
 at source picture 23. Run `--frames 120 --repeat 5 --host-load --bgr8-only`.
 Require exact source timing and all 120 pre-encoder BGR8 views before
 timing. The 30000/1001 fps RGB48 views also matched. At 24 fps one pixel
-differs by [one RGB48 code](improvement-candidates.md#rgb48-rounding-in-a-longer-x4-preview).
-The default two-depth comparison still rejects that run.
+at pixel revision 14 differed by [one RGB48 code](improvement-candidates.md#rgb48-rounding-in-a-longer-x4-preview).
+The default two-depth comparison rejected that run.
+Against the same pinned 24 fps trace, the WSL2 CPU and CUDA wheels
+matched all 120 pre-encoder views at both depths. Pixel revision 15
+matches all 120 views at both depths on Windows and WSL2, on CPU and
+CUDA, after using the fork's sine and cosine in reference orientation.
+The synthetic two-sample gyro test locks the affected double-precision
+rounding. The full X4 and MAX shot matrix was repeated with the same
+reference digests at revision 15, with 40 exact cases and 512 exact
+output rasters on each platform.
 
 | Source rate | Fork first / all | Sisu360 first / all | Sisu360 p95 per picture | Median paired speedup |
 |---|---:|---:|---:|---:|

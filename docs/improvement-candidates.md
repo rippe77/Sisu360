@@ -160,19 +160,25 @@ Keep the fork's default MP4 behavior as the comparison control.
 
 ## RGB48 rounding in a longer X4 preview
 
-**Recorded 2027-01-02. Open reference discrepancy.** In the 120-picture
+**Recorded 2027-01-02. Resolved in pixel revision 15.** In the 120-picture
 960 × 540 World stereographic preview from the approved untagged 24 fps
 LRV, output frame 67 differs at one pixel by one RGB48 code. Use source
 picture 23 as the start and the benchmark's two-degree yaw step.
-The BGR8 view at that instant matches. The difference reproduces on
-Windows CPU and CUDA and through both Source and Shot.
+The BGR8 view at that instant matches. The difference reproduced at
+pixel revision 14 on Windows CPU and CUDA through both Source and Shot.
+Using the same pinned-fork trace, GCC CPU and CUDA wheel delivery on
+WSL2 exactly match all 120 RGB48 and BGR8 views at pixel revision 14.
+Keep the Windows case as the reproducer.
 
 The decoded source digests, selected clock, focal length and seam bins
-match. The maximum measured double pose component difference is about
-1.32 × 10⁻¹⁵, with equal rounded single-precision pose components.
-Substituting the ported trigonometric functions for the stereographic
-ray and using a square root of the squared pixel offsets did not remove
-the difference. Preserve the existing renderer and repeat a cell-corner
-and quantization trace at the mismatching pixel before changing its
-arithmetic. Keep the two-depth reference check strict and measure the
-delivered BGR8 workflow with its own exact comparison.
+match. Before composing the virtual view, the maximum difference in
+the Windows sensor-row rotations is 1.55 × 10⁻¹⁵. The corresponding WSL2
+rotation matrices match exactly. The Windows maximum with the virtual
+view included is 1.32 × 10⁻¹⁵, with equal rounded single-precision
+pose components.
+Changing stereographic ray math left the difference. Using the fork's
+sine and cosine in gyro integration and heading anchoring reproduced
+the reference rotations and fixed the pixel. A synthetic two-sample
+gyro case distinguishes the reference result from the prior Windows
+standard-library result. Keep the two-depth reference check strict
+and measure the delivered BGR8 workflow with its own exact comparison.
