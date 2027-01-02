@@ -374,3 +374,13 @@ used zero. On an approved X5 I-Log original, inspect this field together
 with field 22, the two packet clocks and the lens order. Do not treat
 it as a display curve or relax the projection gate from a report alone.
 A nonzero value may need inspection support before sample verification.
+
+## Missing raw gyro records
+
+An [X5 firmware report](https://github.com/AdrianEddy/telemetry-parser/issues/53)
+describes cameras advertising raw gyro data without a type 3 record.
+The 25 fps sample examined here contains the record. Check the directory
+as well as metadata and fail the clock audit if the record is absent.
+Keep color inspection independent of motion availability. Test a future
+affected original against the synthetic `missing_imu` case before
+attributing the issue to any firmware version or model.

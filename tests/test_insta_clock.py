@@ -70,6 +70,13 @@ def test_bad_sensor_clocks_fail_closed(clock, tmp_path, change):
         clock.timeline(clock.records(path), 3, Fraction(30000, 1001))
 
 
+def test_metadata_cannot_substitute_for_a_missing_raw_imu_record(clock, tmp_path):
+    path = tmp_path / "synthetic.insv"
+    path.write_bytes(trailer("missing_imu"))
+    with pytest.raises(clock.Mismatch, match="missing raw IMU"):
+        clock.records(path)
+
+
 def test_sensor_cadence_rejects_transient_drift_and_missing_coverage(clock, tmp_path):
     path = tmp_path / "synthetic.insv"
     path.write_bytes(trailer("one_table"))

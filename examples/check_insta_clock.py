@@ -104,7 +104,8 @@ def records(source):
             require(kind not in slots and 0 < size <= limits[kind]
                     and offset + size <= total - length - 78, "invalid timing record")
             slots[kind] = (offset, size)
-        require({1, 3, 4} <= slots.keys(), "incomplete timing records")
+        require(3 in slots, "missing raw IMU record")
+        require({1, 4} <= slots.keys(), "incomplete timing records")
         output = {}
         previous = 0
         for kind, (offset, size) in sorted(slots.items(), key=lambda item: item[1]):

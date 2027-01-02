@@ -26,10 +26,14 @@ def tool(key):
     return exe
 
 
-def recording(original):
+def recording(original, *, allow_standard=False):
     info = s.inspect(original, probe_streams=True)
-    require(info.model in ("Insta360 X5", "Insta360 X6") and not info.proxy
-            and info.color == "I_Log" and info.tracks == 2, "expected a dual-track X5 or X6 I-Log original")
+    require(info.model in ("Insta360 X5", "Insta360 X6") and not info.proxy and info.tracks == 2,
+            "expected a dual-track X5 or X6 original")
+    if allow_standard:
+        require(info.color in ("I_Log", "standard"), "unrecognized camera color")
+    else:
+        require(info.color == "I_Log", "expected an I-Log original")
     require(info.matrix == "bt709" and info.range in ("tv", "pc"), "expected tagged BT.709 input")
     fields = "codec_name,width,height,nb_frames,pix_fmt,color_range,color_space,avg_frame_rate"
     result = subprocess.check_output([tool("FFPROBE"), "-v", "error", "-select_streams", "v",
@@ -71,7 +75,7 @@ def samples(data, width, height, bits, normalized, side=128, *, nvdec=False):
     return result.tobytes()
 
 
-def extract(ffmpeg, original, info, track, stream, normalized, *, nvdec=False):
+def extract(ffmpeg, original, info, track, stream, normalized, *, nvdec=False, collect=samples):
     n = int(track["nb_frames"])
     # Spread the comparison over three pictures. The diagnostic only reads
     # a bounded prefix of longer inputs and retains one frame at a time.
@@ -97,7 +101,7 @@ def extract(ffmpeg, original, info, track, stream, normalized, *, nvdec=False):
         size //= 2
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
         try:
-            values = [samples(process.stdout.read(size), info.width, info.height,
+            values = [collect(process.stdout.read(size), info.width, info.height,
                               info.source_bits, normalized, nvdec=nvdec) for _ in range(3)]
             require(not process.stdout.read(1) and process.wait(timeout=60) == 0,
                     "unexpected frame length or decode failure")

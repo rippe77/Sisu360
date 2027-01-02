@@ -91,6 +91,8 @@ def trailer(change, *, fps24=False, covered=False, order=1):
         parts.pop()
     if change == "missing":
         parts.pop(2)
+    if change == "missing_imu":
+        parts.pop(0)
     if change == "duplicate":
         parts.append((4, shutter(0)))
     body = b""
@@ -140,7 +142,7 @@ def check_holds(path, proxy=""):
 
 
 @pytest.mark.parametrize("change", ["ok", "one_table", "overlap", "shared", "beyond",
-                                    "partial", "underflow", "missing", "duplicate", "delay", "encoded"])
+                                    "partial", "underflow", "missing", "missing_imu", "duplicate", "delay", "encoded"])
 def test_motion_records(tmp_path, video, change):
     path = tmp_path / "artificial.mp4"
     path.write_bytes(video + trailer(change))

@@ -3738,3 +3738,39 @@ replayed files both repeated exactly and their first 30 decoded
 frames matched. All 1,350 RGB48 frames of each CUDA delivery mode
 also matched the cached fork hashes in separate unencoded checks
 with the bounded workspace installation.
+
+## Complete native plane checks
+
+Use the [sensor clock fixtures](#native-x5-and-x6-sensor-clocks)
+one at a time. Set `SISU360_TIMING_SAMPLE` to the approved original,
+`SISU360_GRADE_PROBE` to the compiled `grade_probe` executable and
+`FFMPEG` and `FFPROBE` to the 9.1 programs. Run the following with
+the installed package and the optional CUDA driver.
+
+```text
+python examples/check_insta_planes.py --cuda
+```
+
+Check the first, middle and last pictures of the first 121 per
+track, or of the whole clip when shorter. Compare **every** Y, Cb
+and Cr code in the six selected pictures. Canonicalize planar
+software output and the NVDEC NV12 or P010 download to ten-bit
+planar values before hashing in row order. Reject invalid padding
+bits. Use the same `limited10` implementation as the renderer for
+all 1,024 possible input levels, then compare the normalized planes
+against a separate software decode with FFmpeg producing P010.
+The standard-color control receives no I-Log grade.
+
+| Camera | Inputs | Per-track pictures | Coding | Compared values per OS |
+|---|---:|---|---|---:|
+| X5, standard | 1 | 0, 60, 120 | HEVC 8-bit full | 132,710,400 |
+| X6, standard | 1 | 0, 60, 120 | HEVC 10-bit limited | 132,710,400 |
+| X6, I-Log | 3 | 0, 60, 120 | HEVC 10-bit limited | 398,131,200 |
+
+Both comparisons passed for all 663,552,000 values on Windows and
+again on WSL2. Synthetic tests detect a single changed bit in any
+sample of a small planar or packed frame. The separate [floating-point
+display transform test](#native-x6-i-log-samples) still uses a sampled
+grid. These checks cover selected decoded planes and range conversion.
+Optical calibration, physical synchronization, projected shots and
+a real X5 I-Log recording remain open.

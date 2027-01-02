@@ -125,3 +125,47 @@ def test_cross_platform_control_checks_both_inputs_and_the_output(check, monkeyp
         else:
             assert check.verify(work, None, "probe", ("cpu",), "pc", read_control=saved) == 10
     assert calls == ["fork", "probe", "probe"]
+
+
+@pytest.mark.parametrize("bits", [8, 10])
+def test_every_plane_code_is_checked(check, bits):
+    from check_insta_planes import digest
+
+    dtype = "u1" if bits == 8 else "<u2"
+    source = np.arange(24, dtype=dtype)
+    packed = np.concatenate((source[:16], np.stack((source[16:20], source[20:]), axis=1).flatten()))
+    p010 = packed.astype("<u2") << (16 - bits)
+    device = p010 if bits == 10 else packed
+    control = digest(source, 4, 4, bits, False)
+    assert control == digest(device, 4, 4, bits, False, nvdec=True)
+    assert control == digest(p010, 4, 4, bits, True)
+    for index in range(len(p010)):
+        changed = source.copy()
+        changed[index] ^= 1
+        assert digest(changed, 4, 4, bits, False) != control
+        changed = p010.copy()
+        changed[index] ^= 64
+        assert digest(changed, 4, 4, bits, True) != control
+    for bad in (1, 16, 23):
+        changed = p010.copy()
+        changed[bad] |= 1
+        with pytest.raises(check.Mismatch, match="alignment"):
+            digest(changed, 4, 4, bits, True)
+    mapping = np.tile(np.arange(1024, dtype="<u2"), (2, 1))
+    mapping[1] += 1
+    p010[16:] += 64
+    assert digest(source, 4, 4, bits, False, mapping=mapping) == digest(p010, 4, 4, bits, True)
+    with pytest.raises(check.Mismatch, match="plane size"):
+        digest(source[:-1], 4, 4, bits, False)
+
+
+def test_validate_range_table(check, monkeypatch):
+    from check_insta_planes import tables
+
+    for result in (b"0 " * 2047, b"0 " * 2047 + b"1024", b"-1 " * 2048):
+        monkeypatch.setattr(subprocess, "check_output", lambda *a, **k: result)
+        with pytest.raises(check.Mismatch, match="normalization table"):
+            tables("probe", "tv")
+    monkeypatch.setattr(subprocess, "check_output", lambda *a, **k: b"0 " * 1024 + b"1 " * 1024)
+    table = tables("probe", "tv")
+    assert table.shape == (2, 1024) and not table[0].any() and table[1].all()

@@ -47,6 +47,15 @@ int compare(int argc, char** argv) {
     const std::string_view range = argc == 3 ? argv[2] : "";
     if (range != "tv" && range != "pc")
         throw std::runtime_error("expected tv or pc input range");
+    if (mode == "range") {
+        // Expose the production mapping for full-plane tests without creating a grade.
+        for (const bool chroma : {false, true}) {
+            for (int code = 0; code < 1024; ++code)
+                std::cout << limited10(code, range == "pc", chroma) << ' ';
+            std::cout << '\n';
+        }
+        return 0;
+    }
     const auto raw = load<seam::Levels>("input.p010", limit);
     const auto codes = load<seam::Levels>("samples.p010", limit);
     const auto expected = load<Vec>("graded.f32", 2 * limit);
