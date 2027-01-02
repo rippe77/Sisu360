@@ -68,7 +68,7 @@ def control(opts, args, env, original, payload):
     return rows, False
 
 
-def compare_frames(shot, args, hashes, mode):
+def compare_frames(shot, args, hashes, mode, save_mismatch=None):
     """Compare complete RGB48LE frames, with at most one pending checksum."""
     require(len(hashes) == args.frames and args.frames > 0, "unexpected reference hash count")
     if mode == "opencv":
@@ -80,7 +80,7 @@ def compare_frames(shot, args, hashes, mode):
     target = np.empty(shape, dtype="<u2") if mode != "serial" else None
     changed = []
 
-    def matches(bgr, expected):
+    def matches(index, bgr, expected):
         if mode == "serial":
             rgb = np.ascontiguousarray(bgr[..., ::-1], dtype="<u2")
         else:
@@ -90,7 +90,11 @@ def compare_frames(shot, args, hashes, mode):
             else:
                 for i in range(3):
                     rgb[..., i] = bgr[..., 2 - i]
-        return hashlib.sha256(rgb).hexdigest() == expected
+        if hashlib.sha256(rgb).hexdigest() == expected:
+            return True
+        if save_mismatch:
+            save_mismatch(index, rgb)
+        return False
 
     start = perf_counter()
     # render() returns a new NumPy-owned array. Finish comparing picture
@@ -102,44 +106,96 @@ def compare_frames(shot, args, hashes, mode):
             bgr = shot.render(i)
             require(bgr.shape == shape and bgr.dtype == np.uint16, "invalid BGR16 output")
             if worker is None:
-                if not matches(bgr, expected):
+                if not matches(i, bgr, expected):
                     changed.append(i)
                 continue
             if pending is not None and not pending.result():
                 changed.append(i - 1)
-            pending = worker.submit(matches, bgr, expected)
+            pending = worker.submit(matches, i, bgr, expected)
         if pending is not None and not pending.result():
             changed.append(args.frames - 1)
     return dict(different_rgb48_frames=len(changed), first_difference=changed[0] if changed else None,
                 hash_mode=mode, compare_s=perf_counter() - start)
 
 
+def replay(opts, args, env, original, payload, hashes, folder, saved):
+    """Recover a bounded set of controls and check them against the original run."""
+    selected = sorted(saved)
+    diagnostic = dict(env, SISU360_FORK=str(opts.trace_diagnostic.resolve(strict=True)),
+                      REFRAME360_RAW_OUTPUTS=",".join(map(str, selected)),
+                      REFRAME360_RAW_DIR=str(folder), REFRAME360_RAW_RGB="1")
+    diagnostic.pop("REFRAME360_RAW_FRAMEHASH", None)
+    reference("fork", args, diagnostic, original, payload, folder / "clip.mp4")
+    traces = {i: folder / f"frame-{i}.rgb48le" for i in selected}
+    require(set(folder.glob("frame-*.rgb48le")) == set(traces.values()),
+            "unexpected RGB48 replay selection")
+    reports = []
+    for i, trace in traces.items():
+        size = args.width * args.height * 6
+        require(trace.stat().st_size == size, "unexpected RGB48 replay size")
+        rgb = np.fromfile(trace, "<u2")
+        require(hashlib.sha256(rgb).hexdigest() == hashes[i], "RGB48 replay differs from control")
+        expected = rgb.astype(np.int32).reshape(-1, 3)
+        for route, path in saved[i].items():
+            require(path.stat().st_size == size, "unexpected RGB48 candidate size")
+            actual = np.fromfile(path, "<u2").astype(np.int32).reshape(-1, 3)
+            diff = np.abs(actual - expected)
+            byte_changes = np.count_nonzero((actual + 128) // 257 != (expected + 128) // 257)
+            reports.append(dict(route=route, replay_frame=i,
+                                different_pixels=int(np.count_nonzero(diff.any(axis=1))),
+                                different_channels=int(np.count_nonzero(diff)),
+                                peak_rgb48=int(diff.max()), different_rgb8_channels=int(byte_changes)))
+    return dict(reports=reports)
+
+
 def compare(opts):
-    args = settings(opts.frames)
+    trace = opts.trace_diagnostic
+    require(not trace or opts.reference == "fork", "select the fork to request a mismatch replay")
+    args = settings(opts.frames, shutter=opts.shutter)
     env, original = inputs(args)
     spec, payload = shot_settings(args, original, RATE, 16)
-    hashes, cached = control(opts, args, env, original, payload)
+    hashes, cached = control(opts, args, env.copy(), original, payload)
     failed = False
-    for route in opts.route or ("cpu", "upload", "cuda", "prefetch"):
-        shot = s.open_shot(original, spec, backend="cpu" if route == "cpu" else "cuda",
-                           lens="bare", software_decode=route == "upload", prefetch=route == "prefetch")
-        arguments = (shot, args, hashes, opts.hash_mode)
-        result = measure(compare_frames, *arguments) if opts.host_load else compare_frames(*arguments)
-        failed |= result["different_rgb48_frames"] > 0
-        print(json.dumps(dict(reference=opts.reference, route=route, cached=cached,
-                              frames=args.frames, **result)), flush=True)
-        del shot
+    saved = {}
+    with TemporaryDirectory(dir=opts.work) if trace else nullcontext() as temp:
+        for route in opts.route or ("cpu", "upload", "cuda", "prefetch"):
+            def save(index, rgb, route=route):
+                # Write the actual failing buffer before the checksum worker reuses it.
+                if index in saved or len(saved) < 8:
+                    path = Path(temp) / f"{route}-{index}.rgb48le"
+                    rgb.tofile(path)
+                    saved.setdefault(index, {})[route] = path
+
+            shot = s.open_shot(original, spec, backend="cpu" if route == "cpu" else "cuda",
+                               lens="bare", software_decode=route == "upload",
+                               prefetch=route == "prefetch")
+            arguments = (shot, args, hashes, opts.hash_mode, save if trace else None)
+            result = measure(compare_frames, *arguments) if opts.host_load else compare_frames(*arguments)
+            failed |= result["different_rgb48_frames"] > 0
+            print(json.dumps(dict(reference=opts.reference, route=route, cached=cached,
+                                  frames=args.frames, shutter=args.shutter, **result)), flush=True)
+            del shot
+        if saved:
+            arguments = (opts, args, env, original, payload, hashes, Path(temp).resolve(), saved)
+            result = measure(replay, *arguments) if opts.host_load else replay(*arguments)
+            for report in result.pop("reports"):
+                print(json.dumps(report), flush=True)
+            if result:
+                print(json.dumps(dict(replay_frames=len(saved), **result)), flush=True)
     require(not failed, "RGB48 differs before encoding")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--diagnostic", type=Path, required=True)
+    parser.add_argument("--trace-diagnostic", type=Path,
+                        help="fork with the selection patch to replay up to eight failed frames")
     parser.add_argument("--reference", choices=("upstream", "fork"), required=True)
     parser.add_argument("--route", choices=("cpu", "upload", "cuda", "prefetch"), action="append")
     parser.add_argument("--reference-cache", type=Path, help="private directory of RGB48 checksums")
     parser.add_argument("--work", type=Path, help="existing local directory for temporary exports")
     parser.add_argument("--frames", type=int, default=FRAMES)
+    parser.add_argument("--shutter", type=float, help="constant shutter in degrees (default 180)")
     parser.add_argument("--hash-mode", choices=("serial", "overlap", "opencv"), default="overlap",
                         help="compare serially or overlap one NumPy or OpenCV channel swap and SHA-256")
     parser.add_argument("--host-load", action="store_true")

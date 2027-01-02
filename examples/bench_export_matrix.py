@@ -31,15 +31,18 @@ GROUPS = {"upstream": "x264", "cpu": "x264", "upload": "x264",
           "roundtrip": "opencv", "device": "opencv", "prefetch": "opencv"}
 
 
-def settings(count):
+def settings(count, *, shutter=None):
     require(2 <= count <= FRAMES, "expected 2 to 1350 frames")
+    if shutter is None:
+        shutter = 180
+    require(0 <= shutter <= 360, "shutter must be in [0, 360]")
     # The last sample is one frame before the end of one full revolution.
     return SimpleNamespace(width=3840, height=2160, frames=count, rate=RATE, layout="insta",
                            proxy=False, original=True, start=30, advance=1, freeze=0,
                            projection="stereographic", stabilization="world", ease="linear",
                            yaw=68, end_yaw=68 + 360 * (count - 1) / FRAMES,
-                           pitch=-5, end_pitch=-5, fov=110, end_fov=110, shutter=180,
-                           end_shutter=180, allow_vfi_fallback=True)
+                           pitch=-5, end_pitch=-5, fov=110, end_fov=110, shutter=shutter,
+                           end_shutter=shutter, allow_vfi_fallback=True)
 
 
 def reference(case, args, env, original, payload, movie):

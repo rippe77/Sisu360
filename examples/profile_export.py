@@ -72,12 +72,10 @@ def draw_only(args, env, original):
 
 
 def run(opts):
-    args = settings(opts.frames)
     shutter = getattr(opts, "shutter", None)
     if shutter is not None:
         require(not (opts.writer or opts.isolate), "writer controls use a fixed shutter")
-        require(0 <= shutter <= 360, "shutter must be in [0, 360]")
-        args.shutter = args.end_shutter = shutter
+    args = settings(opts.frames, shutter=shutter)
     require(opts.repeat > 0, "positive repeat count required")
     if opts.writer:
         require(args.frames <= 36, "writer control accepts at most 36 pictures")

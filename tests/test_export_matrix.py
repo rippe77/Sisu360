@@ -396,3 +396,32 @@ def test_pipe_prefetch_and_reuse_are_explicit(matrix, monkeypatch, case):
 
     monkeypatch.setattr(matrix, "encode_pipe", run)
     assert matrix.sisu(case, args, {}, None, None, None) == dict(seconds=1, prefetch=True)
+
+
+@pytest.mark.parametrize("angle", [None, 0, 37.5, 360])
+def test_rgb48_shutter_reaches_both_camera_paths(matrix, monkeypatch, capsys, angle):
+    import check_export_rgb as check
+
+    expected = 180 if angle is None else angle
+    opts = SimpleNamespace(frames=36, shutter=angle, route=["cuda"], reference="fork",
+                           trace_diagnostic=None,
+                           hash_mode="overlap", host_load=False)
+
+    def control(opts, args, env, source, payload):
+        assert [p["value"] for p in payload["virtual_shutter_angle_deg"]] == [expected] * 2
+        return ["a" * 64] * args.frames, False
+
+    def open_shot(source, spec, **kwargs):
+        assert [k.value for k in spec.virtual_shutter_angle_deg] == [expected] * 2
+        assert [k.value for k in spec.yaw_deg] == [68, 68 + 360 * 35 / 1350]
+        return object()
+
+    monkeypatch.setattr(check, "control", control)
+    monkeypatch.setattr(check.s, "open_shot", open_shot)
+    monkeypatch.setattr(check, "compare_frames", lambda *a: dict(different_rgb48_frames=0))
+    check.compare(opts)
+    assert json.loads(capsys.readouterr().out)["shutter"] == expected
+    for invalid in [float("nan"), -1, 361]:
+        opts.shutter = invalid
+        with pytest.raises(matrix.Mismatch, match="shutter"):
+            check.compare(opts)

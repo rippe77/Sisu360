@@ -1,0 +1,21 @@
+diff --git a/src/shot.blood b/src/shot.blood
+--- a/src/shot.blood
++++ b/src/shot.blood
+@@ -399,2 +399,3 @@
+     let hash_source = trace != "" && (std.sys.Env.var("REFRAME360_RAW_SOURCE") ?? "") == "1"
++    let outputs = std.sys.Env.var("REFRAME360_RAW_OUTPUTS") ?? ""
+     if trace != "" && stitcher.pair.take() is .Some(pair) {
+@@ -413,2 +414,3 @@
+     while done < pictures.len() {
++        let selected = outputs == "" || ",$outputs,".contains(",$done,")
+         let exposure = pictures[done][part]
+@@ -423,3 +425,3 @@
+             read?
+-            if trace != "" && left > 0 {
++            if trace != "" && selected && left > 0 {
+                 trace_exposure(trace, shot.clip, exposure, pose, stitcher, done, part, is_last_part, is_new_frame, lens_px)?
+@@ -442,3 +444,3 @@
+             develop(light, mut finished)
+-            if save_rgb && done < 360 && budget >= finished.len() {
++            if save_rgb && selected && (outputs != "" || done < 360) && budget >= finished.len() {
+                 let path = "$trace/frame-$done.rgb48le"
