@@ -1,12 +1,27 @@
 # Sisu360
 
-Experimental standalone C++20 library for projecting several virtual cameras from one decoded 360° instant. The first intended consumer is [SisuCutAI](https://github.com/rippe77/sisucutai). The library has no Python or SisuCutAI runtime requirement. This repository contains a **feasibility prototype**. Use trusted local test files only.
+Sisu360 is an experimental C++20 library for reading 360° video and rendering virtual camera views in memory. It runs independently of Python, OpenCV, NVIDIA hardware and [SisuCutAI](https://github.com/rippe77/sisucutai). Use trusted local recordings only.
 
 **Continue development** with the [implementation plan](docs/superpowers/plans/2026-12-31-sisu360.md), [design and compatibility matrix](docs/superpowers/specs/2026-12-31-sisu360.md) and [initial measurements](docs/feasibility.md). See [development evidence](docs/validation.md) for profiling and reference checks.
 
-- Tested bare X4 originals and matched LRVs at 30000/1001 and 24/1. [Inventory and exclusions](docs/support.md#x4-evidence) distinguish inspection, motion loading and image tests. A static blend uses only lenses that cover the ray after row correction. Experimental stabilization is opt-in. Automatic seam fitting and grading remain open.
+- Tested bare X4 originals and matched LRVs at 30000/1001 and 24/1. [Inventory and exclusions](docs/support.md#x4-evidence) distinguish inspection, motion loading and image tests. The reference shot path includes adaptive seams, motion stabilization and a virtual shutter.
 - Synthetic equirectangular tests cover axes, wrap, poles, seeking and retained frames. MAX EAC is experimental. X3 inspection is limited to metadata and pairing. See [recording evidence](docs/support.md). No capability is production-qualified.
 - CPU projection directly samples YUV420 surfaces. The `nvdec` backend downloads decoded frames. The optional `cuda` backend projects from device memory.
+
+## Architecture
+
+![Sisu360 routes synchronized video and camera data through either CPU or CUDA processing to host buffers or GPU buffers for an application to consume.](docs/architecture.svg)
+
+Use [VideoCapture](#python-and-opencv) to grab one source instant and retrieve several views.
+The renderer samples the requested views directly from the decoded surfaces. Dual fisheye
+footage needs no intermediate 8K panorama. Use [Shot](#reference-shots) for a planned
+camera move with exact timing, stabilization and ordered shutter samples.
+
+For a tagged X4 original, the CUDA path can keep full images on the GPU from NVDEC
+through projection to an application-owned NVENC writer. The CPU still handles camera
+metadata, pose and seam decisions. Small overlap samples and status flags cross the
+bus. Untagged X4 footage may require a full host transfer for color normalization.
+The application owns encoding, audio and container output.
 
 ## Build and install
 

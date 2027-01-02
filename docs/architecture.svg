@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="578" viewBox="0 0 1120 578" role="img" aria-labelledby="title desc">
+  <title id="title">Sisu360 processing and export paths</title>
+  <desc id="desc">The C++20 library synchronizes video tracks and motion data, then uses a CPU or CUDA path. Several views can share one decoded picture. Applications can read host or GPU buffers and choose an encoder. The Python and OpenCV integrations are optional.</desc>
+  <defs>
+    <style>
+      text { font-family: "Segoe UI", "DejaVu Sans", sans-serif; fill: #102c42 }
+      .tag { font-size: 15px; font-weight: 700; letter-spacing: 1.7px }
+      .title { font-size: 21px; font-weight: 700 }
+      .body { font-size: 17px; fill: #38536a }
+      .cpu { fill: #1c5199 }
+      .gpu { fill: #006853 }
+      .link { fill: none; stroke: #47627b; stroke-width: 2.5; stroke-linejoin: round; marker-end: url(#arrow) }
+      .card { fill: #fff; stroke: #cbd9e4; stroke-width: 1.5 }
+      .out { fill: #102c42 }
+    </style>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" viewBox="0 0 7 7">
+      <path d="M0 0 L7 3.5 L0 7" fill="#47627b"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="1118" height="576" rx="20" fill="#f3f7fa" stroke="#cfdae4"/>
+  <text class="tag" x="30" y="36">SISU360  /  C++20 ENGINE</text>
+  <text class="body" x="1090" y="36" text-anchor="end">C++ API  ·  Optional Python bindings</text>
+
+  <!-- The shared source owns the input clock and calibration. -->
+  <rect class="card" x="30" y="58" width="280" height="96" rx="11"/>
+  <g transform="translate(73 106)" fill="none" stroke="#1c5199" stroke-width="2">
+    <circle r="26"/>
+    <ellipse rx="12" ry="26"/>
+    <ellipse rx="26" ry="10"/>
+  </g>
+  <text class="title" x="113" y="95">360° input</text>
+  <text class="body" x="113" y="124">Original or proxy</text>
+  <path class="link" d="M310 106 H345"/>
+  <rect class="card" x="350" y="58" width="330" height="96" rx="11"/>
+  <text class="title" x="374" y="95">Source  ·  FFmpeg</text>
+  <text class="body" x="374" y="124">Demux, seek and sync tracks</text>
+  <path class="link" d="M680 106 H715"/>
+  <rect class="card" x="720" y="58" width="370" height="96" rx="11"/>
+  <text class="title" x="744" y="95">Camera and shot timing</text>
+  <text class="body" x="744" y="124">Lens model, gyro and view keys</text>
+
+  <path class="link" d="M515 154 V179 H284 V208"/>
+  <path class="link" d="M905 154 V179 H836 V208"/>
+  <path d="M515 179 H836" fill="none" stroke="#47627b" stroke-width="2.5"/>
+  <rect x="30" y="213" width="508" height="198" rx="14" fill="#e1edff" stroke="#a9c5eb"/>
+  <rect x="582" y="213" width="508" height="198" rx="14" fill="#d9f4ed" stroke="#94d6c6"/>
+  <text class="tag cpu" x="54" y="245">CPU  /  HOST MEMORY</text>
+  <text class="tag gpu" x="606" y="245">NVIDIA  /  DEVICE MEMORY</text>
+  <text class="title" x="54" y="282">Software decode</text>
+  <text class="body" x="54" y="311">CPU stitching, stabilization and projection</text>
+  <text class="title" x="606" y="282">NVDEC</text>
+  <text class="body" x="606" y="311">CUDA stitching, stabilization and projection</text>
+  <path d="M54 331 H514 M606 331 H1066" stroke="#9bbac6" stroke-width="1.5"/>
+  <text class="title cpu" x="54" y="362">BGR8 or BGR16</text>
+  <text class="body" x="54" y="389">Caller buffer, NumPy or OpenCV Mat</text>
+  <text class="title gpu" x="606" y="362">BGR8 or BGR16</text>
+  <text class="body" x="606" y="389">CUDA buffer or OpenCV GpuMat</text>
+  <path class="link" d="M284 411 V454"/>
+  <path class="link" d="M836 411 V454"/>
+  <path class="link" d="M710 411 V433 H409 V454" stroke-dasharray="6 5"/>
+  <rect x="485" y="420" width="150" height="25" fill="#f3f7fa"/>
+  <text x="560" y="439" text-anchor="middle" class="body">Host download</text>
+
+  <rect class="out" x="30" y="459" width="508" height="92" rx="11"/>
+  <rect class="out" x="582" y="459" width="508" height="92" rx="11"/>
+  <text class="tag" style="fill:#9ac8ff" x="54" y="491">APPLICATION  /  CPU</text>
+  <text class="title" style="fill:white" x="54" y="526">Preview, analysis or software encoding</text>
+  <text class="tag" style="fill:#79ead3" x="606" y="491">APPLICATION  /  GPU</text>
+  <text class="title" style="fill:white" x="606" y="526">OpenCV CUDA, analysis or NVENC</text>
+</svg>
