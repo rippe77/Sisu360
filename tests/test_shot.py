@@ -148,6 +148,31 @@ def test_short_forward_retime_decodes_one_gop_once(tmp_path, strips, backend):
     assert shot._decoder_counts()["seeks"] == 4
 
 
+@pytest.mark.parametrize("backend", [
+    "cpu", pytest.param("cuda", marks=pytest.mark.skipif(
+        os.getenv("SISU360_TEST_CUDA") != "1", reason="optional NVDEC and CUDA")),
+])
+def test_prefetch_stops_at_cut_and_recovers_from_seeks(tmp_path, strips, backend):
+    path = moving_chart(tmp_path, strips, "tail", inter_frames=True)
+    request = spec()
+    control = s.open_shot(path, request, backend=backend)
+    expected = [control.render(i) for i in range(3)]
+    del control
+    shot = s.open_shot(path, request, backend=backend, prefetch=True)
+    np.testing.assert_array_equal(shot.render(0), expected[0])
+    assert shot._decoder_counts()["decoded"] == 4  # Two pairs including lookahead.
+    np.testing.assert_array_equal(shot.render(0), expected[0])
+    assert shot._decoder_counts()["decoded"] == 4
+    for i in (1, 2):
+        np.testing.assert_array_equal(shot.render(i), expected[i])
+        assert shot._decoder_counts()["decoded"] == 6
+    for i in (0, 2, 1, 0, 1, 2):
+        np.testing.assert_array_equal(shot.render(i), expected[i])
+    cut = s.open_shot(path, request, backend=backend, prefetch=True, end_frame=1)
+    np.testing.assert_array_equal(cut.render(0), expected[0])
+    assert cut._decoder_counts()["decoded"] == 2
+
+
 def test_max_shot_rejects_manual_lens_profile(tmp_path, strips):
     path = moving_chart(tmp_path, strips, "")
     assert s.open_shot(path, spec()).frame_count == 3

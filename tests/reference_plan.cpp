@@ -65,7 +65,7 @@ void clocks() {
         check(single(locked, i).source_frame == i, "real-time lock");
     spec.width = 16;
     spec.height = 1920;
-    const ShotPlan preview(spec, info, {}, {.preview = true, .start_frame = 4});
+    const ShotPlan preview(spec, info, {}, {.proxy = {}, .preview = true, .start_frame = 4});
     const auto cropped = single(preview);
     check(preview.frame_count() == 3 && cropped.source_frame == 4, "preview uses full shot lock");
     check(cropped.view.width == 16 && cropped.view.height == 960, "portrait preview minimum");

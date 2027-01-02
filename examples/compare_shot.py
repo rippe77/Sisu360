@@ -202,6 +202,8 @@ def compare(args):
     spec, payload = shot_settings(args, original, source_rate, 16)
     options = dict(backend=args.backend, lens=lens, proxy=proxy, preview=preview,
                    start_frame=start, end_frame=stop)
+    if getattr(args, "prefetch", False):
+        options["prefetch"] = True
     render = SimpleNamespace(**vars(args))
     render.frames, render.width, render.height = stop - start, width, height
 
@@ -297,6 +299,7 @@ def main():
     parser.add_argument("--layout", choices=("insta", "max_eac"), default="insta")
     parser.add_argument("--backend", choices=("cpu", "cuda", "nvdec"), default="cpu")
     parser.add_argument("--proxy", action="store_true", help="compare a preview from an X4 LRV")
+    parser.add_argument("--prefetch", action="store_true", help="overlap one selected source decode")
     parser.add_argument("--preview", action="store_true", help="compare the reference preview raster")
     parser.add_argument("--window", type=int, nargs=2, metavar=("START", "STOP"),
                         help="compare only this half-open preview range on the full shot timeline")

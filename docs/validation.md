@@ -2735,6 +2735,41 @@ does not download host pictures. Decode and projection are now both
 large enough to justify measuring overlap. Allocation calls alone
 accounted for under 1% of measured exposure time.
 
+#### One-picture shot prefetch
+
+On Windows, first overlap `Source.next()` on one worker with
+`Frame.render_exposure()` on the calling thread. Use the same selected
+instants, X4 cut point and 4K shutter views as the tagged export.
+Check every returned BGR8 image against ordinary shot rendering.
+In three alternating pairs after a repeat under quieter conditions,
+the CUDA median interval over 59 transitions fell from 29.76 to
+21.01 ms. Both paths decoded 140 track pictures and applied 60 seam
+updates. CPU results over 11 transitions were mixed (242.24 ms serial,
+252.75 ms overlapped in the repeat). Aggregate CPU load was 13–28%
+in the CUDA runs and 31–38% in the CPU runs. Keep prefetch optional.
+
+Next use the installed C++ library with two otherwise identical
+consumers. Set `ShotOptions::prefetch` on one. Repeat five alternating
+pairs of the 120-picture direct 4K GPU export through OpenCV NVENC
+with the same muxer, settings and audio as above. The median time
+through MP4 completion was 3.591 s serial and 2.883 s with prefetch.
+Throughput rose from 33.42 fps (32.68–35.03) to 41.62 fps (40.25–43.45),
+about 24.5%. Median wall time inside the renderer fell from 2.599 s
+to 1.937 s. All ten H.264 payloads matched exactly. Packet time and
+decoded stereo audio checks passed. Aggregate CPU load ranged from
+14% to 22%. This measures the test consumer on one Windows system.
+Compare the consumer's full timeline and other hardware separately.
+Overlapped decode times can coincide with exposure times, so use wall
+time for throughput.
+
+On Windows, all 40 cached X4 and MAX shot comparisons passed with
+`--prefetch`. The two independent 120-picture UHD checksum passes
+on CPU and CUDA matched the same fork output at both depths, including
+three backward requests each. Windows and WSL2 Linux synthetic tests
+cover repeated access, seeks with an unused prefetched picture, a
+clipped range, recovery around a damaged next packet and CUDA OpenCV
+targets with pitched storage across multiple shutter groups.
+
 ## GPU shot output and original audio export proof
 
 `render_shot_cuda` exposes the existing CUDA shot renderer through the

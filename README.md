@@ -467,6 +467,17 @@ The first returned frame has output index zero. The shot evaluates keys
 and shutter on the full timeline, then uses the selected range to choose
 the lens decode resolution and start a fresh seam history.
 
+For sequential delivery, use `s.open_shot(original, spec, backend="cuda",
+lens="bare", prefetch=True)` or set `ShotOptions::prefetch = true` in
+C++. This overlaps drawing with decoding the next adjacent selected
+source picture. It retains up to one extra decoded picture or lens pair,
+stops at the shot boundary and waits for the worker before returning.
+An error decoding that picture is reported when it is needed. A backward
+seek discards the lookahead and reconstructs the required seam history.
+Leave the default `False` for random access or when memory is tight.
+The [4K measurements](docs/validation.md#one-picture-shot-prefetch) cover
+one CUDA export. Check the actual workload before opting in on CPU.
+
 The in-place render calls return `None` and complete before the next statement. Supply
 a writable, owning, C-contiguous array of shape `(height, width, 3)` with
 native `numpy.uint8` or `numpy.uint16` matching the view. Slices and

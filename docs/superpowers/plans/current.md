@@ -101,9 +101,13 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      at 1080p and 4K. Repeat direct GPU delivery against the earlier build.
    - [x] [Measure multi-sample GPU stages](../../validation.md#multi-sample-gpu-stage-accounting)
      separately from host delivery. Count each group and the final image.
-   - [ ] Test overlapping decode and projection with bounded memory. Keep
-     exact output as the acceptance gate. Report pixel-changing experiments
-     separately for owner review before adoption.
+   - [x] [Overlap one selected picture](../../validation.md#one-picture-shot-prefetch)
+     with projection on request. Check exact frames, audio and packet times.
+     Retain the [direct interpolation experiment](../../improvement-candidates.md#direct-horizontal-interpolation)
+     for owner review. Keep all intermediate roundings in production.
+   - [ ] Verify prefetch on longer mixed timelines and measure device
+     memory peaks, cancellation and repeated edit points before enabling
+     it in a consumer.
    - [ ] Qualify the consumer writer at exact fractional rates with the
      required color metadata and original audio. Compare the same export
      configuration with the pinned fork. Reuse the consumer's audio mix

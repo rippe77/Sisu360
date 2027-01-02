@@ -287,15 +287,17 @@ PYBIND11_MODULE(_sisu360,m) {
     m.def("open_shot",
           [](std::filesystem::path path, ShotSpec spec, std::string backend, std::string lens,
              std::filesystem::path proxy, bool preview, int start_frame,
-             std::optional<int> end_frame) {
+             std::optional<int> end_frame, bool prefetch) {
               py::gil_scoped_release release;
-              ShotOptions options{std::move(backend), std::move(lens), std::move(proxy),
-                                  preview, start_frame, end_frame};
+              ShotOptions options{.backend = std::move(backend), .lens = std::move(lens),
+                                  .proxy = std::move(proxy), .preview = preview,
+                                  .start_frame = start_frame, .end_frame = end_frame,
+                                  .prefetch = prefetch};
               return std::make_unique<PythonShot>(Shot(path, spec, options));
           },
           "path"_a, "spec"_a, "backend"_a = "cpu", "lens"_a = "auto",
           "proxy"_a = "", py::kw_only(), "preview"_a = false, "start_frame"_a = 0,
-          "end_frame"_a = py::none());
+          "end_frame"_a = py::none(), "prefetch"_a = false);
     py::class_<Info>(m,"Info")
 #define FIELD(name) .def_readonly(#name,&Info::name)
         FIELD(layout) FIELD(model) FIELD(color) FIELD(calibration) FIELD(backend) FIELD(fallback)

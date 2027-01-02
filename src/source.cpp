@@ -1040,6 +1040,8 @@ struct Shot::Impl {
     std::unique_ptr<Source::Impl> source;
     std::optional<Frame> held;
     std::optional<int64_t> current;
+    bool prefetch;
+    std::future<Frame> following;
 
     static Options options(const ShotOptions& spec) {
         Options opts;
@@ -1054,9 +1056,14 @@ struct Shot::Impl {
 
     Impl(const std::filesystem::path& path, const ShotSpec& spec, const ShotOptions& setup)
         : source(std::make_unique<Source::Impl>(path, options(setup), false,
-                                                Source::Impl::ShotRequest{spec, setup})) {}
+                                                Source::Impl::ShotRequest{spec, setup})),
+          prefetch(setup.prefetch) {}
 
     void reset() {
+        if (following.valid()) {
+            following.wait();
+            following = {};
+        }
         held.reset();
         current.reset();
         source->previous_seam.reset();
@@ -1066,11 +1073,19 @@ struct Shot::Impl {
     const Frame& picture(int64_t index, StageTimes* timing) {
         if (current == index)
             return *held;
-        if (current && index < *current)
+        // X4 visits every selected picture in order to carry the seam.
+        // MAX can skip a prefetched picture, so restart its decoder then.
+        if (current && (index < *current ||
+                        (following.valid() && source->spots.empty() && index != *current + 1)))
             reset();
         auto decode = [&](int64_t next) {
             held.reset();
-            held = source->shot_picture(next, current, timing);
+            if (following.valid()) {
+                require(next == *current + 1, "unexpected prefetched picture");
+                held = following.get();
+            } else {
+                held = source->shot_picture(next, current, timing);
+            }
             current = next;
         };
         if (source->spots.empty()) {
@@ -1084,6 +1099,19 @@ struct Shot::Impl {
         }
         require(current == index, "missing source picture in shot plan");
         return *held;
+    }
+
+    void prepare_next(int64_t index, StageTimes* timing) {
+        const auto& selected = source->selected;
+        if (following.valid() || index >= selected.back() ||
+            !std::binary_search(selected.begin(), selected.end(), index + 1))
+            return;
+        // Only this worker advances the source. Rendering reads immutable
+        // frame data with its own seam result. Defer any decoder exception
+        // to the request that actually consumes the next picture.
+        following = std::async([this, index, timing] {
+            return source->shot_picture(index + 1, index, timing);
+        });
     }
 
     void render(std::span<const ShotSample> samples, void* dst, size_t stride, size_t bytes,
@@ -1103,9 +1131,15 @@ struct Shot::Impl {
                 const auto& frame = picture(index, timing);
                 if (observe)
                     observe(frame, views);
+                if (prefetch && end == samples.size())
+                    prepare_next(index, timing);
                 const StageTimer drawing(timing ? &timing->exposure_s : nullptr);
                 exposure.add(frame, views, timing ? &timing->gpu : nullptr);
             }
+            // Timing storage belongs to this call. No thread may outlive
+            // it, including on failure (reset joins before clearing state).
+            if (following.valid())
+                following.wait();
         } catch (...) {
             reset();
             throw;

@@ -47,6 +47,9 @@ struct ShotOptions {
     // Half-open range on the full shot timeline. Seam history starts at this range.
     int start_frame = 0;
     std::optional<int> end_frame = std::nullopt;
+    // Overlap one adjacent selected decode with drawing. Retains one
+    // extra source picture and joins the worker before returning.
+    bool prefetch = false;
 };
 
 // A video-only shot with its own decoder and the reference seam history.

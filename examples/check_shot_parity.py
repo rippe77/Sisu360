@@ -41,7 +41,8 @@ def fixture_options(label):
     return env, options
 
 
-def check_case(label, backend, projection, hold, diagnostic, env, options, cache=None, keep=False):
+def check_case(label, backend, projection, hold, diagnostic, env, options, cache=None, keep=False,
+               prefetch=False):
     command = [sys.executable, "-B", str(Path(__file__).with_name("compare_shot.py")),
                "--diagnostic", diagnostic, "--backend", backend, "--projection", projection,
                "--stabilization", hold, "--color-grade", "rec709", "--frames", "8",
@@ -52,7 +53,11 @@ def check_case(label, backend, projection, hold, diagnostic, env, options, cache
         command.extend(["--reference-cache", str(cache)])
         if keep:
             command.append("--keep-trace")
+    if prefetch:
+        command.append("--prefetch")
     result = dict(fixture=label, backend=backend, projection=projection, hold=hold)
+    if prefetch:
+        result["prefetch"] = True
     try:
         completed = subprocess.run(command, env=env, capture_output=True, timeout=900)
         report = json.loads(completed.stdout)
@@ -75,6 +80,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--diagnostic", required=True, help="local pinned reframe360 test executable")
     cache_options(parser)
+    parser.add_argument("--prefetch", action="store_true", help="overlap one selected source decode")
     parser.add_argument("--fixture", choices=tuple(FIXTURES), action="append",
                         help="select one or more fixture groups (default: all)")
     parser.add_argument("--backend", choices=("cpu", "cuda"), action="append",
@@ -92,7 +98,7 @@ def main():
     passed = failed = 0
     for label, backend, projection, hold in product(fixtures, backends, PROJECTIONS, HOLDS):
         result = check_case(label, backend, projection, hold, args.diagnostic, *inputs[label],
-                            args.reference_cache, args.keep_trace)
+                            args.reference_cache, args.keep_trace, args.prefetch)
         passed += result["passed"]
         failed += not result["passed"]
         print(json.dumps(result, allow_nan=False), flush=True)

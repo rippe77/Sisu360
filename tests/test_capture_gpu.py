@@ -86,7 +86,8 @@ def test_fine_still_opencv_cuda(tmp_path, bits):
 
 
 @pytest.mark.parametrize("bits", [8, 16])
-def test_shot_opencv_cuda_delivers_multiframe_exposure(tmp_path, strips, bits):
+@pytest.mark.parametrize("prefetch", [False, True])
+def test_shot_opencv_cuda_delivers_multiframe_exposure(tmp_path, strips, bits, prefetch):
     import cv2 as cv
 
     path = moving_chart(tmp_path, strips, "tail")
@@ -94,7 +95,7 @@ def test_shot_opencv_cuda_delivers_multiframe_exposure(tmp_path, strips, bits):
     request.width, request.height, request.bits = 96, 54, bits
     request.source_time_s = [key(0, .04), key(2, .28)]
     request.stabilization = "world"
-    shot = s.open_shot(path, request, backend="cuda")
+    shot = s.open_shot(path, request, backend="cuda", prefetch=prefetch)
     host = s.open_shot(path, request, backend="cuda")
     assert len({sample.source_frame for sample in shot.samples(1)}) > 1
     stream = cv.cuda.Stream()

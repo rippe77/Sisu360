@@ -616,6 +616,22 @@ def test_max_forward_seek_recovers_after_a_damaged_intermediate_picture(tmp_path
         assert source.next() is None
         assert source.seek_pts(7200).pts == 7200
 
+    spec = s.ShotSpec()
+    spec.width, spec.height, spec.duration_frames = 64, 32, 3
+    spec.source_time_s = [s.ShotKey(0, 0, "linear"), s.ShotKey(2, .08, "linear")]
+    spec.virtual_shutter_angle_deg = [s.ShotKey(0, 0)]
+    shot = s.open_shot(path, spec, prefetch=True)
+    # A speculative failure belongs to the damaged picture. It cannot
+    # invalidate a completed output or prevent a later clean seek.
+    first = shot.render(0)
+    np.testing.assert_array_equal(shot.render(0), first)
+    with pytest.raises((ValueError, RuntimeError), match="corrupt|decode|submit"):
+        shot.render(1)
+    expected = s.open_shot(path, spec).render(2)
+    np.testing.assert_array_equal(shot.render(2), expected)
+    np.testing.assert_array_equal(shot.render(0), first)
+    np.testing.assert_array_equal(shot.render(2), expected)
+
 
 def test_split_shutter_groups(tmp_path, strips):
     path = moving_chart(tmp_path, strips, "split-shutter")
