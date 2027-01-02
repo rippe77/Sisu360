@@ -2415,3 +2415,11 @@ on the final sample. Compare actual numeric range and decoded planes
 alongside tags. The synthetic chart supplies its own NV12 values.
 Production render-to-NV12 conversion, in-process muxing and original
 audio extraction remain on the consumer delivery worklist.
+
+OpenCV's BGR input leaves the color conversion to NVENC. A red RGB patch
+encoded as limited-range YUV 81/90/240 at 320 × 180 (BT.601) and
+63/102/240 at 1920 × 1080 (BT.709). Both Windows and WSL2 produced
+these codes within the two-code synthetic tolerance on the same GPU.
+A separate Windows 3840 × 2160 check matched the 1080p result for red,
+green, blue, white and black patches. Recheck new output sizes and
+drivers before assigning a matrix to the encoder's BGR output.

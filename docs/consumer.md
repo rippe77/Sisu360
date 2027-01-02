@@ -78,3 +78,38 @@ python -m pytest -q "$SISUCUTAI_SOURCE/tests/test_sisu360_adapter.py" "$SISUCUTA
 The MAX fixture uses two synthetic HEVC strips and GPMF metadata. It tests full coverage, two different valid tail counters and a repeat scan that must retain the previous manifest after invalid sensor evidence. The 76 adapter tests and seven cross-project checks passed on Windows and Debian 13. Windows also passed the full consumer suite and both offline acceptance commands with the wheel (751 passed) and without it (746 passed and five optional skips). These tests use disposable data.
 
 On Windows the three approved MAX originals matched legacy inspection on paired picture count, duration in milliseconds, first PTS, time base, frame rate, second video index, gravity track, projection mapping and omitted tail count. The comparison used dedicated temporary configuration and checked original sizes and modification times. It does not qualify stabilization, replacement rendering, real project migration or proxy playback.
+
+### Opt-in X4 pilot analysis
+
+[SisuCutAI revision 309b8ea](https://github.com/rippe77/sisucutai/commit/309b8ea747d702c0933c589881d3559613540e56)
+adds the private `sisu360_bare_x4_analysis` list on the integration branch.
+Use confirmed bare-lens X4 asset IDs from a pilot, an aligned LRV, and an
+installed CUDA wheel at pixel revision 14 or newer. The adapter opens one
+selected-history capture per group, seeks each exact proxy PTS once and
+renders the four World stereographic views at the legacy sheet's tile size.
+It assembles the existing RGB sheets in memory. Stable grouping preserves
+tile dimensions and selected-picture seam history when only part of a group
+misses the cache. Use an empty list to restore the prior pilot path.
+
+On Windows, separate temporary pilots scanned one approved bare X4
+original and proxy at 24/1 and one at 30000/1001. Each generated 12
+four-view sheets with the offline mock. Repeating the opt-in analysis
+reused all 12 observations. Clearing the setting reused all 12 legacy
+observations. The 29.97 fps proxy also matched all 48 corresponding
+BGR8 and RGB48 reference stills before JPEG compression. The two
+one-off analysis times, after import and starting
+with empty observation caches, were 5.29 s versus 0.92 s and 4.91 s
+versus 0.76 s respectively. These include the mock and catalogue work.
+Use the [repeated pinned-fork measurements](validation.md#untagged-x4-24-fps-color-normalization)
+for the performance comparison.
+
+The same opt-in pilot produced and reused all 12 observations on WSL2
+Linux for each pair. The Linux tests used the experimental native
+inspector. [SisuCutAI revision 0713abc](https://github.com/rippe77/sisucutai/commit/0713abc79fc85e967a57240e3110bf62781aeb83)
+permits metadata inspection for the exact 24 fps X4 lens and LRV rasters.
+The inventory still checks the pair's exact clocks and alignment. The
+separate analysis opt-in requires confirmed bare lenses and the native
+motion clock. All 116 adapter tests passed with the installed wheel on
+each platform. Windows also passed the full suite with Sisu360 imports
+disabled (748 passed, five optional skips), and the offline CLI rehearsal
+passed with the default configuration.

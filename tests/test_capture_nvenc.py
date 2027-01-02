@@ -128,3 +128,33 @@ def test_fractional_nvenc_stream_can_be_muxed_with_exact_video_and_audio_times(t
         *ffmpeg, "-i", movie, "-map", "0:a:0", "-f", "s16le", "pipe:1",
     ])
     assert decoded_audio == audio.tobytes()
+
+
+@pytest.mark.skipif(os.getenv("SISU360_TEST_NVENC") != "1", reason="optional OpenCV NVENC")
+@pytest.mark.parametrize(("width", "height", "red_luma_chroma"), [
+    (320, 180, (81, 90, 240)),
+    (1920, 1080, (63, 102, 240)),
+])
+def test_opencv_bgr_nvenc_checks_the_color_codes_at_each_size(tmp_path, width, height, red_luma_chroma):
+    import cv2 as cv
+
+    output = tmp_path / "red.h264"
+    target = cv.cuda.GpuMat(height, width, cv.CV_8UC3)
+    target.upload(np.full((height, width, 3), (0, 0, 255), np.uint8))
+    params = cv.cudacodec.EncoderParams()
+    params.tuningInfo = cv.cudacodec.ENC_TUNING_INFO_LOW_LATENCY
+    writer = cv.cudacodec.createVideoWriter(str(output), (width, height), cv.cudacodec.H264, 30,
+                                           cv.cudacodec.BGR, params)
+    try:
+        writer.write(target)
+    finally:
+        writer.release()
+
+    # A red patch distinguishes BT.601 from BT.709 by code value even
+    # when the encoded elementary stream lacks usable color tags.
+    decoded = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-f", "h264", "-i", output, "-f", "rawvideo", "-pix_fmt", "nv12", "pipe:1",
+    ])
+    yuv = np.frombuffer(decoded, np.uint8).reshape((height * 3 // 2, width))
+    red = (yuv[height//2, width//2], *yuv[height + height//4, width//2:width//2+2])
+    np.testing.assert_allclose(red, red_luma_chroma, rtol=0, atol=2)

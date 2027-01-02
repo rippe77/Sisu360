@@ -121,6 +121,8 @@ log](validation.md#fractional-rate-nvenc-muxing) for the controls.
 
 The pinned OpenCV mux wrapper takes an integer frame rate. Establish
 timestamps on the exact rational clock and assign verified color metadata
-in the consumer's writer. [Task 11](superpowers/plans/2026-12-31-sisu360.md#task-11--sisucutai--sample-preview-export-and-rollback)
+in the consumer's writer. Verify the encoder's conversion when giving it
+BGR frames. The synthetic SD and HD color checks found different matrices
+on the same GPU. [Task 11](superpowers/plans/2026-12-31-sisu360.md#task-11--sisucutai--sample-preview-export-and-rollback)
 tracks in-process muxing, the production GPU color conversion and original
 audio mapping. [OpenCV 5.1.0 writer source](https://github.com/opencv/opencv_contrib/blob/5.1.0/modules/cudacodec/src/video_writer.cpp)

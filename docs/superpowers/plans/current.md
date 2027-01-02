@@ -30,7 +30,11 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      12-instant, 48-view workflow against the pinned fork.
    - [x] Qualify [untagged 24 fps analysis](../../validation.md#untagged-x4-24-fps-color-normalization)
      with an approved X4 original and proxy on Windows and WSL2.
-   - [ ] Exercise the opt-in consumer adapter on the verified configurations.
+   - [x] Run the [opt-in SisuCutAI pilot](../../consumer.md#opt-in-x4-pilot-analysis)
+     on Windows and WSL2 Linux CUDA with one bare X4 pair at each verified
+     rate. Check stable batches and cached reruns. Verify rollback to
+     legacy observations on Windows.
+   - [ ] Connect a moving consumer preview to the in-process capture interface.
 2. [x] **Build and verify optional CUDA OpenCV.** Build OpenCV 5.1 with
    Python bindings and the CUDA modules on Windows and Linux in isolated
    development environments. Verify four views from one decoded X4 instant
@@ -54,6 +58,9 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] Verify OpenCV NVENC with [video-only H.264](../../validation.md#opencv-nvenc-video-only)
      from Sisu360 GPU buffers on Windows and WSL2. Profile the Windows
      X4 LRV route through the encoder.
+   - [x] [Verify fractional muxing](../../validation.md#fractional-rate-nvenc-muxing)
+     with OpenCV-encoded BT.709 NV12, exact packet cadence and lossless
+     synthetic audio on Windows and WSL2.
    - [ ] Qualify the consumer writer at exact fractional rates with the
      required color metadata and original audio. Compare the same export
      configuration with the pinned fork.

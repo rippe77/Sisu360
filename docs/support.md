@@ -5,8 +5,8 @@ This [development evidence](validation.md) applies to observed configurations on
 | Input | Evidence | Still required |
 |---|---|---|
 | Stitched 2:1 equirectangular | Synthetic projection, timing, pixel and installed-consumer tests. Select the layout explicitly for untagged media. | Broader color and metadata fixtures |
-| X4 standard, bare, 30000/1001 | 72 motion tracks and 71 matching LRVs on Windows. One pair with image checks on both platforms. CPU and CUDA image checks. | Reference and independent quality, lag, seam movement, sustained consumer tests |
-| X4 standard, bare, 24/1 | Experimental motion. [Untagged Rec.709 comparison](validation.md#untagged-x4-24-fps-color-normalization) on Windows CPU and CUDA, with a WSL2 CUDA image subset. | More recordings, independent color and stabilization checks, sustained consumer tests |
+| X4 standard, bare, 30000/1001 | 72 motion tracks and 71 matching LRVs on Windows. One pair with image checks on both platforms. CPU and CUDA image checks. Windows and WSL2 [opt-in consumer pilot](consumer.md#opt-in-x4-pilot-analysis). | Reference and independent quality, lag, seam movement, sustained consumer tests |
+| X4 standard, bare, 24/1 | Experimental motion. [Untagged Rec.709 comparison](validation.md#untagged-x4-24-fps-color-normalization) on Windows CPU and CUDA, with a WSL2 CUDA image subset. Windows and WSL2 [opt-in consumer pilot](consumer.md#opt-in-x4-pilot-analysis). | More recordings, independent color and stabilization checks, sustained consumer tests |
 | X4 accessories, HDR, LOG and other modes | Unqualified | Original pairs, mode-specific timing, optics and color tests |
 | X3 paired original | Footer v3 inspection only. One real 2880 × 2880 pair with submode 12. | Mode identification, LRV, optics, clock, motion, render and quality |
 | X3 packed and companion roles | Synthetic inspection only | Complete original recordings and companions |
@@ -34,7 +34,7 @@ Linux CUDA under WSL2. These are native-resolution
 decodes with one ungraded exposure per view and the same shot history.
 The [optional X4 reduction](validation.md#x4-lens-reduction) at revision 12
 adds 96 input and ProRes output checks per Windows backend. The test
-recordings are 8-bit full-range BT.709. Reducing the lens raster requires
+recordings are 8-bit full-range BT.709. Those reduction checks used
 explicit colour tags. The synthetic checks also exercise 10-bit surfaces.
 The [three additional bare X4 pairs](validation.md#additional-x4-pairs)
 cover a further 160 native-size views per Windows backend.
