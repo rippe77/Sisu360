@@ -54,6 +54,7 @@ def capture(args, original, options, start_pts, step, *, trace=None):
                   projection=args.projection, stabilization=args.stabilization,
                   interpolation="reframe")
     latencies = []
+    differing_rgb48 = 0
     with s.VideoCapture(original, backend="cuda", view=view, **options) as camera:
         for index in range(args.frames):
             before = perf_counter()
@@ -74,14 +75,19 @@ def capture(args, original, options, start_pts, step, *, trace=None):
                         "pinned preview selected different input timing")
                 raw = np.fromfile(trace / f"frame-{index}.rgb48le", dtype="<u2")
                 expected = raw.reshape(args.height, args.width, 3)[..., ::-1]
-                require(np.array_equal(camera.retrieve(yaw=yaw, bits=16)[1], expected)
-                        and np.array_equal(camera.retrieve(yaw=yaw)[1],
-                                           (expected.astype(np.uint32) + 128) // 257),
-                        f"live preview differs from pinned pixels at output {index}")
+                high = camera.retrieve(yaw=yaw, bits=16)[1]
+                changed = np.count_nonzero(np.any(high != expected, axis=-1))
+                differing_rgb48 += int(changed)
+                require(args.bgr8_only or not changed,
+                        f"live RGB48 preview differs from pinned pixels at output {index}")
+                require(np.array_equal(camera.retrieve(yaw=yaw)[1],
+                                       (expected.astype(np.uint32) + 128) // 257),
+                        f"live BGR8 preview differs from pinned pixels at output {index}")
         decoded = camera.decoded
     if trace is None:
         return dict(first_s=first, total_s=perf_counter() - start,
                     p95_frame_s=float(np.percentile(latencies, 95)), decoded_tracks=decoded)
+    return differing_rgb48
 
 
 def benchmark(args):
@@ -109,12 +115,13 @@ def benchmark(args):
         folder = Path(work)
         reference(args, dict(env, REFRAME360_RAW_DIR=work, REFRAME360_RAW_RGB="1"),
                   document, proxy, folder / "check.mp4", diagnostic=True)
-        capture(args, original, options, pts, step, trace=folder)
+        differing_rgb48 = capture(args, original, options, pts, step, trace=folder)
     for index in range(args.repeat):
         with TemporaryDirectory() as work:
             jobs = (("reference", reference, (args, env, document, proxy, Path(work) / "preview.mp4")),
                     ("capture", capture, (args, original, options, pts, step)))
-            row = dict(pair=index + 1, exact_frames=args.frames)
+            row = dict(pair=index + 1, exact_frames=args.frames, differing_rgb48_pixels=differing_rgb48,
+                       comparison="bgr8" if args.bgr8_only else "bgr8+rgb48")
             for name, run, params in jobs if index % 2 == 0 else reversed(jobs):
                 row[name] = measure(run, *params) if args.host_load else run(*params)
             print(json.dumps(row, allow_nan=False), flush=True)
@@ -132,6 +139,8 @@ def main():
     parser.add_argument("--frames", type=int, default=24)
     parser.add_argument("--repeat", type=int, default=5)
     parser.add_argument("--host-load", action="store_true")
+    parser.add_argument("--bgr8-only", action="store_true",
+                        help="time the delivered BGR8 preview after exact comparison, reporting RGB48 differences")
     try:
         benchmark(parser.parse_args())
     except Mismatch as error:

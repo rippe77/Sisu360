@@ -37,6 +37,10 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] Connect the [consumer's film review sheet](../../consumer.md#opt-in-x4-film-review-sheets)
      to the in-process shot renderer. Compare the selected views and
      verify normal preview and rollback.
+   - [x] Measure [120-picture BGR8 previews](../../validation.md#sustained-120-picture-previews)
+     from the two X4 proxy rates on Windows. Track the independent
+     [RGB48 discrepancy](../../improvement-candidates.md#rgb48-rounding-in-a-longer-x4-preview)
+     before extending the exact two-depth coverage.
    - [ ] Measure sustained interactive preview and frame-time tails on
      the supported input configurations and delivery sizes.
 2. [x] **Build and verify optional CUDA OpenCV.** Build OpenCV 5.1 with

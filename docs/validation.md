@@ -2319,6 +2319,27 @@ was 8 ms. This check compares two ways to obtain the same moving views
 and measures file encoding only in the file-based control. End-to-end
 export retains a separate quality and timing check.
 
+#### Sustained 120-picture previews
+
+Repeat with matching bare X4 LRVs at 24/1 and 30000/1001 fps on Windows.
+Use the same 960 × 540 World stereographic preview and yaw step, starting
+at source picture 23. Run `--frames 120 --repeat 5 --host-load --bgr8-only`.
+Require exact source timing and all 120 pre-encoder BGR8 views before
+timing. The 30000/1001 fps RGB48 views also matched. At 24 fps one pixel
+differs by [one RGB48 code](improvement-candidates.md#rgb48-rounding-in-a-longer-x4-preview).
+The default two-depth comparison still rejects that run.
+
+| Source rate | Fork first / all | Sisu360 first / all | Sisu360 p95 per picture | Median paired speedup |
+|---|---:|---:|---:|---:|
+| 24/1 | 1.384 / 1.521 s | 0.094 / 0.828 s | 6.95 ms | 1.83× |
+| 30000/1001 | 1.463 / 1.614 s | 0.089 / 0.809 s | 6.65 ms | 1.98× |
+
+The paired speedup ranged from 1.59× to 2.21× at 24 fps and 1.91× to
+2.03× at 30000/1001 fps. Aggregate CPU utilisation spanned 14–40%.
+Each in-process run decoded 123 pictures including preroll. These are
+unpaced CPU BGR8 deliveries. Measure Linux, larger views and application
+display latency separately.
+
 ### OpenCV NVENC video-only
 
 Build [OpenCV 5.1 with `cudacodec`](opencv-cuda.md#optional-nvenc-video-only-check)

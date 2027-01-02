@@ -157,3 +157,22 @@ If a consumer needs sub-millisecond edit precision, test a movie
 timescale that can represent the chosen rational frame cadence and
 account for audio. Check playback and seeking with the real consumers.
 Keep the fork's default MP4 behavior as the comparison control.
+
+## RGB48 rounding in a longer X4 preview
+
+**Recorded 2027-01-02. Open reference discrepancy.** In the 120-picture
+960 × 540 World stereographic preview from the approved untagged 24 fps
+LRV, output frame 67 differs at one pixel by one RGB48 code. Use source
+picture 23 as the start and the benchmark's two-degree yaw step.
+The BGR8 view at that instant matches. The difference reproduces on
+Windows CPU and CUDA and through both Source and Shot.
+
+The decoded source digests, selected clock, focal length and seam bins
+match. The maximum measured double pose component difference is about
+1.32 × 10⁻¹⁵, with equal rounded single-precision pose components.
+Substituting the ported trigonometric functions for the stereographic
+ray and using a square root of the squared pixel offsets did not remove
+the difference. Preserve the existing renderer and repeat a cell-corner
+and quantization trace at the mismatching pixel before changing its
+arithmetic. Keep the two-depth reference check strict and measure the
+delivered BGR8 workflow with its own exact comparison.
