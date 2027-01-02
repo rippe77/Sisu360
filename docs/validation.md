@@ -3471,3 +3471,41 @@ This tests the display transform on real codes. Projected pixels,
 stitching, motion compensation and accuracy against a manufacturer
 display LUT remain separate questions. X5 still needs a native I-Log
 sample. Keep both camera renderers disabled.
+
+## Native X5 and X6 sensor clocks
+
+Run `python examples/check_insta_clock.py` with
+`SISU360_TIMING_SAMPLE` set to a permitted original. Use the installed
+Python package, NumPy and FFprobe 9.1. The diagnostic reads the packet
+timeline of both lenses and the native timing records. It reports only
+aggregate intervals. It requires the observed encoding and sensor units,
+a constant video cadence, valid exposure lengths and IMU coverage of
+each sensor readout under the zero-lag assumption. The shutter time
+difference over every interval must stay within 1 ms plus 100 ppm of
+the video clock. For two exposure records their absolute skew must also
+stay within 1 ms. The diagnostic does not render.
+
+Windows and WSL2 Linux gave the same results on the
+[X5](#x5-inspection-with-stream-discovery) and
+[X6](#native-x6-i-log-samples) originals. Each track had one packet at
+every expected presentation time, including the final frame. The table
+uses the larger maximum cadence error when there are two clocks.
+
+| Original | Pictures | IMU samples | IMU intervals (µs) | Readout / delay (ms) | Max accumulated error (µs) | Max skew (µs) |
+|---|---:|---:|---:|---:|---:|---:|
+| X5 standard 25 | 611 | 24,816 | 918–1,000 | 21.244 / 1.6 | 32 | One record |
+| X6 I-Log first | 500 | 17,722 | 1,001–1,002 | 14.56 / 1.1 | 12.667 | 22 |
+| X6 I-Log second | 961 | 32,968 | 1,000–1,001 | 14.56 / 1.1 | 0.667 | 14 |
+| X6 standard | 676 | 23,464 | 1,000–1,002 | 14.56 / 1.1 | 0.667 | 14 |
+| X6 I-Log 50 | 2,433 | 49,501 | 1,000–1,002 | 15.36 / 1.1 | 51 | 50 |
+
+The X5 had a single type-4 table with five entries before the first
+picture and two after the last. The X6 had aligned type-4 and type-12
+tables with one entry per picture. An X4 cross-check on Windows had
+the same pre-roll and post-roll counts as the X5. Over 1,525 pictures
+its clock drifted 33.215 ppm. Keep drift and interval jitter separate.
+
+No result establishes absolute sensor latency, IMU axis mapping, lens
+assignment or rolling-shutter direction. Verify these against visible
+motion and a known lens profile before using any new sensor clock for
+rendering.

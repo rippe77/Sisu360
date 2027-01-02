@@ -375,6 +375,9 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] [Compare unprojected X6 I-Log samples](../../validation.md#native-x6-i-log-samples)
      with the fork on CPU and CUDA on both platforms. Include the
      standard-color header control. Keep the camera gate independent.
+   - [x] [Audit both native packet clocks and the sensor timeline](../../validation.md#native-x5-and-x6-sensor-clocks)
+     on one X5 and four X6 originals. Keep zero-lag coverage separate
+     from physical synchronization and motion correctness.
    - [ ] Qualify X5 and X6 separately on native recordings with confirmed
      lens profiles, pairs of source and proxy tracks where available,
      original I-Log metadata and a standard-color control. Verify sensor

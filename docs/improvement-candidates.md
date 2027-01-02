@@ -357,7 +357,7 @@ across callers. Measure the extra idle storage for a shot that stays
 open. A host BGR16 destination needs 49,766,400 bytes more scratch
 at UHD than writing directly to an application GPU buffer.
 
-### X5 shooting-mode field
+## X5 shooting-mode field
 
 The [Orbis X5 format notes](https://github.com/Schabo/orbis-reframe/blob/main/docs/formats/insta360-x5.md)
 report an I-Log clip with camera field 26.1 equal to 6. The current
