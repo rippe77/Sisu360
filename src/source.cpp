@@ -948,7 +948,8 @@ struct Source::Impl {
             checkpoints.erase(checkpoints.begin());
     }
 
-    std::shared_ptr<FrameData> replay(int64_t target, const Ticks& ticks) {
+    std::shared_ptr<FrameData> replay(int64_t target, const Ticks& ticks,
+                                      std::optional<int64_t> before) {
         auto after = checkpoints.upper_bound(target);
         auto anchor =
             after == checkpoints.begin() ? m->info.start_pts : std::prev(after)->first;
@@ -956,14 +957,24 @@ struct Source::Impl {
         const auto reset = m->info.seam_reset_pts;
         if (reset && target >= *reset)
             anchor = std::max(anchor, *reset);
-        const auto start = seek_ticks(anchor);
-        require(start.has_value(), "invalid seam checkpoint");
-        auto current = read_pair(start);
-        if (!current) return {};
-        require(current->pts == anchor, reset == anchor ? "seam reset requires exact frame PTS"
-                                                      : "missing seam checkpoint frame");
-        previous_seam.reset();
-        previous_seam_pts.reset();
+        // Continue only from the same checkpoint that a cold seek would use.
+        // The decoder may already have the next raw pair in lookahead.
+        std::shared_ptr<FrameData> current;
+        if (before == anchor && previous_seam_pts == anchor && target > anchor)
+            current = read_pair();
+        if (!current || current->pts > target) {
+            // A tick inside the previous picture still needs that picture.
+            // The caller may already have released it.
+            current.reset();
+            const auto start = seek_ticks(anchor);
+            require(start.has_value(), "invalid seam checkpoint");
+            current = read_pair(start);
+            if (!current) return {};
+            require(current->pts == anchor, reset == anchor ? "seam reset requires exact frame PTS"
+                                                          : "missing seam checkpoint frame");
+            previous_seam.reset();
+            previous_seam_pts.reset();
+        }
         correct(*current);
         while (current->pts < target) {
             auto following = read_pair();
@@ -1038,7 +1049,7 @@ struct Source::Impl {
         const bool rebuilding = target && !spots.empty() && timeline;
         std::shared_ptr<FrameData> d;
         if (rebuilding)
-            d = replay(*target, *ticks);
+            d = replay(*target, *ticks, before);
         else if (ticks)
             d = seek_pair(*ticks, before);
         else

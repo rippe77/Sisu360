@@ -2535,6 +2535,37 @@ CPU use ranged from 24 to 46%. No steady playback speedup is claimed.
 The installed MAX tests damage each stream in turn, check that the
 error reaches the caller and seek again to a clean keyframe.
 
+#### Forward seeks with timeline seam history
+
+On Windows, open a bare X4 original at 30000/1001 fps with both motion
+and the reference seam enabled. Seek to the start, then call `seek_pts`
+for source pictures 2, 4, …, 24. Release each returned picture before the
+next call. Sum the twelve seek times only. Outside the timer, compare a
+digest of every returned seam array and 320 × 180 BGR16 reference view
+at 90° yaw. Alternate the order of the builds over three pairs per backend.
+
+| Backend | Previous median | Continue from current checkpoint | Aggregate CPU across runs |
+|---|---:|---:|---:|
+| CPU | 12.935 s | 1.368 s | 26–44% |
+| CUDA | 1.251 s | 0.286 s | 11–21% |
+
+All twelve digests matched. Including the initial seek, track seeks fell
+from 26 to 2 and decoded track pictures from 258 to 50. Both paths made
+25 seam updates. One CPU repeat had 30% outside load, compared with
+13–18% in the others. Even that repeat took 1.470 s. A separate CPU
+control using two `next()` calls per request took 1.362 s and returned
+the same digest. This gain applies to forward timeline seeks. Consecutive
+playback and Shot already advance sequentially.
+
+The [variable-rate regression](../tests/test_reference_seam.py) uses
+B-frames and requests ticks just before varying frame boundaries.
+At the first such stop, the old path made two seeks and decoded five
+pictures. The new path made one seek and decoded four, including one
+unobserved picture. At index ten, one seek and eleven decoded pictures
+covered all requests. The [CUDA reduction test](../tests/test_reframe_scale.py)
+also verifies a reset, lookahead and no full-frame downloads. These
+controls passed on Windows and WSL2 Linux.
+
 #### Preview checksums on WSL2 Linux
 
 Generate [private preview checksums](../tests/reference/reframe360-9695556.md#moving-preview-checks-across-local-mounts)

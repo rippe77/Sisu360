@@ -183,6 +183,14 @@ def test_reduced_nvdec_and_cuda(tmp_path):
     calibrated(path)
     options = dict(lens="bare", seam="reframe", reframe_divisor=2, seam_reset_pts=80)
     view = s.View(101, 57, yaw=90, bits=16, interpolation="reframe")
+    with s.open(path, backend="cpu", **options) as stream:
+        expected = [stream.next().render(view) for _ in range(6)]
+    with s.open(path, backend="cuda", **options) as device:
+        # A reset is a new origin. Later timeline seeks continue from it,
+        # including a fractional seek that leaves a raw surface pending.
+        for tick in (0, 80, 159, 200):
+            np.testing.assert_array_equal(device.seek_pts(tick).render(view), expected[tick//40])
+        assert (device.seeks, device.seam_updates, device.downloads) == (2, 5, 0)
     with (s.open(path, backend="cpu", **options) as cpu,
           s.open(path, backend="nvdec", **options) as host,
           s.open(path, backend="cuda", **options) as device):

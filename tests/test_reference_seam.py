@@ -520,6 +520,23 @@ def test_variable_rate_lookahead(tmp_path):
     with s.open(path, **options) as stream:
         expected = [stream.next()._seam() for _ in pts]
     with s.open(path, **options) as src:
+        # No retained frames. The last seam and the buffered next picture
+        # suffice to continue the timeline across exact and in-between ticks.
+        assert src.seek_pts(pts[0]).pts == pts[0]
+        for i in (2, 4, 7, 9):
+            held = src.seek_pts(pts[i+1]-1)
+            assert held.pts == pts[i]
+            np.testing.assert_array_equal(held._seam(), expected[i])
+            del held
+            assert (src.seeks, src.decoded, src.seam_updates) == (1, i+2, i+1)
+        following = src.seek_pts(pts[10])
+        np.testing.assert_array_equal(following._seam(), expected[10])
+        assert (src.seeks, src.decoded, src.seam_updates) == (1, 11, 11)
+        # Another tick in the same picture still has to select the floor.
+        assert src.seek_pts(pts[10]+1).pts == pts[10]
+        np.testing.assert_array_equal(src.next()._seam(), expected[11])
+        np.testing.assert_array_equal(src.seek_pts(pts[1])._seam(), expected[1])
+    with s.open(path, **options) as src:
         for i in (9, 2, 12, 0, 8, 1, 9):
             held = src.seek_pts(pts[i+1]-1)
             assert held.pts == pts[i]

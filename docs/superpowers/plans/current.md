@@ -210,7 +210,7 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      fork-generated rays at face ties, corners and interiors.
    - [x] Check exact double-precision gyro integration for a synthetic
      two-sample rotation that exposed platform trig rounding on Windows.
-2. [ ] **Reuse decoder progress.** Preserve the repeated-picture hold and
+2. [x] **Reuse decoder progress.** Preserve the repeated-picture hold and
    adjacent-frame read already used by Shot. Reuse an exact held pair for
    repeated `seek_pts` requests and advance across bounded forward skips
    in Source and Shot when that costs less than seeking. Decode intervening
@@ -231,8 +231,10 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      beyond a damaged picture.
    - [x] Reuse short exact advances in X4 selected still batches.
      Measure dense and sparse intervals and check the same fork stills.
-   - [ ] Measure forward Source access on timeline X4 and VFR inputs
-     before extending the shortcut to seam reconstruction and floor selection.
+   - [x] Measure [forward Source access](../../validation.md#forward-seeks-with-timeline-seam-history)
+     on an X4 original and a synthetic VFR input. Continue from the
+     current decoder position only when it matches the selected seam
+     checkpoint. Verify floor selection, resets and buffered pictures.
 3. [ ] **Separate measured costs on the exact presets.** Measure direct
    analysis views and interactive preview first. Extend the diagnostic
    [preview timing](../../validation.md#first-matched-timing-of-the-reference-preview-path)
