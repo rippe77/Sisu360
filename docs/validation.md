@@ -2096,6 +2096,86 @@ All images matched the previous build byte for byte in both workloads.
 These are native-projector controls. The camera-specific reference
 comparisons are above.
 
+### In-process Python capture
+
+The installed CPU wheels on Windows/MSVC and Debian 13/GCC under WSL2
+passed the synthetic `VideoCapture` tests for EOF and seek recovery,
+four yaws from a single held PTS, buffer reuse and MJPG video-only output
+read back with OpenCV 5.1. Linux also passed the host tests before OpenCV
+was installed. Both passed nine CTests and the standalone CMake consumer
+checks with and without OpenCV. The installed CUDA wheels passed the
+synthetic capture, paired decode and host buffer checks on both systems.
+
+On Windows, open an approved 30000/1001 fps bare X4 original and its
+matching LRV separately with the CUDA backend. At source picture 23,
+reset the seam and use the reference lens reduction for a 768 × 432
+analysis still. Request world hold, stereographic projection, pitch −5°,
+horizontal FOV 110° and yaws 0°, 90°, 180° and −90°. A single
+`VideoCapture.seek_pts` selected the picture for all four directions.
+`render_views(..., fine=True)` matched every pixel of the pinned fork's
+[pre-encoder stills](../tests/reference/reframe360-9695556.md#compare-the-four-analysis-stills)
+at both depths on the original and the LRV. Rendering the two sets of
+views did not advance either decoder. This run verified pixels and reuse.
+The CUDA OpenCV build and matched application timings are separate checks.
+
+### Four-view analysis through VideoCapture
+
+On Windows, repeat isolated analysis requests at picture 23 of the same
+X4 original and LRV. Use the consumer's four world-hold directions in
+stereographic projection at pitch −5° and FOV 110°. The legacy request
+starts four pinned reframe360 still previews and reads one JPEG tile per
+view. The candidate opens one CUDA capture, seeks once and renders four
+fine views at the same 1536 × 864 tile size. Both paths use Pillow Lanczos
+to produce four 384 × 216 RGB images for the consumer. A separate raw
+comparison matched the 1536 × 864 stills at both depths on both inputs.
+
+Run [the analysis timing driver](../examples/bench_capture.py) with the
+approved fixture variables, `--host-load --repeat 5` and the plain pinned
+fork. Add `--proxy` for the LRV. Alternate the order. The results are
+for serial, single-instant requests on the same laptop. The CPU total
+included the legacy renderer processes, and the sampled total across
+both routes varied between about 25% and 42%.
+
+| Source | Median reframe360 | Median Sisu360 | Median paired speedup | Paired range |
+|---|---:|---:|---:|---:|
+| Original | 6.691 s | 0.509 s | 12.83× | 11.14–17.44× |
+| LRV | 2.116 s | 0.299 s | 6.75× | 4.47–7.13× |
+
+The capture retained one selected picture across all four views. Its
+decoder counts were eight original track pictures or four LRV pictures,
+including preroll. These are analysis delivery timings. Interactive
+preview and final export have separate qualification gates.
+
+### CUDA OpenCV capture
+
+Build [CUDA OpenCV 5.1](opencv-cuda.md) with Python bindings and CUDA
+image processing on Windows and Debian 13 under WSL2. Synthetic tests
+passed with the installed CUDA wheels. They exercised BGR8 and BGR16,
+reuse into the same allocation, owning `read_cuda()` output, a supplied
+OpenCV stream, invalid dimensions, EOF and exact comparison with the
+host delivery path. Grayscale conversion through OpenCV also matched
+the CPU output on the synthetic control.
+
+On the Windows X4 original, open the CUDA capture with reference seam
+and motion enabled. Process eight consecutive source instants, producing
+four 640 × 360 BGR8 views into preallocated `GpuMat` targets at each
+instant. Use world hold, stereographic projection, pitch −5° and FOV
+110°, then convert to grayscale on the supplied OpenCV CUDA stream.
+In a separate verification run all 32 views matched host delivery
+exactly on both Windows and WSL2. The WSL2 run also performed all 32
+OpenCV grayscale conversions. In the Windows Nsight Systems run, leave
+verification downloads out.
+Check that rendering and conversion leave the same PTS and decoder
+count for all views of each instant.
+
+The trace recorded 32 `project_cells` launches and 32 grayscale kernels.
+No complete source or output images crossed the host/device boundary.
+The D2H copies were eight 408,960-byte seam sample reads and 32 four-byte
+coverage flags. H2D copies were eight 272,640-byte seam coordinate
+uploads and 32 3,840-byte optics uploads. The decoder also copied planes
+between GPU buffers. Device delivery here uses the normal reference view
+sampling path. Fine stills still use the host box reduction described above.
+
 ### MAX reference sensor validation
 
 The reference path now requires the raw gyro and accelerometer channels

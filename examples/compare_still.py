@@ -16,6 +16,19 @@ from compare_fork import (Mismatch, PROJECTIONS, integer_fields, numeric,
                           require, rotations, same_file, video_tool, worst_angle)
 
 
+def still_spec(args, source, yaw, rate):
+    def key(value):
+        return [dict(frame=0, value=value, ease="linear")]
+
+    return dict(version=1, recording=str(source), width=640, height=360, duration_frames=1,
+                reference_frame=args.stabilization, projection=args.projection,
+                lens_profile="bare" if args.layout == "insta" else "auto",
+                frame_rate=dict(frames=rate.numerator, seconds=rate.denominator),
+                source_time_s=key(args.frame / float(rate)), yaw_deg=key(yaw),
+                pitch_deg=key(args.pitch), horizontal_fov_deg=key(args.fov),
+                virtual_shutter_angle_deg=key(0), sound="none")
+
+
 def reference(args, source, yaw, rate, folder):
     trace = folder / "trace"
     trace.mkdir()
@@ -24,17 +37,9 @@ def reference(args, source, yaw, rate, folder):
     env = dict(os.environ, REFRAME360_RAW_STILL_DIR=str(trace), FFMPEG=str(Path(decoder).absolute()))
     # Two equal source indices make the sheet use smaller cells at 16:9.
     # Compare one copy and require that the reference repeated it exactly.
-    def key(value):
-        return [dict(frame=0, value=value, ease="linear")]
-
-    spec = dict(version=1, recording=str(source), width=640, height=360, duration_frames=1,
-                reference_frame=args.stabilization, projection=args.projection,
-                lens_profile="bare" if args.layout == "insta" else "auto",
-                frame_rate=dict(frames=rate.numerator, seconds=rate.denominator),
-                source_time_s=key(args.frame / float(rate)), yaw_deg=key(yaw),
-                pitch_deg=key(args.pitch), horizontal_fov_deg=key(args.fov),
-                virtual_shutter_angle_deg=key(0), sound="none")
-    cmd = [args.diagnostic, "shot-preview", "-", "--frames", "0,0",
+    spec = still_spec(args, source, yaw, rate)
+    frames = "0" if args.single_tile else "0,0"
+    cmd = [args.diagnostic, "shot-preview", "-", "--frames", frames,
            "--color-grade", "rec709", "-o", str(folder / "sheet.jpg")]
     if not args.proxy:
         cmd.append("--original")
@@ -49,7 +54,8 @@ def reference(args, source, yaw, rate, folder):
             "ungraded Rec.709 still required")
     meta = json.loads((trace / "pose-0-0.json").read_bytes())
     media = (trace / "frame-0.rgb48le").read_bytes()
-    require(media == (trace / "frame-1.rgb48le").read_bytes(), "reference copies differ")
+    if not args.single_tile:
+        require(media == (trace / "frame-1.rgb48le").read_bytes(), "reference copies differ")
     digest = bytes.fromhex((trace / "source-0-0.sha256").read_text(encoding="ascii").strip())
     require(len(digest) == 32, "invalid source hash")
     require(integer_fields(meta, output=0, part=0, source_frame=args.frame)
@@ -137,6 +143,7 @@ def main():
     parser.add_argument("--backend", choices=("cpu", "cuda", "nvdec"), default="cpu")
     parser.add_argument("--proxy", action="store_true")
     parser.add_argument("--frame", type=int, default=23)
+    parser.add_argument("--single-tile", action="store_true", help="use the single-instant sheet size")
     parser.add_argument("--yaw", type=float, help="override the four analysis directions")
     parser.add_argument("--pitch", type=float, default=-5)
     parser.add_argument("--fov", type=float, default=110)

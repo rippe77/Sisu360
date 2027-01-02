@@ -5,6 +5,7 @@ import pytest
 import sisu360 as s
 
 from sphere import sphere
+from test_exposure import colour_bars
 
 
 @pytest.fixture
@@ -42,6 +43,9 @@ def test_capture_reuses_one_picture(recording):
 
 def test_capture_eof_seek_and_close(recording):
     camera = s.VideoCapture(recording, layout="equirect", view=s.View(21, 13))
+    with pytest.raises(RuntimeError, match="Sisu360 backend"):
+        camera.read_cuda()
+    assert camera.decoded == 0
     for pts in range(5):
         ok, image = camera.read()
         assert ok and image.shape == (13, 21, 3) and camera.pts == pts
@@ -57,6 +61,21 @@ def test_capture_eof_seek_and_close(recording):
     recording.write_bytes(b"not a recording")
     with pytest.raises((ValueError, RuntimeError)):
         s.VideoCapture(recording, layout="equirect")
+
+
+def test_capture_fine_analysis_keeps_the_same_picture(tmp_path):
+    path = colour_bars(tmp_path / "colours.y4m")
+    poses = [{"yaw": angle} for angle in (0, 90, 180, -90)]
+    settings = dict(width=51, height=29, fov=110, interpolation="reframe")
+    with s.open(path, lens="bare", seam="reframe") as source:
+        frame = source.next()
+        expected = [frame.render_still([s.View(**settings, **pose)]) for pose in poses]
+    with s.VideoCapture(path, lens="bare", seam="reframe", view=s.View(**settings)) as camera:
+        assert camera.grab()
+        actual = camera.render_views(poses, fine=True)
+        assert camera.decoded == 1 and camera.pts == 0
+    for image, reference in zip(actual, expected, strict=True):
+        np.testing.assert_array_equal(image, reference)
 
 
 def test_capture_opencv_export(recording, tmp_path):

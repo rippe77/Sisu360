@@ -20,8 +20,10 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    routing them through the consumer's integration branch.
    - [x] Implement the host API and test the installed CPU wheel with
      MSVC and GCC, including video-only OpenCV export.
-   - [ ] Measure the production analysis and interactive preview
-     workloads on approved recordings with equivalent render settings.
+   - [x] Measure the [four-view X4 analysis request](../../validation.md#four-view-analysis-through-videocapture)
+     on an original and its LRV with equivalent still settings.
+   - [ ] Measure interactive preview and qualify the opt-in consumer
+     integration for the verified analysis configurations.
 2. [ ] **Build and verify optional CUDA OpenCV.** Build OpenCV 5.1 with
    Python bindings and the CUDA modules on Windows and Linux in isolated
    development environments. Verify four views from one decoded X4 instant
@@ -29,6 +31,12 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    host delivery and trace the capture and OpenCV operation to verify zero
    full-image transfers to or from the host. Then expose `read_cuda()` as
    a convenience for callers who need an owning GPU image.
+   - [x] Build the two [CUDA OpenCV environments](../../opencv-cuda.md) and
+     verify reusable and owning GPU output on Windows and WSL2. Trace the
+     [eight-instant X4 run](../../validation.md#cuda-opencv-capture) on
+     Windows. Scalar flags and bounded seam samples remain visible.
+   - [ ] Qualify the fine-still path for device delivery. The host
+     compatibility filter currently reduces the enlarged result on CPU.
 3. [ ] **Qualify in-process export separately.** Verify video-only
    output with `cv2.VideoWriter` and test OpenCV `cudacodec` for
    GPU-resident NVENC input. Qualify full SisuCutAI export with exact shot

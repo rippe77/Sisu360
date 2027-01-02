@@ -4,6 +4,7 @@
 #include "math.hpp"
 #ifdef SISU360_CUDA
 #include "gpu_profile.hpp"
+#include "sisu360/cuda.hpp"
 #endif
 #include <pybind11/pybind11.h>
 #include <pybind11/numpy.h>
@@ -225,6 +226,9 @@ py::tuple profile_views(const Frame& frame, std::vector<View> views, py::object 
 PYBIND11_MODULE(_sisu360,m) {
     m.attr("__version__")=version;
     m.attr("pixel_revision") = pixel_revision;
+#ifdef SISU360_CUDA
+    m.def("_device_row_size", &row_size);
+#endif
     py::class_<View>(m,"View")
         .def(py::init<int,int,double,double,double,double,std::string,std::string,int,std::string>(),
              "width"_a=1280,"height"_a=720,"yaw"_a=0,"pitch"_a=0,"roll"_a=0,"fov"_a=90,
@@ -342,6 +346,14 @@ PYBIND11_MODULE(_sisu360,m) {
              "Keep the array private until return and discard its contents on failure.")
 #ifdef SISU360_CUDA
         .def("_profile_views", &profile_views, "views"_a, "targets"_a = py::none())
+        .def("_render_device_into", [](const Frame& frame, const View& view,
+                                      std::uintptr_t address, size_t pitch, size_t bytes,
+                                      int device, std::uintptr_t stream) {
+            // The caller keeps the object owning the allocation alive and
+            // exclusive. Keep the GIL while writing its buffer.
+            render_device(frame, view, {reinterpret_cast<void*>(address), pitch, bytes, device,
+                                        reinterpret_cast<void*>(stream)});
+        })
 #endif
         .def("render_views",[](const Frame& f,std::vector<View> views){
             py::list result;

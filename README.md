@@ -171,6 +171,14 @@ open to enable stabilized views. A clean EOF returns `(False, None)` from
 during acquisition. Use the normal source options to select input layout,
 proxy, processing backend and reference configuration.
 
+Use `render_views(views, fine=True)` with reference views for the still
+filter used in reframe360 parity checks. With [CUDA OpenCV](docs/opencv-cuda.md)
+and `backend="cuda"`, `read_cuda()` returns an owning `cv2.cuda.GpuMat`.
+Pass a preallocated `GpuMat` to `read_into()` or `retrieve_into()` to
+reuse the target. An optional `stream` accepts an OpenCV CUDA stream.
+Calls complete the write before returning. Finish any consumer work on
+a target before reusing it, or use the same stream for both operations.
+
 ## Prototype contract
 
 - `sisu360::inspect(path, options)` and Python `sisu360.inspect(path, **options)` return metadata without creating a GPU context or starting the source decoder. FFmpeg can decode internally when a header lacks dimensions or timing. `stream_probes` counts calls to its stream discovery routine. Unknown firmware is empty, unknown bit depth is zero. A calibration identifier describes the original lens data, crop, track order and cover. Keep it private. Read `warnings` before using `capabilities`, which describe experimental operations only. A matching proxy passes capture, track and initial timestamp checks. Continue to verify timing on real inputs.
