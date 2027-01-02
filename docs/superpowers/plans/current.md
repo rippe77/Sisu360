@@ -337,9 +337,11 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      and separate kernel time, host copy and usable frame latency.
    - [x] [Overlap exact RGB48 checks and reuse verification of unchanged MP4s](../../validation.md#reusing-4k-verification)
      during local iterations. Keep the serial path and independent qualification.
+   - [x] [Compare new, reused and pinned host arrays](../../validation.md#reusing-the-host-image-for-cuda-output)
+     at both bit depths and check all 180 P6 outputs with each method.
    - [ ] Repeat matched timings for four analysis views, fine stills and
-     longer previews and exports. Measure host output reuse, scheduling
-     and kernel layout before choosing the next optimization.
+     longer previews and exports. Measure scheduling and kernel layout
+     before choosing the next optimization.
 4. [ ] **Fix isolated correctness issues with regressions.** Preserve a
    second lens failure even when the first reaches EOF. Keep exact PTS
    and the documented recovery contract. Make automatic decoder selection

@@ -84,11 +84,13 @@ def sisu(case, args, env, original, spec, movie):
     if GROUPS[case] == "opencv":
         return native(case, args, env, original, movie)
     run = SimpleNamespace(**vars(args), backend="cpu" if case == "cpu" else "cuda",
-                          bgr_pipe=True, prefetch=False, stage_timing=False)
+                          bgr_pipe=True, prefetch=getattr(args, "pipe_prefetch", False), stage_timing=False)
     encoder = "h264_nvenc" if case == "pipe" else "libx264"
     report = encode_pipe(run, env, original, "", spec, movie, encoder=encoder,
                          software_decode=case == "upload")
     report["seconds"] = report.pop("render_encode_s")
+    if run.prefetch:
+        report["prefetch"] = True
     return report
 
 
@@ -167,6 +169,12 @@ def inputs(args):
 def benchmark(opts):
     args = settings(opts.frames)
     cases = opts.case or CASES
+    args.host_buffer = getattr(opts, "host_buffer", "allocate")
+    require(args.host_buffer != "pinned" or "cpu" not in cases,
+            "select CUDA pipe or upload cases to measure pinned output")
+    args.pipe_prefetch = getattr(opts, "pipe_prefetch", False)
+    if args.host_buffer != "allocate" or args.pipe_prefetch:
+        require(any(c in ("cpu", "pipe", "upload") for c in cases), "select a Sisu360 pipe case")
     require(opts.repeat > 0 and len(set(cases)) == len(cases), "invalid case list or repeat count")
     retained = getattr(opts, "keep_first", None)
     if retained is not None:
@@ -210,6 +218,9 @@ def main():
     parser.add_argument("--case", action="append", choices=CASES)
     parser.add_argument("--frames", type=int, default=FRAMES)
     parser.add_argument("--repeat", type=int, default=3)
+    parser.add_argument("--pipe-prefetch", action="store_true", help="decode one ahead in Sisu360 pipe cases")
+    parser.add_argument("--host-buffer", choices=("allocate", "reuse", "pinned"), default="allocate",
+                        help="select BGR16 allocation for Sisu360 pipe cases only")
     parser.add_argument("--host-load", action="store_true")
     parser.add_argument("--work", type=Path, help="existing local directory for temporary exports")
     parser.add_argument("--verification-cache", type=Path, help="private verified MP4 checksum directory")

@@ -34,6 +34,7 @@ def test_export_comparisons_and_verification_cache(matrix, tmp_path, monkeypatch
 
     def run(case, args, env, original, spec, movie):
         assert args.start == 30 and args.frames == 1350 and args.shutter == 180
+        assert args.host_buffer == "allocate" and not args.pipe_prefetch
         assert args.width == 3840 and args.height == 2160
         assert args.end_yaw == 68 + 360 * 1349 / 1350
         if case in ("upstream", "fork"):
@@ -303,3 +304,95 @@ def test_profile_sets_both_shutter_keys_without_changing_the_move(matrix, monkey
     opts.shutter = 0
     with pytest.raises(matrix.Mismatch, match="fixed shutter"):
         profile.run(opts)
+
+
+@pytest.mark.parametrize("mode", ["allocate", "reuse", "pinned"])
+@pytest.mark.parametrize("failure", [None, "broken", "short"])
+def test_bgr16_pipe_buffer_lifetime(matrix, monkeypatch, tmp_path, failure, mode):
+    import bench_reference_shot as pipe
+    import numpy as np
+
+    events = []
+    arrays = []
+    data = []
+
+    def register(buffer):
+        assert buffer.flags.owndata and buffer.flags.c_contiguous
+        events.append(("register", id(buffer)))
+
+    def unregister(buffer):
+        events.append(("unregister", id(buffer)))
+
+    monkeypatch.setitem(sys.modules, "cv2", SimpleNamespace(
+        cuda=SimpleNamespace(registerPageLocked=register, unregisterPageLocked=unregister)))
+    shape = 4, 6, 3
+
+    class Shot:
+        def render(self, i):
+            assert mode == "allocate"
+            return np.full(shape, 256 + i, np.uint16)
+
+        def render_into(self, i, out):
+            arrays.append(id(out))
+            assert mode != "allocate" and out.dtype == np.uint16 and out.shape == shape
+            if mode == "pinned":
+                assert events == [("register", id(out))]
+            out.fill(256 + i)
+
+        def samples(self, i):
+            return [i]
+
+        def _decoder_counts(self):
+            return {}
+
+    class Stdin:
+        def write(self, pixels):
+            if failure and data:
+                if failure == "short":
+                    return len(pixels) - 1
+                raise BrokenPipeError()
+            data.append(bytes(pixels))
+            return len(pixels)
+
+        def close(self):
+            pass
+
+    command = SimpleNamespace(stdin=Stdin(), wait=lambda **kw: 0, poll=lambda: 0)
+    monkeypatch.setattr(pipe.subprocess, "Popen", lambda *a, **k: nullcontext(command))
+    monkeypatch.setattr(pipe.s, "open_shot", lambda *a, **k: Shot())
+    args = SimpleNamespace(host_buffer=mode, stage_timing=False, backend="cuda", original=True,
+                           prefetch=True, bgr_pipe=True, width=6, height=4, frames=3, rate=matrix.RATE)
+    run = (args, dict(FFMPEG="ffmpeg"), "source", "", args, tmp_path/"clip.mp4")
+    if failure:
+        with pytest.raises(BrokenPipeError if failure == "broken" else pipe.Mismatch):
+            pipe.encode_pipe(*run)
+    else:
+        assert pipe.encode_pipe(*run)["host_buffer"] == mode
+    assert data == [np.full(shape, 256 + i, "<u2").tobytes() for i in range(1 if failure else 3)]
+    assert len(set(arrays)) == (0 if mode == "allocate" else 1)
+    assert events == ([("register", arrays[0]), ("unregister", arrays[0])] if mode == "pinned" else [])
+
+
+def test_pipe_buffer_rejects_unsupported_controls(matrix, tmp_path):
+    import bench_reference_shot as pipe
+    args = SimpleNamespace(host_buffer="pinned", stage_timing=False, backend="cpu")
+    with pytest.raises(matrix.Mismatch, match="CUDA"):
+        pipe.encode_pipe(args, {}, "", "", args, tmp_path/"x")
+    args.host_buffer, args.stage_timing = "reuse", True
+    with pytest.raises(matrix.Mismatch, match="stage timing"):
+        pipe.encode_pipe(args, {}, "", "", args, tmp_path/"x")
+
+
+@pytest.mark.parametrize("case", ["cpu", "upload", "pipe"])
+def test_pipe_prefetch_and_reuse_are_explicit(matrix, monkeypatch, case):
+    args = matrix.settings(120)
+    args.pipe_prefetch, args.host_buffer = True, "reuse"
+
+    def run(selected, *a, **kw):
+        assert selected.prefetch and selected.host_buffer == "reuse"
+        assert selected.backend == ("cpu" if case == "cpu" else "cuda")
+        assert kw["software_decode"] == (case == "upload")
+        return {"render_encode_s": 1}
+
+    monkeypatch.setattr(matrix, "encode_pipe", run)
+    assert matrix.sisu(case, args, {}, None, None, None) == dict(seconds=1, prefetch=True)

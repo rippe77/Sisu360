@@ -3900,3 +3900,37 @@ check value and 90 frame hashes. The second run reused both entries.
 Synthetic tests change an active bit in the first, interior and final
 raw pictures, mutate an MP4 byte, replace the tools and damage a
 manifest. None can produce a false match in the tests.
+
+## Reusing the host image for CUDA output
+
+Three rotated Windows trials rendered the same 120-picture X4 turn to
+host arrays with prefetch. Each route kept its own shot and excluded
+the first 12 draws. A separate control compared six selected outputs
+of each registered array with fresh renders. Registration and setup
+are outside these per-picture timings.
+
+| NumPy output | BGR8 mean ms | BGR8 p95 ms | BGR16 mean ms | BGR16 p95 ms |
+|---|---:|---:|---:|---:|
+| Fresh allocation | 20.31 | 21.69 | 24.41 | 27.04 |
+| Reused contiguous array | 18.63 | 20.31 | 19.77 | 21.65 |
+| CUDA page-locked array | 18.35 | 19.52 | 18.95 | 19.64 |
+
+Values are medians of the three run means and percentiles. System CPU
+varied from 14.0 to 23.9%. Reuse avoids a fresh output allocation.
+The extra gain from locking pages was smaller. Callers with a synchronous
+consumer can reuse normal storage with `shot.render_into(index, array)`.
+They must finish reading a picture before the next write.
+
+A separate 180-picture P6 experiment used the
+[16-bit pipe](../tests/reference/reframe360-9695556.md#host-buffers-for-the-16-bit-pipe)
+with prefetch. Three turns per method gave median rates of 22.48 fps
+for fresh allocation, 26.63 for reuse and 28.85 for a pinned target.
+The rates included opening, allocating, writing and draining. All nine
+pipe movies were byte-identical. An experimental in-process PyAV 19.1
+writer using FFmpeg 9.1 on the same pictures reached 27.53 fps for
+ordinary reuse and 30.53 fps for pinned output. Its six MP4s matched
+one another. All 15 runs matched in every decoded YUV picture, duration
+and PTS. The two containers differed. System CPU ranged from 21.1 to
+35.8%, with a slower last round on every route. Treat the close
+differences as provisional. Retain the allocating benchmark as the
+control for the original eight-route table.

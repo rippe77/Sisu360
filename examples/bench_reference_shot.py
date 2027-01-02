@@ -1,6 +1,7 @@
 """Time matched X4 previews and original-only exports against the pinned fork."""
 
 import argparse
+from contextlib import contextmanager
 from fractions import Fraction
 import json
 import math
@@ -44,7 +45,37 @@ def reference_delivery(args, env, payload, source, path):
     return dict(total_s=perf_counter() - start, render_encode_s=rendered - start, tick=tick)
 
 
+@contextmanager
+def host_output(spec, mode):
+    if mode == "allocate":
+        yield None
+        return
+    target = np.empty((spec.height, spec.width, 3), dtype=np.uint16)
+    if mode == "reuse":
+        yield target
+        return
+    require(mode == "pinned", "unknown host buffer mode")
+    try:
+        import cv2 as cv
+    except ImportError:
+        raise Mismatch("pinned output requires CUDA OpenCV") from None
+    try:
+        cv.cuda.registerPageLocked(target)
+    except (AttributeError, cv.error):
+        raise Mismatch("unable to register pinned output with CUDA OpenCV") from None
+    try:
+        yield target
+    finally:
+        try:
+            cv.cuda.unregisterPageLocked(target)
+        except cv.error:
+            raise Mismatch("unable to release pinned output with CUDA OpenCV") from None
+
+
 def encode_pipe(args, env, original, proxy, spec, path, *, encoder=ENCODER, software_decode=False):
+    mode = getattr(args, "host_buffer", "allocate")
+    require(mode == "allocate" or not args.stage_timing, "stage timing requires allocated output")
+    require(mode != "pinned" or args.backend == "cuda", "pinned output requires the CUDA renderer")
     start = perf_counter()
     shot = s.open_shot(original, spec, backend=args.backend, lens="bare",
                        proxy=proxy, preview=not args.original, prefetch=args.prefetch,
@@ -57,7 +88,7 @@ def encode_pipe(args, env, original, proxy, spec, path, *, encoder=ENCODER, soft
                *delivery_options(encoder, args.width, args.height, args.rate), str(path)]
     draw = pack = write = 0.
     stages = {}
-    with TemporaryFile(dir=path.parent) as errors, subprocess.Popen(
+    with host_output(spec, mode) as target, TemporaryFile(dir=path.parent) as errors, subprocess.Popen(
         command, env=env, stdin=subprocess.PIPE, stderr=errors,
     ) as process:
         try:
@@ -67,12 +98,17 @@ def encode_pipe(args, env, original, proxy, spec, path, *, encoder=ENCODER, soft
                     bgr, sample = shot._render_timed(i)
                     for name, seconds in sample.items():
                         stages[name] = stages.get(name, 0.) + seconds
-                else:
+                elif target is None:
                     bgr = shot.render(i)
+                else:
+                    # stdin.write consumes the entire buffer before the next draw.
+                    shot.render_into(i, target)
+                    bgr = target
                 after_draw = perf_counter()
                 pixels = np.ascontiguousarray(bgr if args.bgr_pipe else bgr[..., ::-1], dtype="<u2")
                 after_pack = perf_counter()
-                process.stdin.write(memoryview(pixels).cast("B"))
+                require(process.stdin.write(memoryview(pixels).cast("B")) == pixels.nbytes,
+                        "short FFmpeg image write")
                 draw += after_draw - before_draw
                 pack += after_pack - after_draw
                 write += perf_counter() - after_pack
@@ -83,7 +119,7 @@ def encode_pipe(args, env, original, proxy, spec, path, *, encoder=ENCODER, soft
                 process.kill()
     rendered = perf_counter()
     report = dict(render_encode_s=rendered - start, open_s=opened - start,
-                  pipe_format=pixel_format, draw_s=draw, pack_s=pack, write_s=write,
+                  pipe_format=pixel_format, host_buffer=mode, draw_s=draw, pack_s=pack, write_s=write,
                   **shot._decoder_counts())
     # Faster turns can request many more views for the same shutter angle.
     counts = [len(shot.samples(i)) for i in range(args.frames)]
@@ -165,6 +201,8 @@ def main():
     parser.add_argument("--backend", choices=("cpu", "nvdec", "cuda"), default="cpu")
     parser.add_argument("--original", action="store_true", help="time a 2160p original-only export")
     parser.add_argument("--bgr-pipe", action="store_true", help="feed Sisu360 BGR16 to FFmpeg directly")
+    parser.add_argument("--host-buffer", choices=("allocate", "reuse", "pinned"), default="allocate",
+                        help="allocate each BGR16 picture or reuse one normal or CUDA-pinned target")
     parser.add_argument("--stage-timing", action="store_true", help="measure stages inside each draw")
     parser.add_argument("--prefetch", action="store_true", help="overlap adjacent Sisu360 decoding")
     parser.add_argument("--shutter", type=float, default=0, help="virtual shutter angle in degrees on both sides")
