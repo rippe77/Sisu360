@@ -50,8 +50,10 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      and the X4 overlap filter. Isolate the cost on a retained picture.
    - [x] Measure software decoding separately and [overlap both tracks](../../validation.md#concurrent-software-seeks-on-two-video-tracks)
      during CPU seeks. Retain the sequential read path between seeks.
-   - [ ] Extend the sustained preview checks to Linux and the consumer's
-     display loop.
+   - [x] Verify [five sustained previews on WSL2](../../validation.md#preview-checksums-on-wsl2-linux)
+     with CPU and CUDA using the same private Windows fork checksums.
+   - [ ] Measure the consumer display loop and investigate frame interval
+     overruns on original material with local guest storage.
 2. [x] **Build and verify optional CUDA OpenCV.** Build OpenCV 5.1 with
    Python bindings and the CUDA modules on Windows and Linux in isolated
    development environments. Verify four views from one decoded X4 instant

@@ -50,6 +50,83 @@ def test_preview_fixture_selection(tmp_path, monkeypatch, kind):
     assert args.proxy == ("proxy" in options) == (kind == "x4-proxy")
 
 
+@pytest.mark.parametrize("bits", [8, 16])
+def test_preview_reference_across_mounts(tmp_path, monkeypatch, bits):
+    pytest.importorskip("cv2")
+    monkeypatch.syspath_prepend(str(BENCH.parent))
+    import bench_live_preview as preview
+    import numpy as np
+
+    original = tmp_path / "private.insv"
+    original.write_bytes(b"fixture")
+    root = tmp_path / "checksums"
+    args = SimpleNamespace(input="x4-original", width=32, height=16, frames=2, start=23,
+                           pitch=-5, yaw=68, fov=90, stabilization="world", backend="cuda",
+                           projection="stereographic", save_checksums=root, capture_only=None,
+                           diagnostic="fork", reference="plain", bgr8_only=False)
+    wide = np.full((16, 32, 3), [257, 129, 128], dtype="<u2")
+
+    class Camera:
+        decoded = 2
+        changed = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def seek_pts(self, pts):
+            self.pts = pts
+            return True
+
+        def grab(self):
+            return self.seek_pts(self.pts + 10)
+
+        def retrieve(self, *, yaw, bits=8):
+            frame = wide.copy() if bits == 16 else ((wide.astype("u4") + 128) // 257).astype("u1")
+            if self.changed == bits and yaw == 70:
+                frame[0, 0, 2] ^= 1
+            return True, frame
+
+    def diagnostic(settings, env, document, source, output, *, diagnostic):
+        assert diagnostic
+        for i in range(2):
+            wide[..., ::-1].tofile(output.parent / f"frame-{i}.rgb48le")
+            (output.parent / f"pose-{i}-0.json").write_text(
+                json.dumps(dict(source_frame=i + 23, last_part=True)), encoding="ascii")
+
+    def check():
+        return preview.check_preview(args, original, {}, 230, 10,
+                                     dict(recording=str(original), width=args.width), original)
+
+    monkeypatch.setattr(preview.s, "VideoCapture", lambda *a, **kw: Camera())
+    monkeypatch.setattr(preview, "reference", diagnostic)
+    monkeypatch.setenv("FFMPEG", sys.executable)
+    assert check()[0] == 0
+    with pytest.raises(preview.Mismatch, match="already exists"):
+        check()
+    manifest, = root.glob("*/frames.json")
+    saved = manifest.read_bytes()
+    assert b"private" not in saved
+    original = original.rename(tmp_path / "renamed.insv")
+    args.backend = "cpu"
+    args.capture_only, args.save_checksums = root, None
+    monkeypatch.setattr(preview, "reference", lambda *a, **kw: pytest.fail("unexpected fork"))
+    assert check() == (0, None, None)
+    Camera.changed = bits
+    with pytest.raises(preview.Mismatch, match="output 1"):
+        check()
+    assert manifest.read_bytes() == saved
+    args.width = 64
+    with pytest.raises(preview.Mismatch, match="missing preview"):
+        check()
+    args.width = 32
+    original.write_bytes(b"changed")
+    with pytest.raises(preview.Mismatch, match="missing preview"):
+        check()
+
+
 @pytest.fixture
 def command(tmp_path):
     clip = tmp_path / "private-name.y4m"

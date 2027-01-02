@@ -264,3 +264,17 @@ only 0.35 ms over the bounded loop in this sample. The fixed bound
 also preserved CPU output (224.43 vs 221.08 ms for the median of
 four ten-picture runs at 27–41% aggregate CPU load). Adopt the
 portable fixed bound and leave the approximate path out of production.
+
+## Untagged X4 filter threads
+
+The 24 fps original has two 3840 × 3840 inputs without matrix or range
+tags. At 960 × 540 the selected lens divisor is one. On Windows, try
+four threads in the FFmpeg normalization graph instead of one. Use
+three alternating pairs of 36 moving views starting at index 23.
+The BGR8 digests and decoded counts agreed, and the synthetic P010
+comparisons passed. Median steady grab time changed from 94.5 to
+92.8 ms on CPU and from 10.8 to 10.9 ms on CUDA. Aggregate CPU usage
+spanned 16–46%. Keep one thread. The measurements do not separate
+decoder, filter and transfer time. Profile the normalization stage
+and check exact P010 planes on both platforms before attempting a
+different filter or transfer schedule.

@@ -2478,6 +2478,40 @@ CPU use ranged from 24 to 46%. No steady playback speedup is claimed.
 The installed MAX tests damage each stream in turn, check that the
 error reaches the caller and seek again to a clean keyframe.
 
+#### Preview checksums on WSL2 Linux
+
+Generate [private preview checksums](../tests/reference/reframe360-9695556.md#moving-preview-checks-across-local-mounts)
+on Windows with the pinned fork and NVDEC, then mount them read-only
+with the same five inputs. All ten Linux checks matched the 120 source
+indices, expected PTS and both depths for every moving 960 × 540 image.
+The installed GCC and NVCC build used the concurrent software seek and
+shared CPU lookup. No fork executable ran in Linux. The five manifests
+occupied 101,615 bytes in total. The installed Windows CPU build also
+replayed all five successfully after the seek change.
+
+The table gives median capture times from three runs in milliseconds
+after verification. Count all 357 steady calls per configuration.
+
+| Input | Backend | First | Steady p95 | Steady p99 | Over interval | All |
+|---|---|---:|---:|---:|---:|---:|
+| X4 LRV 24 | CPU | 369 | 25.50 | 29.00 | 0 | 2116 |
+| X4 LRV 24 | CUDA | 393 | 8.15 | 10.72 | 0 | 1189 |
+| X4 LRV 30000/1001 | CPU | 298 | 24.49 | 28.89 | 0 | 2033 |
+| X4 LRV 30000/1001 | CUDA | 370 | 7.93 | 10.25 | 0 | 1159 |
+| X4 original 24 | CPU | 1018 | 160.38 | 172.70 | 334 | 13692 |
+| X4 original 24 | CUDA | 450 | 50.88 | 63.75 | 64 | 4914 |
+| X4 original 30000/1001 | CPU | 787 | 128.57 | 169.37 | 320 | 11366 |
+| X4 original 30000/1001 | CUDA | 496 | 45.40 | 49.61 | 103 | 4324 |
+| MAX original 30000/1001 | CPU | 590 | 76.71 | 82.37 | 128 | 4874 |
+| MAX original 30000/1001 | CUDA | 239 | 12.77 | 15.29 | 0 | 1189 |
+
+Podman had a three-CPU quota and 4 GiB of RAM. Fixtures were mounted
+from Windows. Aggregate CPU usage visible inside WSL2 spanned 2–12%
+and excludes work on the Windows host, including overlapping synthetic
+tests. Both X4 originals exceeded some frame budgets even on CUDA.
+Use these as coverage and latency observations. Repeat under matched
+load with guest storage before attributing the delays to a component.
+
 ### OpenCV NVENC video-only
 
 Build [OpenCV 5.1 with `cudacodec`](opencv-cuda.md#optional-nvenc-video-only-check)
