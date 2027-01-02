@@ -182,6 +182,8 @@ NumPy delivery downloads the reduced image and `GpuMat` delivery keeps it
 on the device.
 Calls complete the write before returning. Finish any consumer work on
 a target before reusing it, or use the same stream for both operations.
+The [optional OpenCV NVENC build](docs/opencv-cuda.md#optional-nvenc-video-only-check)
+can encode these device targets to a video-only H.264 stream.
 
 For a batch of selected X4 stills, open a fresh capture with
 `seam="reframe", seam_history="selected"`. Each acquisition contributes

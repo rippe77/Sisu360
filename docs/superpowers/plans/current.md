@@ -30,7 +30,7 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      reference sheet dimensions. Compare Windows and WSL2.
    - [ ] Qualify 24 fps and measure multi-instant latency before testing
      the opt-in consumer adapter on the verified configurations.
-2. [ ] **Build and verify optional CUDA OpenCV.** Build OpenCV 5.1 with
+2. [x] **Build and verify optional CUDA OpenCV.** Build OpenCV 5.1 with
    Python bindings and the CUDA modules on Windows and Linux in isolated
    development environments. Verify four views from one decoded X4 instant
    directly into reusable `GpuMat` targets. Compare exact BGR8 pixels to
@@ -50,6 +50,12 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    in-process FFmpeg when those controls require it. Compare the same full
    delivery workflow against the pinned fork. The [GPU YUV candidate](../../improvement-candidates.md#gpu-resident-yuv-output-for-video)
    describes the input layout experiment.
+   - [x] Verify OpenCV NVENC with [video-only H.264](../../validation.md#opencv-nvenc-video-only)
+     from Sisu360 GPU buffers on Windows and WSL2. Profile the Windows
+     X4 LRV route through the encoder.
+   - [ ] Qualify the consumer writer at exact fractional rates with the
+     required color metadata and original audio. Compare the same export
+     configuration with the pinned fork.
 
 ## What closes C6 for the first reference rendering preset
 

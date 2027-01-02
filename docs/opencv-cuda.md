@@ -56,6 +56,63 @@ SISU360_TEST_CUDA=1 SISU360_TEST_CUDA_OPENCV=1 python -m pytest -q tests/test_ca
 
 Install the CUDA-enabled Sisu360 wheel into this environment before
 running the tests. The build recipe selects CUDA image processing and
-Python bindings. [Task 11](superpowers/plans/2026-12-31-sisu360.md#task-11--sisucutai--sample-preview-export-and-rollback)
-qualifies NVENC export separately. The [validation log](validation.md#cuda-opencv-capture)
+Python bindings. The [validation log](validation.md#cuda-opencv-capture)
 records the interop and transfer checks.
+
+## Optional NVENC video-only check
+
+Use the NVIDIA `nvEncodeAPI.h` interface from the
+[FFmpeg nv-codec-headers n13.1.15.0 archive](https://github.com/FFmpeg/nv-codec-headers/archive/refs/tags/n13.1.15.0.tar.gz).
+Its SHA-256 digest is
+`2255bc74d038b95aa4be30f5f66322c2176acbdb90ada1851db6993536fbeaf7`.
+The interface corresponds to Video Codec SDK 13.1 and needs a compatible
+NVIDIA driver and NVENC device. Copy `include/ffnvcodec/nvEncodeAPI.h`
+from the extracted archive into the dedicated toolkit's `include`
+directory. [NVIDIA SDK requirements](https://docs.nvidia.com/video-technologies/video-codec-sdk/13.1/read-me/index.html)
+
+On Windows, use the Video Codec SDK x64 `nvencodeapi.lib` import library,
+or generate an import library in the build directory with the following
+module definition and `lib.exe` from MSVC Build Tools. The runtime DLL
+comes from the NVIDIA driver.
+
+```text
+LIBRARY nvEncodeAPI64.dll
+EXPORTS
+    NvEncodeAPIGetMaxSupportedVersion
+    NvEncodeAPICreateInstance
+```
+
+```powershell
+lib.exe /nologo /machine:x64 /def:build/nvencodeapi.def /out:build/nvencodeapi.lib
+python scripts/build_opencv_cuda.py --opencv $cvSource --contrib $cvContrib --toolkit $cudaSdk --arch 86 --build build/ocw --prefix build/opencv-cuda/windows-nvenc --nvenc-library build/nvencodeapi.lib
+$env:CUDA_PATH = $cudaSdk
+$env:PYTHONPATH = (Resolve-Path build/opencv-cuda/windows-nvenc/python).Path
+$env:SISU360_TEST_NVENC = '1'
+python -m pytest -q tests/test_capture_nvenc.py
+```
+
+On Linux, point `--nvenc-library` to the installed `libnvidia-encode.so`.
+Under WSL2, the NVIDIA driver exposes it in `/usr/lib/wsl/lib`. Keep the
+same CUDA toolkit and Python as the image processing build.
+
+```sh
+python scripts/build_opencv_cuda.py --opencv "$cv_source" --contrib "$cv_contrib" \
+  --toolkit "$cuda_sdk" --arch 86 --build build/ocl --prefix build/opencv-cuda/linux-nvenc \
+  --nvenc-library "$nvenc_library"
+export PYTHONPATH="$PWD/build/opencv-cuda/linux-nvenc/python"
+export LD_LIBRARY_PATH="$PWD/build/opencv-cuda/linux-nvenc/lib:$cuda_sdk/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+SISU360_TEST_NVENC=1 python -m pytest -q tests/test_capture_nvenc.py
+```
+
+Keep the FFmpeg 9.1 binaries on `PATH` for the synthetic input and the
+independent encoded-stream checks. This OpenCV build writes a raw H.264
+stream. The verified writer uses `ENC_TUNING_INFO_LOW_LATENCY` because
+the raw sink cannot handle encoder frame reordering. Keep the same
+`GpuMat` target type and dimensions on each write. Use the independent
+packet durations for cadence checks on elementary streams.
+
+[Task 11](superpowers/plans/2026-12-31-sisu360.md#task-11--sisucutai--sample-preview-export-and-rollback)
+covers container timing, original audio, color metadata and export
+verification separately. The pinned OpenCV mux wrapper takes an integer
+frame rate. Handle fractional timeline rates and SisuCutAI's audio and
+metadata in the consumer's writer. [OpenCV 5.1.0 writer source](https://github.com/opencv/opencv_contrib/blob/5.1.0/modules/cudacodec/src/video_writer.cpp)

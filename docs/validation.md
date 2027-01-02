@@ -2250,6 +2250,25 @@ latencies as representative. This check compares two ways to obtain the
 same moving views and measures file encoding only in the file-based
 control. End-to-end export retains a separate quality and timing check.
 
+### OpenCV NVENC video-only
+
+Build [OpenCV 5.1 with `cudacodec`](opencv-cuda.md#optional-nvenc-video-only-check)
+and the Video Codec SDK 13.1 interfaces. The installed Windows and WSL2
+wheels rendered into a reusable BGR8 `GpuMat` consumed by OpenCV's NVENC
+writer. The synthetic check independently counts and decodes all eight
+H.264 pictures, compares them with their individual source views and
+checks the exact packet duration at 30 fps. Use low-latency tuning for
+the raw stream sink, which requires pictures in coding order.
+
+The Windows [Nsight Systems](https://developer.nvidia.com/nsight-systems)
+trace of an X4 LRV produced 24 960 × 540 H.264 frames through NVDEC,
+Sisu360 CUDA and OpenCV NVENC. FFprobe read all 24 output pictures. The
+CUDA trace showed 24 seam sample readbacks and 24 scalar flag reads,
+with matching seam and optics uploads. The decoder also copied planes
+between GPU buffers. No complete source or output images crossed the
+host/device boundary in the CUDA trace. Encoded packets were written to
+the local raw H.264 file.
+
 ### MAX reference sensor validation
 
 The reference path now requires the raw gyro and accelerometer channels
