@@ -636,7 +636,15 @@ void reference::Exposure::add(const Frame& frame, std::span<const View> views,
 #endif
     if (total_ == 1) {
 #ifdef SISU360_CUDA
-        if (device_)
+        if (workspace && data.pic[0]->format == AV_PIX_FMT_CUDA &&
+            (!device_ || data.meta->info.layout == "insta")) {
+            // Shots own one workspace across both single and multi-sample draws.
+            // MAX needs no scratch when it writes directly into a device target.
+            PreparedView single(data, views.front());
+            const auto& device = cuda_source(data);
+            expose_cuda({&single.job, 1}, {nullptr, 1.f, false}, device_levels_, device.cuda_ctx,
+                        device.stream, output_, pitch_, device_, profile, workspace);
+        } else if (device_)
             render_device(frame, views.front(), *device_);
         else if (profile && data.pic[0]->format == AV_PIX_FMT_CUDA)
             profile->render(frame, views.front(), output_, pitch_, bytes_);

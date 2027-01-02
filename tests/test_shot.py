@@ -39,18 +39,24 @@ def digest():
 
 @pytest.mark.skipif(os.getenv("SISU360_TEST_CUDA") != "1", reason="optional NVDEC and CUDA")
 @pytest.mark.parametrize("size", [(320, 180), (4096, 2752)])
-def test_shot_reuses_only_bounded_cuda_scratch(tmp_path, strips, size):
+@pytest.mark.parametrize("shutter", [0, 180])
+def test_shot_reuses_only_bounded_cuda_scratch(tmp_path, strips, size, shutter):
     path = moving_chart(tmp_path, strips, "tail")
-    request = spec(1, 180)
+    request = spec(1, shutter)
     request.stabilization = "world"
     request.width, request.height = size
     request.yaw_deg = [key(0, 0), key(2, 4000 / size[0])]
     shot = s.open_shot(path, request, backend="cuda", prefetch=True)
     views = shot.samples(1)
-    assert len(views) > 1 and len({sample.source_frame for sample in views}) == 1
+    assert (len(views) > 1) == bool(shutter)
+    assert len({sample.source_frame for sample in views}) == 1
     control, first = shot._render_timed(1)
     assert first["cuda_exposure_allocations"] == 1
-    assert first["cuda_workspace_peak_bytes"] > control.nbytes
+    assert (first["cuda_descriptor_bytes"] > 0) == bool(shutter)
+    if not shutter:
+        assert first["cuda_descriptors_s"] == 0
+    # MAX uses no lens grid. All samples reference one frame, so no accumulator is needed.
+    assert first["cuda_workspace_peak_bytes"] == control.nbytes + first["cuda_descriptor_bytes"]
     retained = control.nbytes < 64 << 20
     for _ in range(2):
         pixels, again = shot._render_timed(1)

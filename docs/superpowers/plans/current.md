@@ -339,6 +339,8 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      during local iterations. Keep the serial path and independent qualification.
    - [x] [Compare new, reused and pinned host arrays](../../validation.md#reusing-the-host-image-for-cuda-output)
      at both bit depths and check all 180 P6 outputs with each method.
+   - [x] [Reuse shot storage at 0° shutter and on single-view endpoints](../../validation.md#reusing-cuda-storage-for-single-view-shots).
+     Verify the cap, real RGB48 sweep and GPU transfer trace.
    - [ ] Repeat matched timings for four analysis views, fine stills and
      longer previews and exports. Measure scheduling and kernel layout
      before choosing the next optimization.

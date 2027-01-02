@@ -307,7 +307,11 @@ void expose_cuda(std::span<Job> jobs, grid::Pass pass, std::shared_ptr<Vec>& lev
     // corrections for each selected picture. Only the last pass needs BGR.
     static_assert(alignof(Job) >= alignof(CellOptics));
     static_assert(std::is_trivially_copyable_v<Job>);
-    const size_t scratch = jobs.size_bytes() + scratch_bytes(first, int(jobs.size()));
+    // A unit share is one view for the entire image. Pass its descriptor
+    // directly to preserve the single-view kernel and its rounding.
+    const bool single = pass.share == 1.f;
+    const size_t descriptor_bytes = single ? 0 : jobs.size_bytes();
+    const size_t scratch = descriptor_bytes + scratch_bytes(first, int(jobs.size()));
     const size_t bytes = scratch + (download ? row * first.height : 0);
     // Retain at most one UHD BGR16 image plus the corner grid per shot.
     // Oversized views still render, with storage local to this pass.
@@ -332,7 +336,7 @@ void expose_cuda(std::span<Job> jobs, grid::Pass pass, std::shared_ptr<Vec>& lev
         profile->allocation_ms +=
             std::chrono::duration<double, std::milli>(Clock::now() - allocation_start).count();
     auto* descriptors = reinterpret_cast<Job*>(storage);
-    auto* optics = reinterpret_cast<CellOptics*>(storage + jobs.size_bytes());
+    auto* optics = reinterpret_cast<CellOptics*>(storage + descriptor_bytes);
     unsigned* uncovered = host_optics ? reinterpret_cast<unsigned*>(optics + 1) : nullptr;
     auto* pixels = target ? static_cast<uint8_t*>(target->data) : storage + scratch;
     unsigned missing = 0;
@@ -348,12 +352,19 @@ void expose_cuda(std::span<Job> jobs, grid::Pass pass, std::shared_ptr<Vec>& lev
         }
         if (times)
             times->descriptors.mark(stream);
-        check_cuda(cudaMemcpyAsync(descriptors, jobs.data(), jobs.size_bytes(),
-                                   cudaMemcpyHostToDevice, stream), "upload exposure views");
+        if (!single)
+            check_cuda(cudaMemcpyAsync(descriptors, jobs.data(), descriptor_bytes,
+                                       cudaMemcpyHostToDevice, stream),
+                       "upload exposure views");
         if (times)
             times->start.mark(stream);
-        launch_exposure(first, descriptors, int(jobs.size()), pass, pixels,
-                        target ? target->pitch : row, uncovered, stream);
+        const size_t pitch_out = target ? target->pitch : row;
+        if (single)
+            launch_cells(first, host_optics ? optics : nullptr, pixels, pitch_out, uncovered,
+                         stream);
+        else
+            launch_exposure(first, descriptors, int(jobs.size()), pass, pixels, pitch_out,
+                            uncovered, stream);
         check_cuda(cudaGetLastError(), "launch shutter exposure");
         if (times)
             times->kernel.mark(stream);
@@ -381,8 +392,10 @@ void expose_cuda(std::span<Job> jobs, grid::Pass pass, std::shared_ptr<Vec>& lev
         profile->views += jobs.size();
         profile->workspace_peak_bytes = std::max<uint64_t>(
             profile->workspace_peak_bytes, workspace.capacity + (levels ? accumulator : 0));
-        profile->descriptor_bytes += jobs.size_bytes();
-        profile->descriptors_ms += times->start.since(times->descriptors);
+        if (!single) {
+            profile->descriptor_bytes += descriptor_bytes;
+            profile->descriptors_ms += times->start.since(times->descriptors);
+        }
         profile->kernel_ms += times->kernel.since(times->start);
         if (host_optics) {
             profile->optics_bytes += sizeof(CellOptics);

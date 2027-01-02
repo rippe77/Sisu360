@@ -3934,3 +3934,39 @@ and PTS. The two containers differed. System CPU ranged from 21.1 to
 35.8%, with a slower last round on every route. Treat the close
 differences as provisional. Retain the allocating benchmark as the
 control for the original eight-route table.
+
+## Reusing CUDA storage for single-view shots
+
+Extend [bounded storage](#bounded-cuda-exposure-storage) to single-view
+draws. A shot keeps one allocation for the largest draw within the
+64 MiB limit. One view still travels by value. It needs no device
+descriptor array. A MAX shot drawing one view directly into a device
+target needs no projection scratch at all. Standalone frames do not
+share a shot workspace.
+
+On Windows, compare four alternating trials per build and mode on the
+same moving 4K X4 original. Use 0° shutter throughout, 90 pictures,
+discard the first ten and report the median of run means. The control
+already reuses storage for multiple samples. The trials check selected
+pictures, lens counts, seeks and seam updates.
+
+| Host output | NVDEC schedule | Previous call ms | Reused call ms | Previous kernel ms | Reused kernel ms |
+|---|---|---:|---:|---:|---:|
+| BGR8 | Sequential | 21.48 | 20.01 | 5.32 | 5.32 |
+| BGR8 | One ahead | 15.53 | 14.12 | 5.45 | 5.47 |
+| BGR16 | Sequential | 28.11 | 24.86 | 5.38 | 5.41 |
+| BGR16 | One ahead | 21.36 | 19.26 | 5.44 | 5.48 |
+
+System CPU ranged from 14.7 to 27.6%. The kernels took about the
+same time. No scratch allocations occurred after warmup. The one-view
+workspaces used 31,143,892 bytes for BGR8 and 56,027,092 for BGR16.
+
+Repeat the 36-picture 180° trace with its two single-view endpoints.
+Both direct and prefetched GPU delivery went from four to three
+`cudaMalloc` calls and five to four frees. One `cudaMallocPitch`
+remained. Tracked peak device storage fell from 773,336,120 to
+767,075,428 bytes. Both MP4 files matched their earlier controls.
+There were no host transfers of a full output image. With the longer
+1,350-picture sweep both CUDA schedules matched every cached fork
+RGB48 checksum. The installed MAX tests cover both shutter settings
+below and above the retention limit.

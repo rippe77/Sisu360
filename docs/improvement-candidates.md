@@ -349,11 +349,12 @@ per source and 36 unchanged 408,960-byte readbacks in the same trace.
 
 The [cached seam grid](validation.md#reusing-cuda-seam-storage)
 and [bounded multi-sample workspace](validation.md#bounded-cuda-exposure-storage)
-now eliminate most of the per-frame allocations. The single-view
-endpoints still allocate their own storage and can raise the peak
-when adjacent to a multi-sample draw. Measure a full zero-shutter
-turn before extending this approach to single views. Preserve
-concurrent use of retained frames and the per-shot memory cap.
+eliminated most per-frame allocations. The
+[single-view follow-up](validation.md#reusing-cuda-storage-for-single-view-shots)
+reduced latency at 0° shutter and the tracked peak for 180° sweeps.
+Keep standalone frames independent. Before sharing storage across
+other APIs, measure repeated views of one picture and test concurrent
+use, non-default streams and early stops.
 
 ## NV12 sampling
 
