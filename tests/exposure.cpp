@@ -29,6 +29,27 @@ template <class F> void reject(F attempt) {
     throw std::runtime_error("invalid exposure accepted");
 }
 
+void check_picture_count() {
+    FrameData data{};
+    auto meta = std::make_shared<Metadata>();
+    meta->info.tracks = 1;
+    data.meta = meta;
+    reject([&] { data.picture_count(); });
+    data.pic[0] = plane(16);
+    require(data.picture_count() == 1, "missing packed picture");
+    meta->info.tracks = 2;
+    reject([&] { data.picture_count(); });
+    data.pic[1] = plane(80);
+    require(data.picture_count() == 2, "missing second picture");
+    for (int tracks : {0, 1, 3}) {
+        meta->info.tracks = tracks;
+        reject([&] { data.picture_count(); });
+    }
+    meta->info.tracks = 2;
+    data.pic[0].reset();
+    reject([&] { data.picture_count(); });
+}
+
 void check_planar_levels() {
     uint8_t y[8 * 19], u[4 * 11], v[4 * 13];
     Surface surface{{y, u, v}, {19, 11, 13}, 16, 8};
@@ -125,6 +146,7 @@ int main() try {
         require(grid::step(0.f, 8.f, 2.f, 10.f, x, .5f) == float(x + 1),
                 "grid step selected the wrong column");
     }
+    check_picture_count();
     check_planar_levels();
     check_fork_spots();
     test::check_grade_table();

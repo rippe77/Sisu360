@@ -157,6 +157,7 @@ void configure_camera(Job& j, const View& v) {
 }
 
 PreparedView::PreparedView(const FrameData& data, const View& v, bool uncorrected) {
+    const int pictures = data.picture_count();
     const auto& info = data.meta->info;
     auto& j = job;
     j.supersample = v.interpolation == "bilinear_2x2";
@@ -218,7 +219,7 @@ PreparedView::PreparedView(const FrameData& data, const View& v, bool uncorrecte
         j.lens[k] = data.meta->lens[k];
         if (optics)
             optics->lens[k] = data.meta->sampling_lens[k];
-        auto& f = *data.pic[k % info.tracks];
+        auto& f = *data.pic[k % pictures];
         require(f.width == info.width / info.reframe_divisor &&
                     f.height == info.height / info.reframe_divisor,
                 "source dimensions changed");
@@ -417,18 +418,21 @@ void render_cpu(const Job& j, void* dst, size_t stride) {
 
 #ifdef SISU360_CUDA
 const AVCUDADeviceContext& cuda_source(const FrameData& data) {
-    const AVCUDADeviceContext* input = nullptr;
-    for (int k = 0; k < data.meta->info.tracks; k++) {
-        const auto& f = *data.pic[k];
-        require(f.format == AV_PIX_FMT_CUDA && f.hw_frames_ctx, "CUDA source required");
+    const int count = data.picture_count();
+    auto device_of = [](const AVFrame& f) {
+        if (f.format != AV_PIX_FMT_CUDA || !f.hw_frames_ctx)
+            throw std::invalid_argument("CUDA source required");
         const auto* frames = reinterpret_cast<const AVHWFramesContext*>(f.hw_frames_ctx->data);
-        require(frames && frames->device_ctx && frames->device_ctx->type == AV_HWDEVICE_TYPE_CUDA,
-                "missing CUDA device");
+        if (!frames || !frames->device_ctx || frames->device_ctx->type != AV_HWDEVICE_TYPE_CUDA)
+            throw std::invalid_argument("missing CUDA device");
         const auto* device = static_cast<const AVCUDADeviceContext*>(frames->device_ctx->hwctx);
-        require(device && device->cuda_ctx && (!input || input == device),
-                "mismatched CUDA device");
-        input = device;
-    }
+        if (!device || !device->cuda_ctx)
+            throw std::invalid_argument("missing CUDA context");
+        return device;
+    };
+    const auto* input = device_of(*data.pic[0]);
+    if (count == 2)
+        require(input == device_of(*data.pic[1]), "mismatched CUDA device");
     return *input;
 }
 #endif
@@ -468,9 +472,10 @@ int reframe_divisor(int lens_height, std::span<const View> views) {
 // Reduce only synchronized pictures in logical front/rear order. Keep
 // both inputs alive until the last footprint across their join is read.
 void reduce_x4(FrameData& data, AVBufferRef* pool) {
+    const int count = data.picture_count();
     const auto& info = data.meta->info;
     reference::Reduction source{{}, info.reframe_divisor};
-    for (int k = 0; k < info.tracks; ++k) {
+    for (int k = 0; k < count; ++k) {
         const auto& f = *data.pic[k];
         require(f.width == info.width && f.height == info.height, "source dimensions changed");
         require((f.format == AV_PIX_FMT_CUDA) == bool(pool), "inconsistent X4 reduction storage");
@@ -487,7 +492,7 @@ void reduce_x4(FrameData& data, AVBufferRef* pool) {
                 "reference reduction requires matching lens formats");
     }
     Picture result[2];
-    for (int k = 0; k < info.tracks; ++k) {
+    for (int k = 0; k < count; ++k) {
         result[k] = picture();
         AVFrame& out = *result[k];
         if (pool) {
@@ -523,7 +528,7 @@ void reduce_x4(FrameData& data, AVBufferRef* pool) {
             for (int x = 0; x < dst.width; ++x)
                 dst.write(source, x, y);
     }
-    for (int k = 0; k < info.tracks; ++k)
+    for (int k = 0; k < count; ++k)
         data.pic[k] = std::move(result[k]);
 }
 
@@ -558,11 +563,12 @@ std::vector<seam::Spot> seam_spots(const Metadata& m) {
 
 void sample_overlap(const FrameData& data, std::span<const seam::Spot> grid,
                     std::span<seam::Pair> output, [[maybe_unused]] seam::DeviceSamples* samples) {
+    const int pictures = data.picture_count();
     const auto& info = data.meta->info;
     require(grid.size() == seam::count && output.size() == grid.size(), "invalid overlap grid");
     Surface input[2];
     for (int k = 0; k < 2; ++k) {
-        const auto& pic = *data.pic[k % info.tracks];
+        const auto& pic = *data.pic[k % pictures];
         require(pic.width == info.width / info.reframe_divisor &&
                     pic.height == info.height / info.reframe_divisor,
                 "source dimensions changed");

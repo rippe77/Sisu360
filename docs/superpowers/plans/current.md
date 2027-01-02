@@ -380,6 +380,11 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      and exercise duplicate IMU stamps, the 50 ms gap boundary, excessive
      duration, both ends of readout and missing exposure times on the
      reference path. Keep the existing rejections and the fork control.
+   - [x] Check the decoded picture count before sampling, transfer and
+     reduction. Test missing and extra pictures, an audio-only input
+     and three video streams. Check the first CUDA context before
+     comparing the second, and validate the shot plan before use.
+     Both public file rejections predate the internal checks.
 5. [x] **Port I-Log to Rec.709.** Preserve the I-Log curve and gamut
    through decoding, projection and lens blending. Match the fork's
    [range and matrix normalization](../../validation.md#synthetic-input-matrix-check-for-i-log)

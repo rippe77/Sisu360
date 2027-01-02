@@ -3,6 +3,7 @@
 #include "sisu360/shot.hpp"
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <exception>
 #include <iostream>
 #include <memory>
@@ -127,7 +128,7 @@ struct MemoryVideo {
 };
 
 void free_io(AVIOContext* io) {
-    av_freep(&io->buffer);
+    av_freep(static_cast<void*>(&io->buffer));
     avio_context_free(&io);
 }
 
@@ -243,7 +244,7 @@ void export_shot(const char* original, const char* audio, const char* output, in
     av_input->pb = io.get();
     av_input->flags |= AVFMT_FLAG_CUSTOM_IO;
     // Limit how much compressed video FFmpeg can retain while finding stream parameters.
-    av_input->probesize = 1024 * 1024;
+    av_input->probesize = 1024LL * 1024;
     av_input->max_analyze_duration = AV_TIME_BASE;
     const int opened = avformat_open_input(&av_input, nullptr, av_find_input_format("h264"), nullptr);
     auto close = [](AVFormatContext* context) { avformat_close_input(&context); };
@@ -285,7 +286,10 @@ int main(int argc, char** argv) {
                     argc == 7 ? argv[6] : "shot");
         return 0;
     } catch (const std::exception& e) {
-        std::cerr << e.what() << '\n';
+        std::fprintf(stderr, "%s\n", e.what());
+        return 1;
+    } catch (...) {
+        std::fputs("unexpected GPU export diagnostic failure\n", stderr);
         return 1;
     }
 }

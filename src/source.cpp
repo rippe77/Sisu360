@@ -926,7 +926,8 @@ struct Source::Impl {
 
     void upload(FrameData& data, AVBufferRef* pool) const {
         const auto* config = reinterpret_cast<const AVHWFramesContext*>(pool->data);
-        for (int k = 0; k < m->info.tracks; ++k) {
+        const int count = data.picture_count();
+        for (int k = 0; k < count; ++k) {
             auto& host = *data.pic[k];
             // YUVJ420P stores the same planes as YUV420P with full-range codes.
             if (host.format == AV_PIX_FMT_YUVJ420P) {
@@ -944,19 +945,22 @@ struct Source::Impl {
         }
     }
 
-    void normalize(FrameData& data) {
-        const bool resident = data.pic[0]->format == AV_PIX_FMT_CUDA;
-        const auto count = m->info.tracks;
-        if (resident) {
-            for (int k = 0; k < count; ++k) {
+    void normalize(FrameData& data, ReferenceNormalization& converter) {
+        const int count = data.picture_count();
+        if (data.pic[0]->format == AV_PIX_FMT_CUDA) {
+            auto download = [&](Picture& input, Track& track) {
                 auto host = picture();
-                check(av_hwframe_transfer_data(host.get(), data.pic[k].get(), 0), "download X4 color input");
-                ++tracks[count == 2 ? k ^ m->front : 0].downloads;
-                check(av_frame_copy_props(host.get(), data.pic[k].get()), "copy X4 color properties");
-                data.pic[k] = std::move(host);
-            }
+                check(av_hwframe_transfer_data(host.get(), input.get(), 0), "download X4 color input");
+                ++track.downloads;
+                check(av_frame_copy_props(host.get(), input.get()), "copy X4 color properties");
+                input = std::move(host);
+            };
+            // Pictures are in logical lens order, counters in decoder order.
+            download(data.pic[0], tracks[count == 2 ? m->front : 0]);
+            if (count == 2)
+                download(data.pic[1], tracks[1 ^ m->front]);
         }
-        normalization->convert(data);
+        converter.convert(data);
         if (reduction_pool)
             upload(data, reduction_pool.get());
     }
@@ -967,7 +971,7 @@ struct Source::Impl {
         if (normalization || m->info.reframe_divisor > 1) {
             const StageTimer reduction(timing ? &timing->reduction_s : nullptr);
             if (normalization)
-                normalize(data);
+                normalize(data, *normalization);
             else
                 reduce_x4(data, reduction_pool.get());
         }
@@ -1153,6 +1157,12 @@ struct Shot::Impl {
                                                 Source::Impl::ShotRequest{spec, setup})),
           prefetch(setup.prefetch) {}
 
+    const reference::ShotPlan& plan() const {
+        if (!source->shot)
+            throw std::logic_error("missing shot plan");
+        return *source->shot;
+    }
+
     void reset() {
         if (following.valid()) {
             following.wait();
@@ -1254,10 +1264,10 @@ const Shot::Impl& Shot::state() const {
 
 const Info& Shot::info() const { return state().source->m->info; }
 
-int Shot::frame_count() const { return state().source->shot->frame_count(); }
+int Shot::frame_count() const { return state().plan().frame_count(); }
 
 std::vector<ShotSample> Shot::samples(int output_index) const {
-    return state().source->shot->samples(output_index);
+    return state().plan().samples(output_index);
 }
 
 Image Shot::render(int output_index) {

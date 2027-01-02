@@ -1,6 +1,7 @@
 // I-Log display transform ported from reframe360 grade.blood (see THIRD_PARTY_NOTICES.md).
 #pragma once
 #include "math.hpp"
+#include <cstddef>
 #include <memory>
 
 namespace sisu360::reference {
@@ -41,9 +42,10 @@ S360_HD inline Vec grade_bgr(const GradePoint* table, Vec bgr) {
     if (!table)
         return bgr;
     const GradeAxis r(bgr.z), g(bgr.y), b(bgr.x);
-    const auto* p = table + (b.index * grade_side + g.index) * grade_side + r.index;
+    constexpr std::ptrdiff_t row = grade_side;
+    const auto* p = table + (b.index * row + g.index) * row + r.index;
     const auto near_plane = grade_plane(p, r.share, g.share);
-    const auto far_plane = grade_plane(p + grade_side * grade_side, r.share, g.share);
+    const auto far_plane = grade_plane(p + row * row, r.share, g.share);
     return mix_grade(near_plane, far_plane, b.share);
 }
 } // namespace sisu360::reference

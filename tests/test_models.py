@@ -1,5 +1,6 @@
 """Cross-model checks through the installed API. No commercial camera fixtures required."""
 import os
+import wave
 
 import numpy as np
 import pytest
@@ -37,6 +38,26 @@ def test_second_model():
         f = c.seek_pts(info.start_pts)
         assert f.pts == info.start_pts
         assert f.render(s.View(160, 90)).shape == (90, 160, 3)
+
+
+@pytest.mark.parametrize("operation", [s.inspect, s.open])
+def test_three_lenses_are_rejected_before_rendering(native_video, operation):
+    # The reader holds up to two independently decoded pictures.
+    video = encode(native_video, "extra.mp4", "-i", native_video, "-map", "0:v",
+                   "-map", "0:v:0", "-c", "copy")
+    append_camera(video)
+    with pytest.raises(ValueError, match="unknown native lens layout"):
+        operation(video, lens="bare")
+
+
+@pytest.mark.parametrize("operation", [s.inspect, s.open])
+def test_audio_only_cannot_supply_a_picture(tmp_path, operation):
+    audio = tmp_path / "audio.wav"
+    with wave.open(str(audio), "wb") as stream:
+        stream.setparams((2, 2, 48000, 0, "NONE", "not compressed"))
+        stream.writeframes(bytes(4800 * 4))
+    with pytest.raises(ValueError, match="missing video track"):
+        operation(audio)
 
 
 def test_track_order(native_video):

@@ -1,4 +1,5 @@
 #include "reference_normalization.hpp"
+#include <cstddef>
 #include <utility>
 extern "C" {
 #include <libavfilter/buffersink.h>
@@ -127,8 +128,9 @@ void ReferenceNormalization::convert(FrameData& data) {
         check(av_frame_ref(rear.get(), output.get()), "retain normalized rear lens");
         rear->width = width;
         // P010 luma and interleaved chroma have the same byte width.
-        rear->data[0] += 2 * width;
-        rear->data[1] += 2 * width;
+        const auto offset = std::ptrdiff_t{2} * width;
+        rear->data[0] += offset;
+        rear->data[1] += offset;
         output->width = width;
         data.pic[1] = std::move(rear);
     }

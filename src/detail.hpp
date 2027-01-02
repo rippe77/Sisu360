@@ -48,6 +48,13 @@ struct FrameData {
     Picture pic[2];
     int64_t pts;
     std::shared_ptr<const seam::Result> corrections;
+
+    // A native pair can be packed in one picture or split across two.
+    int picture_count() const {
+        const int count = pic[1] ? 2 : 1;
+        require(pic[0] && meta && meta->info.tracks == count, "incomplete decoded frame");
+        return count;
+    }
 };
 struct FrameAccess {
     static const FrameData& get(const Frame& frame) { return frame.data(); }
