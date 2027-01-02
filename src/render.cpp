@@ -679,7 +679,7 @@ void reference::Exposure::add(const Frame& frame, std::span<const View> views,
     if (device_ || data.pic[0]->format == AV_PIX_FMT_CUDA) {
         const auto& device = cuda_source(data);
         expose_cuda(jobs, pass, device_levels_, device.cuda_ctx, device.stream, output_, pitch_,
-                    device_);
+                    device_, profile);
     } else
 #endif
     {

@@ -8,6 +8,8 @@ struct GpuProfile {
     double allocation_ms = 0;
     double optics_ms = 0;
     uint64_t optics_bytes = 0;
+    double descriptors_ms = 0;
+    uint64_t descriptor_bytes = 0;
     double kernel_ms = 0, lens_flag_ms = 0, output_ms = 0;
     uint64_t lens_flag_bytes = 0, output_bytes = 0, workspace_peak_bytes = 0;
     uint64_t pool_used_peak_bytes = 0, pool_reserved_peak_bytes = 0;

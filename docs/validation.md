@@ -2673,6 +2673,36 @@ the frame 94 rounding regression on both backends and both depths.
 The synthetic checks exercise full- and limited-range planar input,
 partial edge cells and a 64-sample exposure crossing a grid strip.
 
+#### Multi-sample GPU stage accounting
+
+The private `Shot._render_timed` diagnostic now sums every shutter view
+across source groups. An 18-sample MAX test previously reported zero
+views. It now checks the view count, workspace including the linear-light
+accumulator, descriptor uploads and one final host download. CUDA events
+are created only for profiling. The host clock measures allocation calls.
+GPU stream intervals can include submission gaps and pageable staging.
+
+On Windows, time three runs of the tagged 120-picture 4K control above
+to host BGR8. Compare every run's output digest with ordinary rendering.
+All matched. Each counted 238 views, 460,800 optics bytes, 881,696
+descriptor bytes, 480 status bytes and 2,985,984 bytes of host image
+delivery. Peak exposure workspace was 37,408,212 bytes, excluding
+decoder surfaces and caller buffers. Aggregate CPU load was 11–15%.
+
+| Median over three runs | Time for 120 pictures |
+|---|---:|
+| Decode | 0.951 s |
+| Seam gathering and solving | 0.397 s |
+| Exposure wall time | 2.159 s |
+| GPU kernels within exposure | 1.338 s |
+| Host image delivery within exposure | 0.572 s |
+| Allocation calls within exposure | 0.017 s |
+
+These intervals overlap the exposure wall time. The direct NVENC route
+does not download host pictures. Decode and projection are now both
+large enough to justify measuring overlap. Allocation calls alone
+accounted for under 1% of measured exposure time.
+
 ## GPU shot output and original audio export proof
 
 `render_shot_cuda` exposes the existing CUDA shot renderer through the

@@ -16,7 +16,7 @@ namespace grid {
 struct Pass;
 }
 void expose_cuda(std::span<Job>, grid::Pass, std::shared_ptr<Vec>&, CUcontext, CUstream,
-                 void* output, size_t pitch, const DeviceTarget*);
+                 void* output, size_t pitch, const DeviceTarget*, GpuProfile*);
 void launch_exposure(const Job& first, const Job* jobs, int count, grid::Pass, uint8_t* output,
                      size_t pitch, unsigned* uncovered, CUstream);
 void still_cuda(const Frame&, std::span<const View> fine, const View&, CUcontext, CUstream,

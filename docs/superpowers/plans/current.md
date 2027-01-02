@@ -96,9 +96,11 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] [Profile the 4K exposure kernel](../../improvement-candidates.md#4k-multi-sample-exposure)
      and verify [exact CPU and CUDA reuse](../../validation.md#exact-x4-grid-reuse-and-4k-delivery)
      at 1080p and 4K. Repeat direct GPU delivery against the earlier build.
-   - [ ] Measure multi-sample GPU stages separately from host delivery.
-     Retain exact output as the acceptance gate. Report any pixel-changing
-     experiments separately for owner review before adoption.
+   - [x] [Measure multi-sample GPU stages](../../validation.md#multi-sample-gpu-stage-accounting)
+     separately from host delivery. Count each group and the final image.
+   - [ ] Test overlapping decode and projection with bounded memory. Keep
+     exact output as the acceptance gate. Report pixel-changing experiments
+     separately for owner review before adoption.
    - [ ] Qualify the consumer writer at exact fractional rates with the
      required color metadata and original audio. Compare the same export
      configuration with the pinned fork. Reuse the consumer's audio mix
@@ -278,8 +280,9 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
 
 ## Follow after the current work
 
-Make demuxer ownership noncopyable and use named initializers when changing
-the reader or bindings. Verify the stability of timing and color fields
+`Track` already deletes its copy constructor and copy assignment. Preserve
+that ownership and use named initializers when changing the reader or
+bindings. Verify the stability of timing and color fields
 between `inspect` and `open` on complete and incomplete headers before
 reducing stream probes. Reproduce the proposed half-frame and 360° shutter
 edge case with a synthetic fork comparison. Specify error recovery,

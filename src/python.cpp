@@ -154,8 +154,13 @@ class PythonShot {
                             "exposure_s"_a = timing.exposure_s, "cuda_views"_a = gpu.views,
                             "cuda_allocation_s"_a = gpu.allocation_ms / 1000.,
                             "cuda_optics_s"_a = gpu.optics_ms / 1000.,
+                            "cuda_optics_bytes"_a = gpu.optics_bytes,
+                            "cuda_descriptors_s"_a = gpu.descriptors_ms / 1000.,
+                            "cuda_descriptor_bytes"_a = gpu.descriptor_bytes,
                             "cuda_kernel_s"_a = gpu.kernel_ms / 1000.,
                             "cuda_status_s"_a = gpu.lens_flag_ms / 1000.,
+                            "cuda_status_bytes"_a = gpu.lens_flag_bytes,
+                            "cuda_workspace_peak_bytes"_a = gpu.workspace_peak_bytes,
                             "cuda_output_s"_a = gpu.output_ms / 1000.,
                             "cuda_output_bytes"_a = gpu.output_bytes));
     }

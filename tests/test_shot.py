@@ -85,6 +85,18 @@ def test_shot_combines_selected_source_groups(tmp_path, strips, backend):
     assert pixels.shape == (32, 64, 3) and pixels.dtype == np.uint16
     assert (shot.render(2) != pixels).any()
     np.testing.assert_array_equal(shot.render(1), pixels)
+    timed, stats = shot._render_timed(1)
+    np.testing.assert_array_equal(timed, pixels)
+    if backend == "cuda":
+        assert stats["cuda_views"] == len(ids)
+        assert stats["cuda_kernel_s"] > 0
+        assert stats["cuda_descriptor_bytes"] > 0
+        assert stats["cuda_descriptors_s"] >= 0
+        assert stats["cuda_output_bytes"] == pixels.nbytes
+        assert stats["cuda_workspace_peak_bytes"] >= pixels.nbytes + pixels.size * 4
+        assert stats["cuda_optics_bytes"] == stats["cuda_status_bytes"] == 0
+    else:
+        assert all(value == 0 for name, value in stats.items() if name.startswith("cuda_"))
     request.heading_smoothing_s = 2.
     request.stabilization = "camera_heading"
     with pytest.raises(ValueError, match="1.2 seconds"):

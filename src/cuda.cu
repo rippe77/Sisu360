@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cuda_runtime.h>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -114,6 +115,10 @@ struct Event {
 
 struct Timings {
     Event upload, start, kernel, flag;
+};
+
+struct ExposureTimings {
+    Event optics, descriptors, start, kernel, flag, output;
 };
 
 template <bool Measure = false>
@@ -290,7 +295,7 @@ void still_cuda(const Frame& frame, std::span<const View> fine, const View& view
 
 void expose_cuda(std::span<Job> jobs, grid::Pass pass, std::shared_ptr<Vec>& levels,
                  CUcontext context, CUstream input, void* output, size_t pitch,
-                 const DeviceTarget* target) {
+                 const DeviceTarget* target, GpuProfile* profile) {
     CurrentContext current(context);
     const auto stream = target ? target_stream(context, input, *target) : input;
     const auto& first = jobs.front();
@@ -298,10 +303,17 @@ void expose_cuda(std::span<Job> jobs, grid::Pass pass, std::shared_ptr<Vec>& lev
     const size_t row = size_t(first.width) * 3 * (first.bits / 8);
     const bool download = !target && pass.share != 0;
     check_cuda(cudaGetLastError(), "previous CUDA exposure operation");
+    // Only the explicit host profiling API needs events. All passes share
+    // the accumulator and only the final one downloads an image.
+    std::optional<ExposureTimings> times;
+    if (profile)
+        times.emplace();
+    using Clock = std::chrono::steady_clock;
+    const auto allocation_start = profile ? Clock::now() : Clock::time_point{};
+    const size_t accumulator = size_t(first.width) * first.height * sizeof(Vec);
     if (pass.share == 0 && !levels) {
         Vec* image;
-        check_cuda(cudaMalloc(&image, size_t(first.width) * first.height * sizeof(Vec)),
-                   "allocate exposure accumulator");
+        check_cuda(cudaMalloc(&image, accumulator), "allocate exposure accumulator");
         levels.reset(image, [context](Vec* ptr) {
             if (cuCtxPushCurrent(context) == CUDA_SUCCESS) {
                 cudaFree(ptr);
@@ -321,6 +333,9 @@ void expose_cuda(std::span<Job> jobs, grid::Pass pass, std::shared_ptr<Vec>& lev
     uint8_t* storage;
     check_cuda(cudaMalloc(&storage, bytes), "allocate exposure workspace");
     std::unique_ptr<void, decltype(&cudaFree)> workspace(storage, cudaFree);
+    if (profile)
+        profile->allocation_ms +=
+            std::chrono::duration<double, std::milli>(Clock::now() - allocation_start).count();
     auto* descriptors = reinterpret_cast<Job*>(storage);
     auto* optics = reinterpret_cast<CellOptics*>(storage + jobs.size_bytes());
     unsigned* uncovered = host_optics ? reinterpret_cast<unsigned*>(optics + 1) : nullptr;
@@ -329,22 +344,36 @@ void expose_cuda(std::span<Job> jobs, grid::Pass pass, std::shared_ptr<Vec>& lev
     try {
         if (host_optics) {
             check_cuda(cudaMemsetAsync(uncovered, 0, sizeof(unsigned), stream), "clear lens status");
+            if (times)
+                times->optics.mark(stream);
             check_cuda(cudaMemcpyAsync(optics, host_optics, sizeof(CellOptics), cudaMemcpyHostToDevice,
                                        stream), "upload exposure optics");
             for (auto& job : jobs)
                 job.optics = optics;
         }
+        if (times)
+            times->descriptors.mark(stream);
         check_cuda(cudaMemcpyAsync(descriptors, jobs.data(), jobs.size_bytes(),
                                    cudaMemcpyHostToDevice, stream), "upload exposure views");
+        if (times)
+            times->start.mark(stream);
         launch_exposure(first, descriptors, int(jobs.size()), pass, pixels,
                         target ? target->pitch : row, uncovered, stream);
         check_cuda(cudaGetLastError(), "launch shutter exposure");
-        if (uncovered)
+        if (times)
+            times->kernel.mark(stream);
+        if (uncovered) {
             check_cuda(cudaMemcpyAsync(&missing, uncovered, sizeof(missing), cudaMemcpyDeviceToHost,
                                        stream), "read exposure coverage");
-        if (download)
+            if (times)
+                times->flag.mark(stream);
+        }
+        if (download) {
             check_cuda(cudaMemcpy2DAsync(output, pitch, pixels, row, row, first.height,
                                          cudaMemcpyDeviceToHost, stream), "download exposure");
+            if (times)
+                times->output.mark(stream);
+        }
     } catch (...) {
         // The views, optics, status and caller's target may all be in flight.
         cudaStreamSynchronize(stream);
@@ -353,6 +382,24 @@ void expose_cuda(std::span<Job> jobs, grid::Pass pass, std::shared_ptr<Vec>& lev
     check_cuda(cudaStreamSynchronize(stream), "complete shutter exposure");
     if (missing)
         throw std::invalid_argument("uncovered ray in lens projection");
+    if (profile) {
+        profile->views += jobs.size();
+        profile->workspace_peak_bytes = std::max<uint64_t>(
+            profile->workspace_peak_bytes, bytes + (levels ? accumulator : 0));
+        profile->descriptor_bytes += jobs.size_bytes();
+        profile->descriptors_ms += times->start.since(times->descriptors);
+        profile->kernel_ms += times->kernel.since(times->start);
+        if (host_optics) {
+            profile->optics_bytes += sizeof(CellOptics);
+            profile->optics_ms += times->descriptors.since(times->optics);
+            profile->lens_flag_bytes += sizeof(missing);
+            profile->lens_flag_ms += times->flag.since(times->kernel);
+        }
+        if (download) {
+            profile->output_bytes += row * first.height;
+            profile->output_ms += times->output.since(uncovered ? times->flag : times->kernel);
+        }
+    }
 }
 
 void project_cuda_to_host(const Job& job, CUcontext context, CUstream input, void* dst,
