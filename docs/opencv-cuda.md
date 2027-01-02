@@ -6,6 +6,12 @@ Sisu360 CUDA wheel. Install NumPy and pytest into the chosen Python
 environment. The normal host checks use the regular OpenCV wheel in a
 separate environment.
 
+Use `VideoCapture.read_cuda()` for a moving camera that chooses its view
+per picture. Use `sisu360.render_shot_cuda(shot, index, out=target)`
+for a planned shot with exact source and shutter selection. Both paths
+accept reusable OpenCV targets on the decoding device. Use an ordinary
+CUDA stream and keep caller-owned targets exclusive during rendering.
+
 ## Sources and toolkit
 
 Use the following archives. Verify the SHA-256 digest before extraction.

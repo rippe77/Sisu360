@@ -7,6 +7,7 @@ import pytest
 import sisu360 as s
 
 from test_decode_gpu import make_pair
+from test_shot import key, moving_chart, spec, strips  # noqa: F401
 
 
 pytestmark = pytest.mark.skipif(
@@ -82,3 +83,36 @@ def test_fine_still_opencv_cuda(tmp_path, bits):
         np.testing.assert_array_equal(pixels[:, 1:-1], expected)
         assert np.all(pixels[:, [0, -1]] == 31)
         assert camera.pts == 0 and camera.decoded == 2
+
+
+@pytest.mark.parametrize("bits", [8, 16])
+def test_shot_opencv_cuda_delivers_multiframe_exposure(tmp_path, strips, bits):
+    import cv2 as cv
+
+    path = moving_chart(tmp_path, strips, "tail")
+    request = spec(1, 360)
+    request.width, request.height, request.bits = 96, 54, bits
+    request.source_time_s = [key(0, .04), key(2, .28)]
+    request.stabilization = "world"
+    shot = s.open_shot(path, request, backend="cuda")
+    host = s.open_shot(path, request, backend="cuda")
+    assert len({sample.source_frame for sample in shot.samples(1)}) > 1
+    stream = cv.cuda.Stream()
+    owned = s.render_shot_cuda(shot, 1, stream=stream)
+    np.testing.assert_array_equal(owned.download(), host.render(1))
+
+    storage = cv.cuda.GpuMat(54, 100, owned.type())
+    storage.setTo((31, 31, 31))
+    target = storage.colRange(2, 98)
+    ptr = target.cudaPtr()
+    for index in (2, 0, 1):
+        assert s.render_shot_cuda(shot, index, target, stream=stream) is target
+        assert target.cudaPtr() == ptr
+        pixels = storage.download()
+        np.testing.assert_array_equal(pixels[:, 2:98], host.render(index))
+        assert np.all(pixels[:, [0, 1, 98, 99]] == 31)
+
+    with pytest.raises(ValueError, match="matching size"):
+        s.render_shot_cuda(shot, 0, storage)
+    with pytest.raises(RuntimeError, match="CUDA-enabled Sisu360 backend"):
+        s.render_shot_cuda(s.open_shot(path, request), 0)

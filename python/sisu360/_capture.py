@@ -10,6 +10,42 @@ _VIEW_FIELDS = (
 )
 
 
+def _cuda_opencv(backend):
+    if not hasattr(_sisu360, "_device_row_size") or backend != "cuda":
+        raise RuntimeError("GPU output requires a CUDA-enabled Sisu360 backend")
+    try:
+        import cv2 as cv
+    except ImportError as error:
+        raise RuntimeError("GPU output requires CUDA-enabled OpenCV") from error
+    cuda = getattr(cv, "cuda", None)
+    if cuda is None or cuda.getCudaEnabledDeviceCount() < 1:
+        raise RuntimeError("GPU output requires CUDA-enabled OpenCV and an available GPU")
+    return cv
+
+
+def _cuda_target(view, cv, target, stream):
+    row_size = _sisu360._device_row_size(view)
+    pixel_type = cv.CV_8UC3 if view.bits == 8 else cv.CV_16UC3
+    if not isinstance(target, cv.cuda.GpuMat):
+        raise TypeError("expected a cv2.cuda.GpuMat")
+    if target.size() != (view.width, view.height) or target.type() != pixel_type:
+        raise ValueError("expected a GpuMat with matching size and BGR depth")
+    pitch = target.step
+    return (target.cudaPtr(), pitch, pitch * (view.height - 1) + row_size,
+            cv.cuda.getDevice(), 0 if stream is None else stream.cudaPtr())
+
+
+def render_shot_cuda(shot, index, out=None, *, stream=None):
+    """Draw one shot exposure into a new or caller-owned CUDA OpenCV GpuMat."""
+    cv = _cuda_opencv(shot.info.backend)
+    view = shot.samples(index)[0].view
+    if out is None:
+        pixel_type = cv.CV_8UC3 if view.bits == 8 else cv.CV_16UC3
+        out = cv.cuda.GpuMat(view.height, view.width, pixel_type)
+    shot._render_device_into(index, *_cuda_target(view, cv, out, stream))
+    return out
+
+
 class VideoCapture:
     """Keep one decoded instant available for multiple virtual views.
 
@@ -103,34 +139,12 @@ class VideoCapture:
             else:
                 self._frame.render_into(prepared, out)
         else:
-            cv = self._cuda_opencv()
+            cv = _cuda_opencv(self.info.backend)
             self._render_cuda(prepared, cv, out, stream, fine)
         return True
 
-    def _cuda_opencv(self):
-        if not hasattr(_sisu360, "_device_row_size") or self.info.backend != "cuda":
-            raise RuntimeError("GPU output requires a CUDA-enabled Sisu360 backend")
-        try:
-            import cv2 as cv
-        except ImportError as error:
-            raise RuntimeError("GPU output requires CUDA-enabled OpenCV") from error
-        cuda = getattr(cv, "cuda", None)
-        if cuda is None or cuda.getCudaEnabledDeviceCount() < 1:
-            raise RuntimeError("GPU output requires CUDA-enabled OpenCV and an available GPU")
-        return cv
-
     def _render_cuda(self, view, cv, target, stream, fine):
-        row_size = _sisu360._device_row_size(view)
-        pixel_type = cv.CV_8UC3 if view.bits == 8 else cv.CV_16UC3
-        if not isinstance(target, cv.cuda.GpuMat):
-            raise TypeError("expected a NumPy array or cv2.cuda.GpuMat")
-        if target.size() != (view.width, view.height) or target.type() != pixel_type:
-            raise ValueError("expected a GpuMat with matching size and BGR depth")
-        pitch = target.step
-        self._frame._render_device_into(
-            view, target.cudaPtr(), pitch, pitch * (view.height - 1) + row_size,
-            cv.cuda.getDevice(), 0 if stream is None else stream.cudaPtr(), fine,
-        )
+        self._frame._render_device_into(view, *_cuda_target(view, cv, target, stream), fine)
 
     def render_views(self, views, *, fine=False):
         """Render one picture repeatedly. Select fine=True for reference stills."""
@@ -153,7 +167,7 @@ class VideoCapture:
 
     def read_cuda(self, *, stream=None, fine=False):
         """Advance and return an owning GPU image using CUDA-enabled OpenCV."""
-        cv = self._cuda_opencv()
+        cv = _cuda_opencv(self.info.backend)
         if not self.grab():
             return False, None
         view = self._view

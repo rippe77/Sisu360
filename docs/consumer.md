@@ -113,3 +113,20 @@ motion clock. All 116 adapter tests passed with the installed wheel on
 each platform. Windows also passed the full suite with Sisu360 imports
 disabled (748 passed, five optional skips), and the offline CLI rehearsal
 passed with the default configuration.
+
+### Opt-in X4 film review sheets
+
+[SisuCutAI revision 32602a6](https://github.com/rippe77/sisucutai/commit/32602a6b83b6e19d0cefd527f34f76727c74eb06)
+lets the host prepare a film review sheet from an approved bare X4 LRV
+using `sisu360_bare_x4_preview`. Select one-speed World stereographic
+shots. The adapter opens an exact native shot, uses the film's existing
+camera keys and delivers the selected BGR8 images to the sheet in memory.
+The report records the shots using Sisu360. Clearing the setting returns
+the shots to the legacy renderer.
+
+The normal film preview command produced a review sheet without an
+intermediate video on Windows at 30000/1001 fps and WSL2 Linux at 24/1
+fps. The Windows rollback produced a review sheet and an ordinary legacy
+clip. The five pre-encoder views on each of the two X4 pairs matched the
+fork bit for bit at the preview size, including a smooth turn across
+the ±180° yaw boundary. These tests cover the review-sheet path.

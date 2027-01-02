@@ -86,7 +86,7 @@ cmake --install build/cuda-release
 CMAKE_ARGS="-DSISU360_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=native" python -m pip install .
 ```
 
-Keep the same CUDA Toolkit on PATH when configuring a new consumer. If multiple SDKs are installed, set `CUDAToolkit_ROOT` to the chosen toolkit directory. For the independent C++ consumer use the CPU commands with `build/cuda-app` and `build/cuda-release` in place of `build/app` and `build/release`. Select `backend="cuda"` explicitly. The other backends retain their original semantics. The new path keeps decoded NV12/P010 surfaces on CUDA device 0, with at most eight live frame instants per source. Release a frame and retry if that limit is reached. Host calls return BGR with one output-sized download per view. Python fills a NumPy-owned array directly. Host-bound CUDA renders use stream-ordered allocation where available. See [retained-frame and sequential measurements](docs/validation.md#retained-frame-projection-and-allocation). Calibrated dual-lens views also read back a four-byte coverage flag, including on device output. A view fails if neither lens covers a ray. Discard caller-owned output after an error because it can be partially written. For caller-owned GPU storage, include `<sisu360/cuda.hpp>` and call `sisu360::render_device(frame, view, {ptr, pitch, capacity, 0, stream})`. Use a device 0 primary-context allocation from `cudaMalloc` or `cudaMallocPitch`. Pitch and remaining capacity are bytes. The function waits for completion. Pass the caller's CUDA stream or `nullptr`. Graph capture and CUDA OpenCV wrappers remain unverified.
+Keep the same CUDA Toolkit on PATH when configuring a new consumer. If multiple SDKs are installed, set `CUDAToolkit_ROOT` to the chosen toolkit directory. For the independent C++ consumer use the CPU commands with `build/cuda-app` and `build/cuda-release` in place of `build/app` and `build/release`. Select `backend="cuda"` explicitly. The other backends retain their original semantics. The new path keeps decoded NV12/P010 surfaces on CUDA device 0, with at most eight live frame instants per source. Release a frame and retry if that limit is reached. Host calls return BGR with one output-sized download per view. Python fills a NumPy-owned array directly. Host-bound CUDA renders use stream-ordered allocation where available. See [retained-frame and sequential measurements](docs/validation.md#retained-frame-projection-and-allocation). Calibrated dual-lens views also read back a four-byte coverage flag, including on device output. A view fails if neither lens covers a ray. Discard caller-owned output after an error because it can be partially written. For caller-owned GPU storage, include `<sisu360/cuda.hpp>` and call `sisu360::render_device(frame, view, {ptr, pitch, capacity, 0, stream})`. Use a device 0 primary-context allocation from `cudaMalloc` or `cudaMallocPitch`. Pitch and remaining capacity are bytes. The function waits for completion. Pass the caller's CUDA stream or `nullptr`. Use an ordinary CUDA stream. Pitched OpenCV CUDA targets are described in the Python section below.
 
 For Python GPU tests set `SISU360_TEST_CUDA=1` in the environment. With a working NVENC encoder also set `SISU360_TEST_NVENC=1`. Run `python -m pytest -q tests` with the installed CUDA package. Synthetic H.264 fixtures use libx264 if available, then libopenh264. Set the environment variable `SISU360_TEST_ENCODER` to override the fixture encoder. CTest uses the separate CMake cache entry of the same name.
 
@@ -184,6 +184,14 @@ Calls complete the write before returning. Finish any consumer work on
 a target before reusing it, or use the same stream for both operations.
 The [optional OpenCV NVENC build](docs/opencv-cuda.md#optional-nvenc-video-only-check)
 can encode these device targets to a video-only H.264 stream.
+
+For an exact `Shot` opened on the CUDA backend, call
+`sisu360.render_shot_cuda(shot, output_index)` to return an owning GPU
+image. Pass `out=target` and an optional OpenCV CUDA `stream` to reuse a
+matching `GpuMat`. The output is packed BGR at the shot's size and 8-bit
+or 16-bit depth, with the same source selection and ordered shutter
+samples as `shot.render()`. The function waits for the device write to
+complete before returning.
 
 For a batch of selected X4 stills, open a fresh capture with
 `seam="reframe", seam_history="selected"`. Each acquisition contributes

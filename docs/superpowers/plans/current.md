@@ -34,7 +34,11 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      on Windows and WSL2 Linux CUDA with one bare X4 pair at each verified
      rate. Check stable batches and cached reruns. Verify rollback to
      legacy observations on Windows.
-   - [ ] Connect a moving consumer preview to the in-process capture interface.
+   - [x] Connect the [consumer's film review sheet](../../consumer.md#opt-in-x4-film-review-sheets)
+     to the in-process shot renderer. Compare the selected views and
+     verify normal preview and rollback.
+   - [ ] Measure sustained interactive preview and frame-time tails on
+     the supported input configurations and delivery sizes.
 2. [x] **Build and verify optional CUDA OpenCV.** Build OpenCV 5.1 with
    Python bindings and the CUDA modules on Windows and Linux in isolated
    development environments. Verify four views from one decoded X4 instant
@@ -61,6 +65,9 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] [Verify fractional muxing](../../validation.md#fractional-rate-nvenc-muxing)
      with OpenCV-encoded BT.709 NV12, exact packet cadence and lossless
      synthetic audio on Windows and WSL2.
+   - [x] Deliver exact shot exposures to reusable CUDA OpenCV targets from
+     Python. Verify color depth, pitched storage, shutter order and
+     out-of-order access on Windows and WSL2.
    - [ ] Qualify the consumer writer at exact fractional rates with the
      required color metadata and original audio. Compare the same export
      configuration with the pinned fork.

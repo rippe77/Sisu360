@@ -128,6 +128,17 @@ class PythonShot {
         });
     }
 
+#ifdef SISU360_CUDA
+    void render_device_into(int index, std::uintptr_t address, size_t pitch, size_t bytes,
+                            int device, std::uintptr_t stream) {
+        const DeviceTarget target{reinterpret_cast<void*>(address), pitch, bytes, device,
+                                  reinterpret_cast<void*>(stream)};
+        // Keep the Python owner's buffer exclusive through completion.
+        std::lock_guard lock(mutex);
+        render_shot_device(shot, index, target);
+    }
+#endif
+
     py::tuple render_timed(int index) {
         const auto plan = samples(index);
         detail::ShotAccess::StageTimes timing;
@@ -262,6 +273,9 @@ PYBIND11_MODULE(_sisu360,m) {
         .def("samples", &PythonShot::samples, "output_index"_a)
         .def("render", &PythonShot::render, "output_index"_a)
         .def("render_into", &PythonShot::render_into, "output_index"_a, "out"_a.noconvert())
+#ifdef SISU360_CUDA
+        .def("_render_device_into", &PythonShot::render_device_into)
+#endif
         .def("_verify", &PythonShot::verify, "output_index"_a, "source_digests"_a)
         .def("_decoder_counts", &PythonShot::decoder_counts)
         .def("_render_timed", &PythonShot::render_timed, "output_index"_a);

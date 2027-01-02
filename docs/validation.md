@@ -2423,3 +2423,35 @@ these codes within the two-code synthetic tolerance on the same GPU.
 A separate Windows 3840 × 2160 check matched the 1080p result for red,
 green, blue, white and black patches. Recheck new output sizes and
 drivers before assigning a matrix to the encoder's BGR output.
+
+## GPU shot output and original audio export proof
+
+`render_shot_cuda` exposes the existing CUDA shot renderer through the
+installed Python package. Windows passed 23 CUDA, CUDA OpenCV and NVENC
+tests. WSL2 Linux passed 18 CUDA and CUDA OpenCV tests with one optional
+skip. The reusable-target checks reproduce the host shot's BGR8 and
+BGR16 pixels across several source pictures per shutter. They check
+out-of-order rendering and sentinel pixels outside a pitched ROI.
+The installed Windows CPU wheel passed 12 tests with four GPU skips.
+
+On Windows, time seven alternating pairs of 100 renders of the same
+retained X4 picture at 3840 × 2160. Reuse an allocated target on both
+routes and check identical BGR8 output outside the timed interval.
+The medians were 30.02 ms to a NumPy buffer and 28.41 ms to a GpuMat,
+a paired median of 1.06×. Aggregate CPU usage was 19% and GPU use
+peaked at 99%. This compares only retained-picture drawing and delivery.
+A separate eight-draw Nsight Systems trace after preroll found eight
+24,883,200-byte image downloads on the host route and zero on the
+device route. Both routes recorded one 3,840-byte upload and one
+four-byte coverage result per draw.
+
+A separate Windows proof rendered ten 1920 × 1080 pictures at 30000/1001
+fps from one approved bare X4 original, with a 180° virtual shutter and
+moving camera keys. Sisu360 wrote GPU targets directly for OpenCV
+NVENC. The FFmpeg test tool assigned exact H.264 packet times, signaled
+BT.709 and muxed 16,016 decoded 48 kHz audio samples per channel from
+the selected stereo interval. The output retained all packets at the
+specified times and preserved the original decoded samples through
+ALAC. Its mean absolute BGR error against the uncompressed output was
+2.22 codes. An application-owned writer and equivalent full-cut
+comparison remain open.
