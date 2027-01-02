@@ -3835,3 +3835,68 @@ clock was about 14% lower than in the replay process. Both the video
 clock and the image sequence changed between controls. These readings
 support encoder saturation during delivery. They cannot isolate the
 effects of clocks, input complexity or conversion work.
+
+## One or two shutter samples in the same 4K move
+
+Using the installed Windows release build with bounded exposure storage, vary
+both shutter keys together on the [moving turn](#sustained-4k-x4-export).
+Each case renders 120 pictures to BGR8 NumPy arrays. Exclude the first
+ten from timing. At 0° each picture needs one view. At 180° the 118
+interior pictures each need two. The same 260 decoded lens pictures,
+two seeks and 120 seam updates serve either request. No encoder runs.
+
+```sh
+python examples/profile_export.py --route cuda --route prefetch --frames 120 --warmup 10 --shutter 0 --repeat 4 --host-load
+python examples/profile_export.py --route cuda --route prefetch --frames 120 --warmup 10 --shutter 180 --repeat 4 --host-load
+```
+
+| Shutter | NVDEC schedule | CUDA kernels ms | Output copy ms | Exposure ms | Call ms |
+|---|---|---:|---:|---:|---:|
+| 0° | Sequential | 5.30 | 4.71 | 11.46 | 21.40 |
+| 0° | One ahead | 5.38 | 4.76 | 11.85 | 15.11 |
+| 180° | Sequential | 10.73 | 5.58 | 16.49 | 26.89 |
+| 180° | One ahead | 11.13 | 5.85 | 17.39 | 20.93 |
+
+These are medians of four per-run means. System CPU varied from
+16.0% to 30.4%. Kernel and copy times are parts of the exposure.
+Concurrent decode and seam work can overlap it. Doubling the views
+roughly doubled the kernel time, while the prefetched call took
+38.5% longer. The 0° case still allocated a fresh projection buffer
+for every picture in this build.
+
+A separate three-pair test at 180° compared reuse of the seam grid
+alone to reuse of both the grid and the multi-sample workspace. Each
+case used 75 outputs with the first ten excluded. The median time in
+the BGR8 call went from 29.12 to 25.78 ms sequentially and from 22.44
+to 20.80 ms with prefetch. The corresponding BGR16 changes were
+35.37 to 31.74 ms and 29.60 to 25.28 ms. System CPU was 15.0–26.5%.
+These are host delivery times. For bitwise regression use the complete
+[RGB48 check](../tests/reference/reframe360-9695556.md#rgb48-before-compression)
+outside the stage timers.
+
+## Reusing 4K verification
+
+The Windows CUDA check compared the first 120 outputs of the fixed
+1,350-picture turn to the fork's cached RGB48LE hashes. Three
+rounds rotated the methods with prefetch enabled. This times drawing,
+channel order and SHA-256 together. Export benchmarks exclude this work.
+
+| Check | Median ms per picture | Range | System CPU range |
+|---|---:|---:|---:|
+| Serial | 102.35 | 94.72–108.32 | 17.8–21.0% |
+| NumPy check during the next draw | 59.22 | 47.82–60.56 | 18.7–23.7% |
+| OpenCV check during the next draw | 41.11 | 34.43–43.38 | 24.5–29.1% |
+
+All three methods saw the same bytes. Independently of these timings,
+the [RGB48 checker](../tests/reference/reframe360-9695556.md#rgb48-before-compression)
+matched all 1,350 cached pictures with ordinary CUDA and NumPy and
+again with CUDA prefetch and OpenCV. Both modes use a single comparison
+worker and one reusable RGB array. At most one comparison is pending.
+
+Two 90-frame isolation runs used the same private
+[MP4 verification cache](../tests/reference/reframe360-9695556.md#verified-mp4-cache).
+The two distinct files produced two 6,188-byte manifests, each with a
+check value and 90 frame hashes. The second run reused both entries.
+Synthetic tests change an active bit in the first, interior and final
+raw pictures, mutate an MP4 byte, replace the tools and damage a
+manifest. None can produce a false match in the tests.

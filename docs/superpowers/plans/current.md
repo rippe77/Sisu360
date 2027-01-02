@@ -333,11 +333,13 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] [Measure NVDEC plane copies and video clocks](../../validation.md#nvdec-plane-copies-and-video-clocks).
      Compare the private direct-surface experiment with copied decoder
      output. Keep ordinary FFmpeg ownership on both production routes.
-   - [ ] Compare single- and multi-sample exposure costs on matched
-     camera moves. Repeat the matched timings for four analysis views,
-     fine stills and longer preview and export runs. Measure the now larger
-     share of decode, output staging and encode time before choosing the
-     next optimization.
+   - [x] [Compare 0° and 180° shutters on the same camera move](../../validation.md#one-or-two-shutter-samples-in-the-same-4k-move)
+     and separate kernel time, host copy and usable frame latency.
+   - [x] [Overlap exact RGB48 checks and reuse verification of unchanged MP4s](../../validation.md#reusing-4k-verification)
+     during local iterations. Keep the serial path and independent qualification.
+   - [ ] Repeat matched timings for four analysis views, fine stills and
+     longer previews and exports. Measure host output reuse, scheduling
+     and kernel layout before choosing the next optimization.
 4. [ ] **Fix isolated correctness issues with regressions.** Preserve a
    second lens failure even when the first reaches EOF. Keep exact PTS
    and the documented recovery contract. Make automatic decoder selection

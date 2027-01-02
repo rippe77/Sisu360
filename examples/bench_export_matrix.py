@@ -5,6 +5,7 @@ from fractions import Fraction
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -19,6 +20,7 @@ from compare_fork import (Mismatch, check_export, decoded_hashes, ffmpeg, probe_
                           require)
 from compare_shot import shot_settings
 from host_load import measure
+from shot_cache import identity, save_reference
 
 
 RATE = Fraction(30000, 1001)
@@ -105,13 +107,36 @@ def movie_digest(movie):
     return checksum.digest()
 
 
-def verify_once(args, env, movie, checked):
-    # Reuse an independent decode only for a byte-for-byte identical MP4 in
-    # this invocation, with the same requested picture count and FFmpeg.
+def verify_once(args, env, movie, checked, cache=None):
+    """Reuse a full verification only for a byte-identical MP4 on the same contract."""
     digest = movie_digest(movie)
-    if digest not in checked:
+    if digest in checked:
+        return checked[digest]
+    if cache is None:
         checked[digest] = verify(args, env, movie)
-    return checked[digest]
+        return checked[digest]
+
+    # Bump the contract when changing the stream, timestamp or hash checks.
+    contract = ["export-yuv-v1", args.width, args.height, args.frames, str(RATE),
+                identity(env["FFMPEG"]), identity(env["FFPROBE"])]
+    key = hashlib.sha256(digest + json.dumps(contract).encode()).digest()
+    entry = cache / (key.hex() + ".sisu360-export")
+    if entry.exists():
+        manifest = entry / "frames.json"
+        require(manifest.stat().st_size <= 100 * (args.frames + 1), "oversized export cache")
+        rows = json.loads(manifest.read_bytes())
+        require(isinstance(rows, list) and len(rows) == args.frames + 1
+                and all(isinstance(s, str) and re.fullmatch("[0-9a-f]{64}", s) for s in rows),
+                "invalid export cache")
+        hashes = [value.encode("ascii") for value in rows[1:]]
+        require(rows[0] == hashlib.sha256(key + b"".join(hashes)).hexdigest(),
+                "export cache checksum mismatch")
+    else:
+        hashes = verify(args, env, movie)
+        seal = hashlib.sha256(key + b"".join(hashes)).hexdigest()
+        save_reference(entry, [seal] + [value.decode("ascii") for value in hashes], None, False)
+    checked[digest] = hashes
+    return hashes
 
 
 def inputs(args):
@@ -163,7 +188,7 @@ def benchmark(opts):
                 else:
                     job = (sisu, case, args, env, original, spec, movie)
                 result = measure(*job) if opts.host_load else job[0](*job[1:])
-                hashes = verify_once(args, env, movie, checked)
+                hashes = verify_once(args, env, movie, checked, getattr(opts, "verification_cache", None))
                 if retained is not None and iteration == 0:
                     shutil.copyfile(movie, retained / f"{case}.mp4")
                 group = GROUPS[case]
@@ -187,6 +212,7 @@ def main():
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--host-load", action="store_true")
     parser.add_argument("--work", type=Path, help="existing local directory for temporary exports")
+    parser.add_argument("--verification-cache", type=Path, help="private verified MP4 checksum directory")
     parser.add_argument("--keep-first", type=Path,
                         help="new private directory to retain first-pass movies for quality checks")
     opts = parser.parse_args()

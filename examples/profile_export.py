@@ -73,6 +73,11 @@ def draw_only(args, env, original):
 
 def run(opts):
     args = settings(opts.frames)
+    shutter = getattr(opts, "shutter", None)
+    if shutter is not None:
+        require(not (opts.writer or opts.isolate), "writer controls use a fixed shutter")
+        require(0 <= shutter <= 360, "shutter must be in [0, 360]")
+        args.shutter = args.end_shutter = shutter
     require(opts.repeat > 0, "positive repeat count required")
     if opts.writer:
         require(args.frames <= 36, "writer control accepts at most 36 pictures")
@@ -104,7 +109,7 @@ def run(opts):
                     # after its 30 unique frames so only its prefix matches prefetch.
                     group = "matched" if opts.writer else route
                     cache = checked.setdefault(group, {})
-                    hashes = verify_once(args, env, movie, cache)
+                    hashes = verify_once(args, env, movie, cache, getattr(opts, "verification_cache", None))
                     require(len(cache) == 1, "writer controls produced different MP4 bytes")
                     if opts.writer:
                         row.update(identical_mp4=True)
@@ -116,7 +121,8 @@ def run(opts):
                             row.update(replayed_pictures=REPLAY_PICTURES)
                     row.update(bytes=movie.stat().st_size)
                     movie.unlink()
-                print(json.dumps(dict(route=route, frames=args.frames, run=iteration + 1, **row),
+                print(json.dumps(dict(route=route, frames=args.frames, shutter=args.shutter,
+                                      run=iteration + 1, **row),
                                  allow_nan=False), flush=True)
 
 
@@ -128,10 +134,12 @@ def main():
     mode.add_argument("--isolate", action="store_true",
                       help="compare prefetch with no writer and a writer cycling 30 prepared pictures")
     parser.add_argument("--frames", type=int, default=36)
+    parser.add_argument("--shutter", type=float, help="constant shutter in degrees for host draws")
     parser.add_argument("--warmup", type=int, help="exclude the first N draws from the stage distribution")
     parser.add_argument("--bits", type=int, choices=(8, 16))
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--host-load", action="store_true")
+    parser.add_argument("--verification-cache", type=Path, help="private verified MP4 checksum directory")
     parser.add_argument("--work", type=Path)
     opts = parser.parse_args()
     if (opts.writer or opts.isolate) and (opts.warmup is not None or opts.bits is not None):

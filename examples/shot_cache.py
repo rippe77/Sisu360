@@ -18,13 +18,14 @@ def cache_options(parser):
                         help="also retain raw diagnostic traces on cache creation if space allows")
 
 
-def cache_path(root, payload, source, diagnostic, ffmpeg, settings):
+def identity(path):
     # Avoid reading gigabytes per case. The approved recordings are read-only.
-    def identity(path):
-        path = Path(path).resolve(strict=True)
-        stat = path.stat()
-        return str(path), stat.st_size, stat.st_mtime_ns, stat.st_dev, stat.st_ino
+    path = Path(path).resolve(strict=True)
+    stat = path.stat()
+    return str(path), stat.st_size, stat.st_mtime_ns, stat.st_dev, stat.st_ino
 
+
+def cache_path(root, payload, source, diagnostic, ffmpeg, settings):
     binary = shutil.which(diagnostic)
     require(binary, "cannot find diagnostic")
     key = [1, payload, settings, identity(payload["recording"]), identity(source),

@@ -1,12 +1,15 @@
 """Check RGB48 before H.264 conversion on the moving 4K X4 export benchmark."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 import hashlib
 import json
 from pathlib import Path
 import re
 import subprocess
 from tempfile import TemporaryDirectory
+from time import perf_counter
 
 import numpy as np
 import sisu360 as s
@@ -14,6 +17,7 @@ import sisu360 as s
 from bench_export_matrix import FRAMES, RATE, inputs, reference, settings
 from compare_fork import Mismatch, require
 from compare_shot import shot_settings
+from host_load import measure
 from shot_cache import cache_path, save_reference
 
 
@@ -64,6 +68,52 @@ def control(opts, args, env, original, payload):
     return rows, False
 
 
+def compare_frames(shot, args, hashes, mode):
+    """Compare complete RGB48LE frames, with at most one pending checksum."""
+    require(len(hashes) == args.frames and args.frames > 0, "unexpected reference hash count")
+    if mode == "opencv":
+        try:
+            import cv2 as cv
+        except ImportError:
+            raise Mismatch("OpenCV is required for --hash-mode opencv") from None
+    shape = (args.height, args.width, 3)
+    target = np.empty(shape, dtype="<u2") if mode != "serial" else None
+    changed = []
+
+    def matches(bgr, expected):
+        if mode == "serial":
+            rgb = np.ascontiguousarray(bgr[..., ::-1], dtype="<u2")
+        else:
+            rgb = target
+            if mode == "opencv":
+                rgb = cv.cvtColor(bgr, cv.COLOR_BGR2RGB, dst=target)
+            else:
+                for i in range(3):
+                    rgb[..., i] = bgr[..., 2 - i]
+        return hashlib.sha256(rgb).hexdigest() == expected
+
+    start = perf_counter()
+    # render() returns a new NumPy-owned array. Finish comparing picture
+    # i-1 before submitting i, so a slow hash cannot queue an entire shot.
+    pool = ThreadPoolExecutor(max_workers=1) if mode != "serial" else nullcontext()
+    with pool as worker:
+        pending = None
+        for i, expected in enumerate(hashes):
+            bgr = shot.render(i)
+            require(bgr.shape == shape and bgr.dtype == np.uint16, "invalid BGR16 output")
+            if worker is None:
+                if not matches(bgr, expected):
+                    changed.append(i)
+                continue
+            if pending is not None and not pending.result():
+                changed.append(i - 1)
+            pending = worker.submit(matches, bgr, expected)
+        if pending is not None and not pending.result():
+            changed.append(args.frames - 1)
+    return dict(different_rgb48_frames=len(changed), first_difference=changed[0] if changed else None,
+                hash_mode=mode, compare_s=perf_counter() - start)
+
+
 def compare(opts):
     args = settings(opts.frames)
     env, original = inputs(args)
@@ -73,18 +123,11 @@ def compare(opts):
     for route in opts.route or ("cpu", "upload", "cuda", "prefetch"):
         shot = s.open_shot(original, spec, backend="cpu" if route == "cpu" else "cuda",
                            lens="bare", software_decode=route == "upload", prefetch=route == "prefetch")
-        changed = []
-        for i, expected in enumerate(hashes):
-            bgr = shot.render(i)
-            require(bgr.shape == (args.height, args.width, 3) and bgr.dtype == np.uint16,
-                    "invalid BGR16 output")
-            rgb = np.ascontiguousarray(bgr[..., ::-1], dtype="<u2")
-            if hashlib.sha256(rgb).hexdigest() != expected:
-                changed.append(i)
-        failed |= bool(changed)
+        arguments = (shot, args, hashes, opts.hash_mode)
+        result = measure(compare_frames, *arguments) if opts.host_load else compare_frames(*arguments)
+        failed |= result["different_rgb48_frames"] > 0
         print(json.dumps(dict(reference=opts.reference, route=route, cached=cached,
-                              frames=args.frames, different_rgb48_frames=len(changed),
-                              first_difference=changed[0] if changed else None)), flush=True)
+                              frames=args.frames, **result)), flush=True)
         del shot
     require(not failed, "RGB48 differs before encoding")
 
@@ -97,6 +140,9 @@ def main():
     parser.add_argument("--reference-cache", type=Path, help="private directory of RGB48 checksums")
     parser.add_argument("--work", type=Path, help="existing local directory for temporary exports")
     parser.add_argument("--frames", type=int, default=FRAMES)
+    parser.add_argument("--hash-mode", choices=("serial", "overlap", "opencv"), default="overlap",
+                        help="compare serially or overlap one NumPy or OpenCV channel swap and SHA-256")
+    parser.add_argument("--host-load", action="store_true")
     try:
         compare(parser.parse_args())
     except Mismatch as error:

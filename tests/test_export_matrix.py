@@ -223,3 +223,83 @@ def test_isolated_export_checks_only_matching_inputs(matrix, tmp_path, monkeypat
     opts.frames = 30
     with pytest.raises(profile.Mismatch, match="more than 30"):
         profile.run(opts)
+
+
+def test_persistent_verification_binds_all_media_bytes_settings_and_tools(matrix, tmp_path, monkeypatch):
+    movie = tmp_path / "trial.mp4"
+    binary = tmp_path / "ffmpeg"
+    probe = tmp_path / "ffprobe"
+    movie.write_bytes(b"first")
+    binary.write_bytes(b"codec")
+    probe.write_bytes(b"probe")
+    env = {"FFMPEG": binary, "FFPROBE": probe}
+    args = matrix.settings(2)
+    root = tmp_path / "private"
+    checked = []
+    hashes = [b"a" * 64, b"b" * 64]
+
+    def verify(*a):
+        checked.append(1)
+        return hashes
+
+    def run():
+        return matrix.verify_once(args, env, movie, {}, root)
+
+    monkeypatch.setattr(matrix, "verify", verify)
+    assert run() == run() == hashes and len(checked) == 1
+    movie.rename(tmp_path / "old.mp4")
+    movie.write_bytes(b"first")
+    assert run() == hashes and len(checked) == 1
+    movie.write_bytes(b"f1rst")
+    assert run() == hashes and len(checked) == 2
+    args.width = 1920
+    assert run() == hashes and len(checked) == 3
+    binary.write_bytes(b"codec updated")
+    assert run() == hashes and len(checked) == 4
+    probe.write_bytes(b"probe updated")
+    assert run() == hashes and len(checked) == 5
+    for manifest in root.glob("*/frames.json"):
+        assert str(movie).encode() not in manifest.read_bytes()
+        manifest.write_bytes(manifest.read_bytes().replace(b"a" * 64, b"0" * 64))
+    with pytest.raises(matrix.Mismatch, match="cache"):
+        run()
+    assert len(checked) == 5
+
+
+def test_failed_export_verification_does_not_create_cache(matrix, tmp_path, monkeypatch):
+    movie = tmp_path / "trial.mp4"
+    movie.write_bytes(b"uncertain")
+    env = dict(FFMPEG=sys.executable, FFPROBE=sys.executable)
+    root = tmp_path / "private"
+
+    def failure(*a):
+        raise matrix.Mismatch("failed probe")
+
+    monkeypatch.setattr(matrix, "verify", failure)
+    with pytest.raises(matrix.Mismatch, match="failed probe"):
+        matrix.verify_once(matrix.settings(2), env, movie, {}, root)
+    assert not root.exists()
+
+
+def test_profile_sets_both_shutter_keys_without_changing_the_move(matrix, monkeypatch, capsys, tmp_path):
+    import profile_export as profile
+
+    opts = SimpleNamespace(frames=120, bits=8, repeat=1, warmup=10, shutter=0,
+                           isolate=False, writer=False, route=["cuda"], host_load=False, work=tmp_path)
+    monkeypatch.setattr(profile, "inputs", lambda _: ({}, "test.insv"))
+
+    def stage(route, args, source, spec, warmup):
+        assert [k.value for k in spec.virtual_shutter_angle_deg] == [0, 0]
+        assert [k.value for k in spec.yaw_deg] == [68, 68 + 360 * 119 / 1350]
+        return {}
+
+    monkeypatch.setattr(profile, "stages", stage)
+    profile.run(opts)
+    assert json.loads(capsys.readouterr().out)["shutter"] == 0
+    opts.shutter = float("nan")
+    with pytest.raises(matrix.Mismatch, match="shutter"):
+        profile.run(opts)
+    opts.isolate = True
+    opts.shutter = 0
+    with pytest.raises(matrix.Mismatch, match="fixed shutter"):
+        profile.run(opts)
