@@ -41,8 +41,11 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      from the two X4 proxy rates on Windows. Fix the
      [RGB48 discrepancy](../../improvement-candidates.md#rgb48-rounding-in-a-longer-x4-preview)
      at 24 fps and repeat strict two-depth timing at both rates.
-   - [ ] Measure sustained interactive preview and frame-time tails on
-     the supported input configurations and delivery sizes.
+   - [x] Measure [steady preview latency](../../validation.md#steady-preview-latency-after-grid-reuse)
+     at both X4 LRV rates and two host sizes with Windows CPU and CUDA.
+   - [ ] Extend the sustained preview checks to original X4 and MAX,
+     Linux and the consumer's display loop. Report load and time to
+     first image separately from steady delivery.
 2. [x] **Build and verify optional CUDA OpenCV.** Build OpenCV 5.1 with
    Python bindings and the CUDA modules on Windows and Linux in isolated
    development environments. Verify four views from one decoded X4 instant

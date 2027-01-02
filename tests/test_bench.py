@@ -16,6 +16,19 @@ from sphere import sphere
 BENCH = Path(__file__).resolve().parents[1] / "examples" / "bench.py"
 
 
+def test_preview_latency_excludes_first_seek(monkeypatch):
+    pytest.importorskip("cv2")
+    monkeypatch.syspath_prepend(str(BENCH.parent))
+    from bench_live_preview import steady_latency
+
+    sample = steady_latency([1., .01, .02, .03, .04, .05], .04)
+    assert sample["frames"] == 5 and sample["over_interval"] == 1
+    assert sample["p50_s"] == .03 and sample["max_s"] == .05
+    assert sample["p95_s"] == pytest.approx(.048)
+    assert sample["p99_s"] == pytest.approx(.0496)
+    assert steady_latency([1., .01], .04)["p99_s"] == .01
+
+
 @pytest.fixture
 def command(tmp_path):
     clip = tmp_path / "private-name.y4m"

@@ -48,6 +48,15 @@ def reference(args, env, payload, source, output, *, diagnostic=False):
     return dict(first_s=first, total_s=perf_counter() - start)
 
 
+def steady_latency(latencies, interval):
+    # Opening and the first seek have a separate time-to-first-image metric.
+    frames = latencies[1:]
+    p50, p95, p99 = np.percentile(frames, [50, 95, 99])
+    return dict(p50_s=float(p50), p95_s=float(p95), p99_s=float(p99), max_s=max(frames),
+                frame_interval_s=interval, frames=len(frames),
+                over_interval=sum(t > interval for t in frames))
+
+
 def capture(args, original, options, start_pts, step, *, trace=None):
     start = perf_counter()
     view = s.View(args.width, args.height, pitch=args.pitch, fov=args.fov,
@@ -55,7 +64,7 @@ def capture(args, original, options, start_pts, step, *, trace=None):
                   interpolation="reframe")
     latencies = []
     differing_rgb48 = 0
-    with s.VideoCapture(original, backend="cuda", view=view, **options) as camera:
+    with s.VideoCapture(original, backend=args.backend, view=view, **options) as camera:
         for index in range(args.frames):
             before = perf_counter()
             pts = start_pts + step * index
@@ -86,12 +95,17 @@ def capture(args, original, options, start_pts, step, *, trace=None):
         decoded = camera.decoded
     if trace is None:
         return dict(first_s=first, total_s=perf_counter() - start,
-                    p95_frame_s=float(np.percentile(latencies, 95)), decoded_tracks=decoded)
+                    p95_frame_s=float(np.percentile(latencies, 95)), decoded_tracks=decoded,
+                    steady=steady_latency(latencies, args.interval))
     return differing_rgb48
 
 
 def benchmark(args):
     require(2 <= args.frames <= 120 and args.start >= 0 and args.repeat > 0, "invalid preview range")
+    require(all(16 <= n <= 960 and n % 2 == 0 for n in (args.width, args.height)),
+            "preview dimensions must be even and between 16 and 960")
+    require(args.frames * args.width * args.height * 6 <= 512 * 1024**2,
+            "diagnostic budget exceeded")
     original = Path(os.environ["SISU360_ORIGINAL"]).resolve(strict=True)
     proxy = Path(os.environ["SISU360_PROXY"]).resolve(strict=True)
     require(not original.samefile(proxy), "expected a matching distinct LRV")
@@ -99,6 +113,7 @@ def benchmark(args):
     info = s.inspect(original, **options)
     step = info.motion_step_pts
     require(step > 0 and args.start + args.frames <= info.motion_frames, "missing source coverage")
+    args.interval = info.num * step / info.den
     pts = info.start_pts + args.start * step
     args.end_yaw = args.yaw + 2 * (args.frames - 1)
     options.update(seam_reset_pts=pts, reframe_divisor=s.reframe_divisor(
@@ -120,7 +135,8 @@ def benchmark(args):
         with TemporaryDirectory() as work:
             jobs = (("reference", reference, (args, env, document, proxy, Path(work) / "preview.mp4")),
                     ("capture", capture, (args, original, options, pts, step)))
-            row = dict(pair=index + 1, exact_frames=args.frames, differing_rgb48_pixels=differing_rgb48,
+            row = dict(pair=index + 1, backend=args.backend, width=args.width, height=args.height,
+                       exact_frames=args.frames, differing_rgb48_pixels=differing_rgb48,
                        comparison="bgr8" if args.bgr8_only else "bgr8+rgb48")
             for name, run, params in jobs if index % 2 == 0 else reversed(jobs):
                 row[name] = measure(run, *params) if args.host_load else run(*params)
@@ -135,6 +151,10 @@ def main():
                         freeze=0, shutter=0, end_shutter=0, advance=1)
     parser.add_argument("--reference", required=True, help="plain pinned reframe360 executable")
     parser.add_argument("--diagnostic", required=True, help="pinned fork with raw exposure trace")
+    parser.add_argument("--backend", choices=("cpu", "cuda"), default="cuda",
+                        help="Sisu360 backend, the fork always uses NVDEC and NVENC")
+    parser.add_argument("--width", type=int, default=960)
+    parser.add_argument("--height", type=int, default=540)
     parser.add_argument("--start", type=int, default=23, help="first source frame index")
     parser.add_argument("--frames", type=int, default=24)
     parser.add_argument("--repeat", type=int, default=5)

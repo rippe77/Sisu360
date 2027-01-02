@@ -65,6 +65,12 @@ running the tests. The build recipe selects CUDA image processing and
 Python bindings. The [validation log](validation.md#cuda-opencv-capture)
 records the interop and transfer checks.
 
+Use the standard OpenCV 5.1 Python wheel in a separate environment for
+the full CPU suite. The small CUDA build used for interop and NVENC
+omits tracking functions such as `goodFeaturesToTrack` and
+`calcOpticalFlowPyrLK` that the IMU drift diagnostic uses. Keep the
+CUDA build's Python directory off that environment's `PYTHONPATH`.
+
 ## Optional NVENC video-only check
 
 Use the NVIDIA `nvEncodeAPI.h` interface from the

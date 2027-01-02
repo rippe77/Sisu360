@@ -2366,6 +2366,38 @@ Paired speedups ranged from 1.70× to 2.49× at 24 fps and 1.66× to
 1.94× at 30000/1001 fps. The file-based fork renders and encodes the
 preview before OpenCV can read it. Both times end at usable host images.
 
+#### Steady preview latency after grid reuse
+
+Run `examples/bench_live_preview.py` with `--frames 120 --repeat 3 --host-load`
+and the same two pinned executables. Select `--backend cpu` or
+`--backend cuda`, then `--width 960 --height 540` or
+`--width 640 --height 360`. The reference always uses NVDEC and NVENC.
+Each configuration first checks all 120 moving views against the raw
+fork output in RGB48 and BGR8. All eight Windows checks passed.
+
+The table gives medians of three alternating pairs in milliseconds.
+First includes opening and seeking. Steady percentiles cover the
+remaining 119 calls to grab and retrieve a host BGR8 image. All includes
+opening and closing. The fork column includes file creation and playback.
+
+| X4 LRV rate | Backend | Width | First | Steady p95 | Steady p99 | All | Fork all |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 24 | CPU | 960 | 125 | 19.80 | 22.40 | 1920 | 1810 |
+| 24 | CPU | 640 | 141 | 13.50 | 14.47 | 1414 | 1592 |
+| 24 | CUDA | 960 | 123 | 7.89 | 8.56 | 909 | 1827 |
+| 24 | CUDA | 640 | 175 | 7.16 | 8.11 | 833 | 1835 |
+| 30000/1001 | CPU | 960 | 108 | 18.82 | 21.96 | 1843 | 1757 |
+| 30000/1001 | CPU | 640 | 120 | 11.87 | 13.26 | 1204 | 1441 |
+| 30000/1001 | CUDA | 960 | 98 | 5.58 | 6.01 | 730 | 1709 |
+| 30000/1001 | CUDA | 640 | 105 | 6.51 | 7.16 | 713 | 1524 |
+
+None of the 2,856 steady requests exceeded its source frame interval.
+The slowest took 23.23 ms. Aggregate CPU use spanned 10–59% with
+concurrent work. Repeat under matched load before drawing conclusions
+about small differences. The CPU route at 960 pixels did not beat the
+fork's total time. These measurements exclude the display and user
+interaction. Original recordings and MAX need separate coverage.
+
 ### OpenCV NVENC video-only
 
 Build [OpenCV 5.1 with `cudacodec`](opencv-cuda.md#optional-nvenc-video-only-check)
