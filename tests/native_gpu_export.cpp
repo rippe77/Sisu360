@@ -135,6 +135,7 @@ void export_shot(const char* original, const char* audio, const char* output, in
                  const std::string& mode) {
     const bool benchmark = audio == nullptr;
     const bool draw_only = output == nullptr;
+    const bool consumer = mode == "consumer";
     const bool cancel = mode == "cancel-prefetch";
     const bool mixed = mode == "mixed" || mode == "mixed-prefetch" || cancel;
     if (benchmark) {
@@ -144,6 +145,8 @@ void export_shot(const char* original, const char* audio, const char* output, in
                 "unknown benchmark mode");
         require(mode != "replay" || count > 30, "replay requires more than 30 pictures");
         require(mode != "prepared" || count <= 36, "expected up to 36 staged GPU pictures");
+    } else if (consumer) {
+        require(count == 24 || count == 30, "expected the 24 or 30000/1001 consumer fixture");
     } else {
         require(count > 0 && count <= 10, "expected one to ten pictures");
         require(mode == "shot" || (mixed && count == 7), "expected a single shot or a seven-picture mixed cut");
@@ -160,6 +163,16 @@ void export_shot(const char* original, const char* audio, const char* output, in
     spec.pitch_deg = {{0, -5}};
     spec.horizontal_fov_deg = {{0, 110}};
     spec.virtual_shutter_angle_deg = {{0, 180}};
+    if (consumer) {
+        // Match the native-rate keys in check_consumer_export.py.
+        if (count == 24) {
+            spec.fps_num = 24;
+            spec.fps_den = 1;
+        }
+        const double seconds = end * spec.fps_den / spec.fps_num;
+        spec.source_time_s = {{0, seconds, "linear"}, {end, 2 * seconds, "linear"}};
+        spec.virtual_shutter_angle_deg = {{0, 0}};
+    }
     if (benchmark) {
         // Keep this shot in sync with examples/bench_export_matrix.py.
         spec.width = 3840;
@@ -173,7 +186,7 @@ void export_shot(const char* original, const char* audio, const char* output, in
     sisu360::ShotOptions options;
     options.backend = "cuda";
     options.lens = "bare";
-    options.prefetch = mode == "prefetch" || mode == "mixed-prefetch" || cancel;
+    options.prefetch = mode == "prefetch" || mode == "mixed-prefetch" || cancel || consumer;
     sisu360::Shot shot(original, spec, options);
     cv::cuda::GpuMat target(spec.height, spec.width, CV_8UC3);
     if (draw_only) {
@@ -201,7 +214,7 @@ void export_shot(const char* original, const char* audio, const char* output, in
     auto callback = cv::makePtr<VideoPackets>();
     cv::cudacodec::EncoderParams params;
     params.tuningInfo = cv::cudacodec::ENC_TUNING_INFO_LOW_LATENCY;
-    if (benchmark) {
+    if (benchmark || consumer) {
         params.nvPreset = cv::cudacodec::ENC_PRESET_P5;
         params.rateControlMode = cv::cudacodec::ENC_PARAMS_RC_CONSTQP;
         params.constQp = {17, 17, 17};

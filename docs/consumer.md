@@ -71,9 +71,49 @@ limited-range BT.709 metadata and decoded pictures. The largest per-frame
 mean absolute error after H.264 compression was 2.22 BGR codes in the
 prefetched output. The callback held at most 134,212 of 312,748 bytes.
 
-This tests cancellation between frame requests in a standalone consumer.
-The host application's audio mix, cancellation during a frame and a
-full project export still need separate checks.
+This covers cancellation between frame requests in a standalone consumer.
+Cancellation inside a draw and publication of a complete project remain open.
+
+### Consumer camera keys and original audio
+
+`tests/check_consumer_export.py` imports the integration branch's
+`camera.shot_spec` and `finish.mix` (tested at `46b924a`). It creates a
+temporary catalogue, a silent music bed and a single cut. Each cut starts
+one interval into the recording, turns from 68° to 100° in World mode and
+uses a 110° stereographic view at 1920 × 1080 with zero shutter. The
+consumer mixes the original stereo audio, including its filtering, levels
+and fades. A second test uses synthetic stereo impulses with guard samples
+either side of the edit.
+
+| Original rate | Pictures | Interval | 48 kHz samples per channel | Left and right peaks |
+| --- | ---: | ---: | ---: | --- |
+| 30000/1001 | 30 | 1001 ms | 48,048 | 16,016 and 32,032 |
+| 24/1 | 24 | 1000 ms | 48,000 | 16,000 and 32,000 |
+
+Both rates passed on Windows and WSL2 Linux. With a 16-bit pipe and the
+same FFmpeg NVENC P6 settings, the elementary H.264 payload matched the
+Windows fork byte for byte, including after muxing the mix. The separate
+direct CUDA route uses OpenCV NVENC P5 and 8-bit input. Its mean absolute
+BGR errors against the CPU shot after compression were 1.77 and 1.68 codes
+respectively. The highest single-picture mean was 1.83 codes or less.
+Both routes preserved every PCM sample through ALAC, exact picture times
+and durations, and limited-range BT.709 tags. These single-cut controls do
+not exercise the application's full export command.
+
+Use the installed CUDA wheel, the consumer's Python dependencies and
+`PYTHONPATH` including the consumer's `src`, this checkout's `tests` and
+`examples`. Set `FFMPEG` and `FFPROBE` for the synthetic check. For recording
+checks also set `SISU360_ORIGINAL` to an approved bare X4 and
+`SISU360_EXPORT` to the [native writer](opencv-cuda.md). Set
+`SISU360_FORK` to the unmodified fork on the machine that creates a
+control. Use a separate new file per original and keep it private.
+
+```sh
+python tests/check_consumer_export.py
+python tests/check_consumer_export.py --original --write-control "$PRIVATE_CONTROL"
+# On another installation with the same original
+python tests/check_consumer_export.py --original --read-control "$PRIVATE_CONTROL"
+```
 
 ## Inspection checkpoint
 

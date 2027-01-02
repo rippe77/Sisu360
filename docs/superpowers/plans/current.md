@@ -152,10 +152,12 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      on Windows at two turn speeds. Match FFmpeg NVENC settings,
      decoded YUV frames and timestamps. Separate the external probe
      from the producing processes in a second timing series.
-   - [ ] Qualify the consumer writer at exact fractional rates with the
-     required color metadata and original audio. Compare the same export
-     configuration with the pinned fork. Reuse the consumer's audio mix
-     and derive its sample boundaries on the cumulative edit clock.
+   - [x] [Verify native-rate consumer cuts and original audio](../../consumer.md#consumer-camera-keys-and-original-audio)
+     at 30000/1001 and 24/1 on both platforms. Match the fork at equal
+     encoder settings and verify every sample of the consumer's mix.
+   - [ ] Connect the application-owned writer. Use cumulative sample
+     boundaries across edits, exercise cancellation during a frame and
+     check full project export and rollback in an isolated workspace.
 
 ## What closes C6 for the first reference rendering preset
 
