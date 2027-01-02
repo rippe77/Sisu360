@@ -348,11 +348,15 @@ PYBIND11_MODULE(_sisu360,m) {
         .def("_profile_views", &profile_views, "views"_a, "targets"_a = py::none())
         .def("_render_device_into", [](const Frame& frame, const View& view,
                                       std::uintptr_t address, size_t pitch, size_t bytes,
-                                      int device, std::uintptr_t stream) {
+                                      int device, std::uintptr_t stream, bool fine) {
             // The caller keeps the object owning the allocation alive and
             // exclusive. Keep the GIL while writing its buffer.
-            render_device(frame, view, {reinterpret_cast<void*>(address), pitch, bytes, device,
-                                        reinterpret_cast<void*>(stream)});
+            const DeviceTarget target{reinterpret_cast<void*>(address), pitch, bytes, device,
+                                      reinterpret_cast<void*>(stream)};
+            if (fine)
+                render_still_device(frame, {&view, 1}, target);
+            else
+                render_device(frame, view, target);
         })
 #endif
         .def("render_views",[](const Frame& f,std::vector<View> views){

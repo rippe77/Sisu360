@@ -35,8 +35,8 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      verify reusable and owning GPU output on Windows and WSL2. Trace the
      [eight-instant X4 run](../../validation.md#cuda-opencv-capture) on
      Windows. Scalar flags and bounded seam samples remain visible.
-   - [ ] Qualify the fine-still path for device delivery. The host
-     compatibility filter currently reduces the enlarged result on CPU.
+   - [x] Run the fine-still box filter on CUDA and verify exact host and
+     pitched device delivery. See the [transfer checks and timing](../../validation.md#cuda-fine-still-delivery).
 3. [ ] **Qualify in-process export separately.** Verify video-only
    output with `cv2.VideoWriter` and test OpenCV `cudacodec` for
    GPU-resident NVENC input. Qualify full SisuCutAI export with exact shot

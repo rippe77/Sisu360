@@ -80,6 +80,8 @@ def test_capture_fine_analysis_keeps_the_same_picture(tmp_path):
 
 def test_capture_opencv_export(recording, tmp_path):
     cv2 = pytest.importorskip("cv2")
+    if not hasattr(cv2, "VideoWriter"):
+        pytest.skip("OpenCV built without videoio")
     output = str(tmp_path / "view.avi")
     writer = cv2.VideoWriter(output, cv2.VideoWriter_fourcc(*"MJPG"), 25, (96, 54))
     assert writer.isOpened()

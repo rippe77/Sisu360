@@ -176,6 +176,10 @@ filter used in reframe360 parity checks. With [CUDA OpenCV](docs/opencv-cuda.md)
 and `backend="cuda"`, `read_cuda()` returns an owning `cv2.cuda.GpuMat`.
 Pass a preallocated `GpuMat` to `read_into()` or `retrieve_into()` to
 reuse the target. An optional `stream` accepts an OpenCV CUDA stream.
+Use `fine=True` with `interpolation="reframe"` on the single-image methods
+to select the same still filter. With CUDA, reduction happens on the GPU.
+NumPy delivery downloads the reduced image and `GpuMat` delivery keeps it
+on the device.
 Calls complete the write before returning. Finish any consumer work on
 a target before reusing it, or use the same stream for both operations.
 

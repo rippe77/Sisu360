@@ -3,6 +3,7 @@
 #include "exposure.hpp"
 #include "reduction.cuh"
 #include "gpu_profile.hpp"
+#include "output.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cuda_runtime.h>
@@ -67,6 +68,26 @@ __global__ void reduce_picture(reference::Reduction source, reference::ReducedPi
     const int y = blockIdx.y * blockDim.y + threadIdx.y;
     if (x < target.width && y < target.height)
         target.write(source, x, y);
+}
+
+__global__ void box_still(const uint16_t* source, int width, int height, int depth,
+                          uint8_t* output, size_t pitch) {
+    const int x = blockIdx.x * blockDim.x + threadIdx.x;
+    const int y = blockIdx.y * blockDim.y + threadIdx.y;
+    if (x >= width || y >= height)
+        return;
+    const auto* above = source + (2 * y * width + x) * 6;
+    const auto* below = above + width * 6;
+    auto* out = output + y * pitch + x * 3 * depth;
+    for (int c = 0; c < 3; ++c) {
+        const auto code = reference::box_average(above[c], above[c + 3], below[c], below[c + 3]);
+        if (depth == 1) {
+            out[c] = reference::box_bgr8(code);
+        } else {
+            out[2 * c] = uint8_t(code);
+            out[2 * c + 1] = uint8_t(code >> 8);
+        }
+    }
 }
 
 struct Event {
@@ -227,6 +248,39 @@ void project_cuda(const Job& job, CUcontext context, CUstream input, const Devic
     CurrentContext current(context);
     const auto stream = target_stream(context, input, target);
     launch(job, target.data, target.pitch, stream);
+}
+
+void still_cuda(const Frame& frame, std::span<const View> fine, const View& view,
+                CUcontext context, CUstream input, void* output, size_t pitch,
+                const DeviceTarget* target) {
+    CurrentContext current(context);
+    const auto stream = target ? target_stream(context, input, *target) : input;
+    int id;
+    check_cuda(cudaGetDevice(&id), "query CUDA device");
+    const size_t fine_pitch = row_size(fine.front());
+    const size_t fine_bytes = fine_pitch * fine.front().height;
+    const size_t row = row_size(view);
+    uint8_t* image;
+    check_cuda(cudaMalloc(&image, fine_bytes + (target ? 0 : row * view.height)),
+               "allocate fine still workspace");
+    const std::unique_ptr<void, decltype(&cudaFree)> workspace(image, cudaFree);
+    render_exposure_device(frame, fine, {image, fine_pitch, fine_bytes, id, input});
+
+    auto* reduced = target ? static_cast<uint8_t*>(output) : image + fine_bytes;
+    const dim3 block(32, 8);
+    const dim3 blocks((view.width + block.x - 1) / block.x,
+                      (view.height + block.y - 1) / block.y);
+    box_still<<<blocks, block, 0, stream>>>(reinterpret_cast<uint16_t*>(image), view.width,
+                                           view.height, view.bits / 8, reduced,
+                                           target ? pitch : row);
+    const auto launched = cudaGetLastError();
+    const auto copied = launched == cudaSuccess && !target
+                            ? cudaMemcpy2DAsync(output, pitch, reduced, row, row, view.height,
+                                                cudaMemcpyDeviceToHost, stream)
+                            : cudaSuccess;
+    check_cuda(cudaStreamSynchronize(stream), "complete fine still reduction");
+    check_cuda(launched, "launch fine still reduction");
+    check_cuda(copied, "download reduced still");
 }
 
 void expose_cuda(std::span<Job> jobs, grid::Pass pass, std::shared_ptr<Vec>& levels,

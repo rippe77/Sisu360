@@ -19,9 +19,19 @@ void expose_cuda(std::span<Job>, grid::Pass, std::shared_ptr<Vec>&, CUcontext, C
                  void* output, size_t pitch, const DeviceTarget*);
 void launch_exposure(const Job& first, const Job* jobs, int count, grid::Pass, uint8_t* output,
                      size_t pitch, unsigned* uncovered, CUstream);
+void still_cuda(const Frame&, std::span<const View> fine, const View&, CUcontext, CUstream,
+                void* output, size_t pitch, const DeviceTarget*);
 #endif
 
 namespace reference {
+S360_HD inline uint16_t box_average(uint16_t a, uint16_t b, uint16_t c, uint16_t d) {
+    return uint16_t((uint32_t(a) + b + c + d) / 4);
+}
+
+S360_HD inline uint8_t box_bgr8(uint16_t code) {
+    return uint8_t((uint32_t(code) + 128) / 257);
+}
+
 // A synchronous render operation. Submit consecutive views of one decoded
 // picture per call. Only a change of source picture needs a full light buffer.
 class Exposure {

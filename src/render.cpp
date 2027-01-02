@@ -610,11 +610,9 @@ Image Frame::render_still(std::span<const View> views) const {
     return result;
 }
 
-void Frame::render_still_into(std::span<const View> views, void* dst, size_t stride,
-                              size_t bytes) const {
+namespace {
+std::vector<View> fine_views(std::span<const View> views) {
     const auto& v = first_view(views);
-    validate_target(v, dst, stride, bytes);
-
     // Scaling the focal length and the pixel centre together gives the
     // fork's (pixel + 0.5) / 2 - 0.5 sampling grid. The retained picture
     // keeps the lens reduction chosen from the final output size.
@@ -626,6 +624,24 @@ void Frame::render_still_into(std::span<const View> views, void* dst, size_t str
         sample.height *= 2;
         sample.bits = 16;
     }
+    row_size(fine.front());
+    return fine;
+}
+} // namespace
+
+void Frame::render_still_into(std::span<const View> views, void* dst, size_t stride,
+                              size_t bytes) const {
+    const auto& v = first_view(views);
+    validate_target(v, dst, stride, bytes);
+    const auto fine = fine_views(views);
+#ifdef SISU360_CUDA
+    const auto& data = FrameAccess::get(*this);
+    if (data.pic[0]->format == AV_PIX_FMT_CUDA) {
+        const auto& device = cuda_source(data);
+        still_cuda(*this, fine, v, device.cuda_ctx, device.stream, dst, stride, nullptr);
+        return;
+    }
+#endif
     const auto high = render_exposure(fine);
     const int depth = v.bits / 8;
     const auto* pixels = high.pixels.data();
@@ -644,9 +660,9 @@ void Frame::render_still_into(std::span<const View> views, void* dst, size_t str
                 std::memcpy(&b, above + offset + 6, 2);
                 std::memcpy(&d, below + offset, 2);
                 std::memcpy(&e, below + offset + 6, 2);
-                const auto code = uint16_t((uint32_t(a) + b + d + e) / 4);
+                const auto code = reference::box_average(a, b, d, e);
                 if (depth == 1)
-                    *out = uint8_t((uint32_t(code) + 128) / 257);
+                    *out = reference::box_bgr8(code);
                 else
                     std::memcpy(out, &code, 2);
                 out += depth;
@@ -654,6 +670,17 @@ void Frame::render_still_into(std::span<const View> views, void* dst, size_t str
         }
     }
 }
+
+#ifdef SISU360_CUDA
+void render_still_device(const Frame& frame, std::span<const View> views,
+                         const DeviceTarget& target) {
+    const auto& v = first_view(views);
+    validate_target(v, target.data, target.pitch, target.bytes);
+    const auto fine = fine_views(views);
+    const auto& device = cuda_source(FrameAccess::get(frame));
+    still_cuda(frame, fine, v, device.cuda_ctx, device.stream, target.data, target.pitch, &target);
+}
+#endif
 
 void pose_values(const Frame& frame, const View& view, std::span<double> values) {
     row_size(view);

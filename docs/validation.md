@@ -2174,7 +2174,34 @@ The D2H copies were eight 408,960-byte seam sample reads and 32 four-byte
 coverage flags. H2D copies were eight 272,640-byte seam coordinate
 uploads and 32 3,840-byte optics uploads. The decoder also copied planes
 between GPU buffers. Device delivery here uses the normal reference view
-sampling path. Fine stills still use the host box reduction described above.
+sampling path.
+
+### CUDA fine still delivery
+
+CUDA reduces the developed double-size BGR16 raster with the reference
+integer box filter. A NumPy target downloads the final raster, reducing
+that transfer by 8× for BGR8 or 4× for BGR16. A `GpuMat` target receives
+the result on the device. Test both bit depths on Windows and WSL2 with
+an independently reduced synthetic reference. The reusable target test
+writes into an odd-width ROI and verifies its neighbouring pixels.
+
+On Windows, the pinned fork and CUDA host output matched for all four
+single-tile 1536 × 864 views at both bit depths, on an X4 original and
+its matching LRV. The eight-instant [X4 OpenCV workload](#cuda-opencv-capture)
+also passed with `fine=True` on Windows and WSL2. Its Windows Nsight trace contained no
+complete image transfers between device and host. Seam samples, optics
+tables and coverage flags accounted for all host/device transfers.
+
+Compare the [same four-view host request](#four-view-analysis-through-videocapture)
+before and after moving the filter, with five alternating pairs per
+input. These are new paired timings on the same laptop with aggregate
+CPU utilisation of about 16–47%. Use the earlier table for the separate
+comparison against the fork.
+
+| Source | Prior median | CUDA filter median | Median pair speedup |
+|---|---:|---:|---:|
+| Original | 0.450 s | 0.393 s | 1.14× |
+| LRV | 0.376 s | 0.333 s | 1.13× |
 
 ### MAX reference sensor validation
 

@@ -46,3 +46,39 @@ def test_capture_opencv_cuda(tmp_path, bits):
         assert camera.read_cuda() == (False, None)
 
     np.testing.assert_array_equal(image.download(), first)
+
+
+@pytest.mark.parametrize("bits", [8, 16])
+def test_fine_still_opencv_cuda(tmp_path, bits):
+    import cv2 as cv
+
+    path = make_pair(tmp_path / "pair.mp4")
+    width, height = 95, 55
+    options = dict(lens="bare", backend="cuda", seam="reframe")
+    settings = dict(yaw=90, pitch=-5, fov=110, projection="stereographic",
+                    interpolation="reframe")
+    view = s.View(width, height, bits=bits, **settings)
+    with s.open(path, **options) as source:
+        high = source.next().render(s.View(2 * width, 2 * height, bits=16, **settings))
+    expected = high.astype(np.uint32).reshape(height, 2, width, 2, 3).sum(axis=(1, 3)) // 4
+    if bits == 8:
+        expected = ((expected + 128) // 257).astype(np.uint8)
+    else:
+        expected = expected.astype(np.uint16)
+
+    with s.VideoCapture(path, view=view, **options) as camera:
+        assert camera.grab() and camera.decoded == 2
+        host = np.empty_like(expected)
+        assert camera.retrieve_into(host, fine=True)
+        np.testing.assert_array_equal(host, expected)
+
+        pixel_type = cv.CV_8UC3 if bits == 8 else cv.CV_16UC3
+        storage = cv.cuda.GpuMat(height, width + 2, pixel_type)
+        storage.setTo((31, 31, 31))
+        target = storage.colRange(1, width + 1)
+        stream = cv.cuda.Stream()
+        assert camera.retrieve_into(target, stream=stream, fine=True)
+        pixels = storage.download()
+        np.testing.assert_array_equal(pixels[:, 1:-1], expected)
+        assert np.all(pixels[:, [0, -1]] == 31)
+        assert camera.pts == 0 and camera.decoded == 2

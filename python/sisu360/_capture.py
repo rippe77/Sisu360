@@ -80,13 +80,16 @@ class VideoCapture:
         self._frame = frame
         return frame is not None
 
-    def retrieve(self, **view):
+    def retrieve(self, *, fine=False, **view):
         if self._frame is None:
             return False, None
-        return True, self._frame.render(self._view_for(view))
+        prepared = self._view_for(view)
+        if fine:
+            return True, self._frame.render_still([prepared])
+        return True, self._frame.render(prepared)
 
-    def retrieve_into(self, out, *, stream=None, **view):
-        """Write into a NumPy or CUDA OpenCV buffer held by the caller."""
+    def retrieve_into(self, out, *, stream=None, fine=False, **view):
+        """Write into a NumPy or CUDA OpenCV buffer. Use fine=True for reference stills."""
         if self._frame is None:
             return False
         from numpy import ndarray
@@ -95,10 +98,13 @@ class VideoCapture:
         if isinstance(out, ndarray):
             if stream is not None:
                 raise ValueError("a CUDA stream needs a GPU target")
-            self._frame.render_into(prepared, out)
+            if fine:
+                self._frame.render_still_into([prepared], out)
+            else:
+                self._frame.render_into(prepared, out)
         else:
             cv = self._cuda_opencv()
-            self._render_cuda(prepared, cv, out, stream)
+            self._render_cuda(prepared, cv, out, stream, fine)
         return True
 
     def _cuda_opencv(self):
@@ -113,7 +119,7 @@ class VideoCapture:
             raise RuntimeError("GPU output requires CUDA-enabled OpenCV and an available GPU")
         return cv
 
-    def _render_cuda(self, view, cv, target, stream):
+    def _render_cuda(self, view, cv, target, stream, fine):
         row_size = _sisu360._device_row_size(view)
         pixel_type = cv.CV_8UC3 if view.bits == 8 else cv.CV_16UC3
         if not isinstance(target, cv.cuda.GpuMat):
@@ -123,7 +129,7 @@ class VideoCapture:
         pitch = target.step
         self._frame._render_device_into(
             view, target.cudaPtr(), pitch, pitch * (view.height - 1) + row_size,
-            cv.cuda.getDevice(), 0 if stream is None else stream.cudaPtr(),
+            cv.cuda.getDevice(), 0 if stream is None else stream.cudaPtr(), fine,
         )
 
     def render_views(self, views, *, fine=False):
@@ -137,15 +143,15 @@ class VideoCapture:
             return [self._frame.render_still([view]) for view in resolved]
         return self._frame.render_views(resolved)
 
-    def read(self):
+    def read(self, *, fine=False):
         self.grab()
-        return self.retrieve()
+        return self.retrieve(fine=fine)
 
-    def read_into(self, out, *, stream=None):
+    def read_into(self, out, *, stream=None, fine=False):
         self.grab()
-        return self.retrieve_into(out, stream=stream)
+        return self.retrieve_into(out, stream=stream, fine=fine)
 
-    def read_cuda(self, *, stream=None):
+    def read_cuda(self, *, stream=None, fine=False):
         """Advance and return an owning GPU image using CUDA-enabled OpenCV."""
         cv = self._cuda_opencv()
         if not self.grab():
@@ -154,7 +160,7 @@ class VideoCapture:
         _sisu360._device_row_size(view)
         pixel_type = cv.CV_8UC3 if view.bits == 8 else cv.CV_16UC3
         out = cv.cuda.GpuMat(view.height, view.width, pixel_type)
-        self._render_cuda(view, cv, out, stream)
+        self._render_cuda(view, cv, out, stream, fine)
         return True, out
 
     def release(self):
