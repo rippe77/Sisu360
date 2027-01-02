@@ -790,7 +790,10 @@ struct Source::Impl {
             return frame;
         };
         std::future<Picture> second;
-        if (m->info.tracks == 2 && m->info.backend == "cuda")
+        // Software decoders already use frame threads while advancing.
+        // Overlap their independent keyframe prerolls only on a seek.
+        if (m->info.tracks == 2 &&
+            (m->info.backend == "cuda" || (target && m->info.backend == "cpu")))
             second = std::async(read_track, 1);
         d->pic[0] = read_track(0);
         // Check both tracks even at EOF. The shorter lens may have ended

@@ -2451,6 +2451,33 @@ isolated costs exclude initial seeking, reading the next picture and
 display. The Windows CPU shot matrix also matched all 20 X4 and MAX
 references at both bit depths with prefetch enabled.
 
+#### Concurrent software seeks on two video tracks
+
+The two tracks have independent FFmpeg demuxers, decoders, lookahead
+and counters. A Windows trial overlapped both software reads on every
+request. Over three alternating pairs of 24 pictures per original,
+median first-image times fell by about 36% on each recording. Steady
+read times changed little on X4. Each decoder already has four threads.
+Keep overlap for software seeks only. The existing future joins before
+checking PTS and before another request can start, including on failure.
+
+Repeat with five alternating pairs of 48 pictures using the same view
+and start index as the original preview. Measure from opening the
+camera to first host image. Report the median of each run's mean
+steady grab and retrieve time separately. All times are milliseconds.
+
+| Original | First, serial | First, concurrent seek | Steady grab, serial | Steady grab after change | Retrieve after change |
+|---|---:|---:|---:|---:|---:|
+| X4 24 | 1055 | 674 | 92.1 | 92.9 | 9.1 |
+| X4 30000/1001 | 869 | 588 | 41.8 | 42.3 | 9.6 |
+| MAX 30000/1001 | 854 | 541 | 6.3 | 6.3 | 8.7 |
+
+All 15 pairs improved first image delivery. The BGR8 digests,
+presentation timestamps and decoded picture counts matched. Aggregate
+CPU use ranged from 24 to 46%. No steady playback speedup is claimed.
+The installed MAX tests damage each stream in turn, check that the
+error reaches the caller and seek again to a clean keyframe.
+
 ### OpenCV NVENC video-only
 
 Build [OpenCV 5.1 with `cudacodec`](opencv-cuda.md#optional-nvenc-video-only-check)

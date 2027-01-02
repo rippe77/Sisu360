@@ -48,8 +48,10 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      delivery and count requests over the source frame interval.
    - [x] Reuse exact planar 8-bit code conversion for [MAX CPU projection](../../validation.md#cpu-projection-from-a-retained-max-picture)
      and the X4 overlap filter. Isolate the cost on a retained picture.
+   - [x] Measure software decoding separately and [overlap both tracks](../../validation.md#concurrent-software-seeks-on-two-video-tracks)
+     during CPU seeks. Retain the sequential read path between seeks.
    - [ ] Extend the sustained preview checks to Linux and the consumer's
-     display loop. Measure software decoding on originals separately.
+     display loop.
 2. [x] **Build and verify optional CUDA OpenCV.** Build OpenCV 5.1 with
    Python bindings and the CUDA modules on Windows and Linux in isolated
    development environments. Verify four views from one decoded X4 instant

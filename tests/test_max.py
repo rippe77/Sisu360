@@ -592,12 +592,13 @@ def test_reference_max_validates_raw_imu(tmp_path, strips, change, message):
             read(path, motion=True, orientation="reframe")
 
 
-def test_max_forward_seek_recovers_after_a_damaged_intermediate_picture(tmp_path, strips):
+@pytest.mark.parametrize("track", [0, 1])
+def test_max_forward_seek_recovers_after_a_damaged_intermediate_picture(tmp_path, strips, track):
     if not shutil.which("ffprobe"):
         pytest.skip("Synthetic bitstream test needs ffprobe")
     path = moving_chart(tmp_path, strips, "tail")
     packets = json.loads(subprocess.check_output([
-        "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+        "ffprobe", "-v", "error", "-select_streams", f"v:{track}", "-show_entries",
         "packet=pos,size,pts,flags", "-of", "json", path,
     ]))["packets"]
     first, damaged, recovery = packets[:3]
