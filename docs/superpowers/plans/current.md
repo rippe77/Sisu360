@@ -83,6 +83,9 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] Verify cumulative audio sample boundaries in the synthetic
      three-clip [mixed timeline](../../consumer.md#mixed-cut-and-audio)
      on Windows and WSL2.
+   - [x] Compare the [120-picture 1080p and 4K outputs](../../validation.md#moving-1080p-and-4k-export)
+     before and after NVENC on Windows. Track the remaining
+     [RGB48 rounding difference](../../improvement-candidates.md#rgb48-rounding-in-a-4k-shutter-sweep).
    - [ ] Qualify the consumer writer at exact fractional rates with the
      required color metadata and original audio. Compare the same export
      configuration with the pinned fork. Reuse the consumer's audio mix

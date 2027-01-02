@@ -2523,6 +2523,34 @@ A separate Windows 3840 × 2160 check matched the 1080p result for red,
 green, blue, white and black patches. Recheck new output sizes and
 drivers before assigning a matrix to the encoder's BGR output.
 
+### Moving 1080p and 4K export
+
+On Windows, render 120 consecutive pictures from an approved bare X4
+original at 30000/1001 fps. Use World hold, the stereographic projection,
+a 32° yaw move and a 180° virtual shutter. Compare the selected source
+picture, decoded P010, seam and pre-encoder RGB48 and BGR8 against the
+pinned fork. To capture the full raster sequence, add a stream-copy
+image sequence output on the fork encoder's RGB48 input. A three-frame
+synthetic check verified that this capture preserves every byte.
+
+At 1920 × 1080, all 248,832,000 pixels matched at each depth. Encode
+the same 1080p input with the previous OpenCV NVENC defaults (P3 and
+quality target 30) and with P5, constant QP 17 and a 60-frame GOP. Both
+use the low-latency path. Compare the decoded BGR8 to the corresponding
+uncompressed picture at every timestamp. The mean absolute channel
+error fell from 3.89 to 1.70 codes. The share of channel values at least
+16 codes away fell from 2.61% to 0.00059%. The higher-quality setting
+used more bits. These results quantify the effect of this encoding
+configuration on this shot.
+
+At 3840 × 2160, all 995,328,000 BGR8 pixels matched. The RGB48
+comparison differed at 28 pixels by at most one 16-bit code. Both
+engines used the same 120 source pictures and 238 ordered shutter
+views. Source digests, sensor clocks and seam bins matched. The
+higher-quality H.264 export had 1.39 codes of mean decoded channel
+error and preserved all 192,192 original samples per stereo channel.
+Video packet timestamps followed the exact 30000/1001 fps clock.
+
 ## GPU shot output and original audio export proof
 
 `render_shot_cuda` exposes the existing CUDA shot renderer through the

@@ -182,3 +182,25 @@ the reference rotations and fixed the pixel. A synthetic two-sample
 gyro case distinguishes the reference result from the prior Windows
 standard-library result. Keep the two-depth reference check strict
 and measure the delivered BGR8 workflow with its own exact comparison.
+
+## H.264 quality during camera moves
+
+**Recorded 2027-01-02. Candidate.** A moving 1080p X4 shot matched the
+pinned reference before encoding. With the same render, an explicit
+NVENC preset and lower quantization reduced decoded error from 3.89 to
+1.70 codes per BGR channel. See the [moving export comparison](validation.md#moving-1080p-and-4k-export).
+The higher-quality setting used more bits. Compare several moving
+shots at a fixed size budget. Inspect motion boundaries and stitch
+seams against the uncompressed frames, and cross-check encoder delay,
+buffering and bitrate before choosing consumer settings.
+
+## RGB48 rounding in a 4K shutter sweep
+
+**Recorded 2027-01-02. Open reference discrepancy.** In the [120-picture
+4K export control](validation.md#moving-1080p-and-4k-export), 28 pixels
+out of 995,328,000 differed by one RGB48 code on Windows CUDA. All
+BGR8 pixels matched. Both paths selected the same 120 source pictures
+and 238 shutter views, and matched decoded P010 and each seam bin.
+Retain this case as a control for 16-bit output. Compare the affected
+pixel coordinates and individual exposure contributions on CPU and
+CUDA before changing color or shutter arithmetic.
