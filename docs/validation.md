@@ -3584,3 +3584,102 @@ an interior observation give `null`. Measured zero remains zero.
 Activity from other processes can be present. A driver sample need
 not cover the whole polling interval. The readings cannot measure
 single-frame latency or identify which process used the engine.
+
+## Bounded CUDA exposure storage
+
+A `Shot` keeps one multi-sample CUDA workspace until it closes, grows
+the allocation only when necessary and discards it on a failed draw.
+The cap on retained scratch is 64 MiB per shot. A larger request
+releases any retained allocation and uses temporary storage. The
+light accumulator belongs to one output picture. A synchronous
+stream wait completes before either the target or workspace is reused.
+Neither decoded pictures nor caller buffers are stored in the workspace.
+
+Repeat the [36-picture Nsight Systems check](#host-waits-and-video-api-timing)
+with the cached seam grid on both sides. The 34 interior pictures
+share one 12,525,028-byte allocation for two sets of corners, view
+descriptors, optics and coverage status. Host delivery additionally
+needs 24,883,200 bytes for UHD BGR8 or 49,766,400 bytes for BGR16.
+The two single-view endpoints use their own projection path. Overlap
+with that last single draw accounts for the higher tracked peak.
+
+| Route | Runtime malloc / free before | After | Peak device bytes before | After |
+|---|---:|---:|---:|---:|
+| Direct or prefetch | 37 / 38 | 4 / 5 | 767,075,428 | 773,336,120 |
+| Host round trip | 35 / 36 | 2 / 3 | 791,958,628 | 823,102,520 |
+
+All routes kept five driver allocation calls, one overlap grid
+upload and 36 sample readbacks. Neither direct route transferred a
+full output image through host memory. All MP4 bytes matched.
+`cuda_exposure_allocations` in the private shot diagnostic counts
+only allocations of this scratch. Check larger temporary workspaces,
+backward seeks, grouped exposure passes, pitched targets, host
+output and prefetch in `tests/test_shot.py` and
+`tests/test_capture_gpu.py`. These passed with MSVC and GCC on the
+same GPU under Windows and WSL2.
+
+### Projection kernel profile
+
+In the direct trace, median device times for the 34 two-sample
+pictures were 3.721 ms for `project_corners` and 7.379 ms for
+`sample_exposure`. The two single-sample endpoints took 1.849 and
+1.777 ms for corners and 3.872 and 3.531 ms for sampling. Their
+view directions also differ.
+
+On this RTX A1000 Laptop, collect each kernel separately with Nsight
+Compute 2026.4.1 on a 12-picture direct export. Skip the first two
+matching launches and collect the next using `--launch-skip 2
+--launch-count 1 --clock-control none --cache-control none`. Use the
+Systems trace for timings because counter replay can affect duration.
+
+| Kernel | Registers per thread | Theoretical / achieved occupancy | SM throughput | L1/TEX throughput |
+|---|---:|---:|---:|---:|
+| Project corners | 52 | 75.00 / 68.72% | 84.78% | 3.70% |
+| Sample exposure | 107 | 33.33 / 32.29% | 49.76% | 70.14% |
+
+The sampling grid ran 8,294,400 threads in blocks of 128. Register
+availability limits occupancy. The L1 hit rate was 98.34% and
+neither kernel reported local register spills. Test changes to tap
+addressing with exact RGB comparisons before considering any
+different interpolation arithmetic.
+
+### Six paired 4K exports per route
+
+Use the [45.045-second moving X4 export](#sustained-4k-x4-export)
+with the cached seam grid and identical OpenCV NVENC settings. Compare
+fresh processes with and without retained projection storage. Rotate
+the route order each round and reverse the order within each pair
+on the second pass. All 36 MP4 files were byte identical to the
+earlier long OpenCV control. The change column uses the median
+of the six within-pair changes. The rate columns are independent
+medians. CPU ranges cover the whole machine, including the writer
+subprocess and any concurrent work.
+
+| Route | Before fps | Reuse fps | Paired change | Draw ms before → after | Total CPU |
+|---|---:|---:|---:|---:|---:|
+| Direct | 38.99 | 40.41 | +4.06% | 22.477 → 21.482 | 16.6–22.5% |
+| Host round trip | 32.33 | 35.04 | +8.44% | 25.072 → 23.233 | 16.7–21.9% |
+| Prefetch | 47.29 | 47.94 | +1.42% | 17.735 → 17.364 | 17.9–22.9% |
+
+One control on the round trip took 11.42 s outside the instrumented
+draw, upload, writer submission and drain intervals, compared with
+about 3–4 s on most runs. Keep it in the results. All six host pairs
+improved. One direct and one prefetched pair were slower with reuse.
+The allocation savings are consistent. The small prefetched
+difference is close to the observed variation.
+
+[Video engine utilization](#video-engine-utilization) was available
+on the three reversed pairs. Each driver observation covered 100 ms.
+The table reports medians of the per-process sample means, including
+startup, with the highest individual reading on the new build.
+
+| Route | NVDEC before → after | NVENC before → after | Decoder / encoder peak | Samples after |
+|---|---:|---:|---:|---:|
+| Direct | 22.7 → 24.5% | 76.4 → 79.5% | 32 / 96% | 96 |
+| Host round trip | 19.2 → 20.4% | 60.5 → 65.9% | 27 / 82% | 114 |
+| Prefetch | 29.6 → 30.8% | 96.2 → 98.7% | 39 / 100% | 83 |
+
+Prefetch drove encoder activity to 97.5–99.1% across the three
+runs with reuse. This makes the hardware encoder a likely constraint
+on this route. Low decoder activity can coexist with high wall time
+on the critical path while waiting for a particular input picture.

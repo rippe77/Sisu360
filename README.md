@@ -567,6 +567,10 @@ Leave the default `False` for random access or when memory is tight.
 The [4K measurements](docs/validation.md#one-picture-shot-prefetch) cover
 one CUDA export. Check the actual workload before opting in on CPU.
 
+Multi-sample CUDA shots can retain [up to 64 MiB of projection scratch](docs/validation.md#bounded-cuda-exposure-storage)
+per open shot. Larger requests use temporary storage. Account for
+this separately from decoder surfaces and the caller's output buffers.
+
 For CUDA projection with a software decoder, pass `software_decode=True`
 to `open_shot(..., backend="cuda")` or set `ShotOptions::software_decode`.
 FFmpeg decodes both tracks on the host. Sisu360 uploads the selected

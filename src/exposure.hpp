@@ -11,12 +11,19 @@ struct DeviceTarget;
 struct GpuProfile;
 struct Metadata;
 
+// A Shot serializes exposure calls and outlives their CUDA stream work.
+// Reuse scratch space only. The light accumulator belongs to each image.
+struct ExposureWorkspace {
+    std::shared_ptr<uint8_t> data;
+    size_t capacity = 0;
+};
+
 #ifdef SISU360_CUDA
 namespace grid {
 struct Pass;
 }
 void expose_cuda(std::span<Job>, grid::Pass, std::shared_ptr<Vec>&, CUcontext, CUstream,
-                 void* output, size_t pitch, const DeviceTarget*, GpuProfile*);
+                 void* output, size_t pitch, const DeviceTarget*, GpuProfile*, ExposureWorkspace*);
 void launch_exposure(const Job& first, const Job* jobs, int count, grid::Pass, uint8_t* output,
                      size_t pitch, unsigned* uncovered, CUstream);
 void still_cuda(const Frame&, std::span<const View> fine, const View&, CUcontext, CUstream,
@@ -38,7 +45,8 @@ class Exposure {
   public:
     Exposure(const View& view, size_t samples, void* output, size_t pitch, size_t bytes,
              const DeviceTarget* device = nullptr);
-    void add(const Frame&, std::span<const View>, GpuProfile* = nullptr);
+    void add(const Frame&, std::span<const View>, GpuProfile* = nullptr,
+             ExposureWorkspace* = nullptr);
 
   private:
     View format_;

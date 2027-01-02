@@ -1130,6 +1130,7 @@ struct Source::Impl {
 struct Shot::Impl {
     using Observer = detail::ShotAccess::Observer;
     std::unique_ptr<Source::Impl> source;
+    ExposureWorkspace workspace;
     std::optional<Frame> held;
     std::optional<int64_t> current;
     bool prefetch;
@@ -1227,13 +1228,14 @@ struct Shot::Impl {
                 if (prefetch && end == samples.size())
                     prepare_next(index, timing);
                 const StageTimer drawing(timing ? &timing->exposure_s : nullptr);
-                exposure.add(frame, views, timing ? &timing->gpu : nullptr);
+                exposure.add(frame, views, timing ? &timing->gpu : nullptr, &workspace);
             }
             // Timing storage belongs to this call. No thread may outlive
             // it, including on failure (reset joins before clearing state).
             if (following.valid())
                 following.wait();
         } catch (...) {
+            workspace = {};
             reset();
             throw;
         }

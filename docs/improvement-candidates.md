@@ -347,15 +347,23 @@ the solved correction in each frame so old frames and concurrent
 sources are independent. Require a single 272,640-byte grid upload
 per source and 36 unchanged 408,960-byte readbacks in the same trace.
 
-The two-sample UHD exposure then requests the same corner and
-descriptor workspace on consecutive draws. Try retaining only its
-high-water allocation on one synchronous shot. Compare device,
-one-picture prefetch and host delivery before and after the change.
-Check peak device allocation, allocation calls, earlier failures,
-backward seeks and retained output bytes. Keep frame rendering safe
-across callers. Measure the extra idle storage for a shot that stays
-open. A host BGR16 destination needs 49,766,400 bytes more scratch
-at UHD than writing directly to an application GPU buffer.
+The [cached seam grid](validation.md#reusing-cuda-seam-storage)
+and [bounded multi-sample workspace](validation.md#bounded-cuda-exposure-storage)
+now eliminate most of the per-frame allocations. The single-view
+endpoints still allocate their own storage and can raise the peak
+when adjacent to a multi-sample draw. Measure a full zero-shutter
+turn before extending this approach to single views. Preserve
+concurrent use of retained frames and the per-shot memory cap.
+
+## NV12 sampling
+
+The [projection profile](validation.md#projection-kernel-profile)
+found 107 registers per thread, about 32% achieved occupancy and
+high L1/TEX traffic in the UHD sampler. Resolve the 8-bit NV12 layout
+before the filter taps and test unsigned range conversion separately.
+Measure both kernel time and whole-frame time at fixed camera motion.
+Keep the tap order and integer rounding. Reject differences against
+the fork and check planar input and P010 as controls.
 
 ## X5 shooting-mode field
 

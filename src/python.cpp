@@ -161,6 +161,7 @@ class PythonShot {
                             "cuda_kernel_s"_a = gpu.kernel_ms / 1000.,
                             "cuda_status_s"_a = gpu.lens_flag_ms / 1000.,
                             "cuda_status_bytes"_a = gpu.lens_flag_bytes,
+                            "cuda_exposure_allocations"_a = gpu.exposure_allocations,
                             "cuda_workspace_peak_bytes"_a = gpu.workspace_peak_bytes,
                             "cuda_output_s"_a = gpu.output_ms / 1000.,
                             "cuda_output_bytes"_a = gpu.output_bytes));

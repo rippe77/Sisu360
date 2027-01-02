@@ -273,7 +273,7 @@ void still_cuda(const Frame& frame, std::span<const View> fine, const View& view
 
 void expose_cuda(std::span<Job> jobs, grid::Pass pass, std::shared_ptr<Vec>& levels,
                  CUcontext context, CUstream input, void* output, size_t pitch,
-                 const DeviceTarget* target, GpuProfile* profile) {
+                 const DeviceTarget* target, GpuProfile* profile, ExposureWorkspace* reuse) {
     CurrentContext current(context);
     const auto stream = target ? target_stream(context, input, *target) : input;
     const auto& first = jobs.front();
@@ -289,16 +289,17 @@ void expose_cuda(std::span<Job> jobs, grid::Pass pass, std::shared_ptr<Vec>& lev
     using Clock = std::chrono::steady_clock;
     const auto allocation_start = profile ? Clock::now() : Clock::time_point{};
     const size_t accumulator = size_t(first.width) * first.height * sizeof(Vec);
+    const auto release = [context](void* ptr) noexcept {
+        if (cuCtxPushCurrent(context) == CUDA_SUCCESS) {
+            cudaFree(ptr);
+            CUcontext previous;
+            cuCtxPopCurrent(&previous);
+        }
+    };
     if (pass.share == 0 && !levels) {
         Vec* image;
         check_cuda(cudaMalloc(&image, accumulator), "allocate exposure accumulator");
-        levels.reset(image, [context](Vec* ptr) {
-            if (cuCtxPushCurrent(context) == CUDA_SUCCESS) {
-                cudaFree(ptr);
-                CUcontext previous;
-                cuCtxPopCurrent(&previous);
-            }
-        });
+        levels.reset(image, release);
     }
     pass.levels = levels.get();
 
@@ -308,9 +309,25 @@ void expose_cuda(std::span<Job> jobs, grid::Pass pass, std::shared_ptr<Vec>& lev
     static_assert(std::is_trivially_copyable_v<Job>);
     const size_t scratch = jobs.size_bytes() + scratch_bytes(first, int(jobs.size()));
     const size_t bytes = scratch + (download ? row * first.height : 0);
-    uint8_t* storage;
-    check_cuda(cudaMalloc(&storage, bytes), "allocate exposure workspace");
-    std::unique_ptr<void, decltype(&cudaFree)> workspace(storage, cudaFree);
+    // Retain at most one UHD BGR16 image plus the corner grid per shot.
+    // Oversized views still render, with storage local to this pass.
+    constexpr size_t retained_limit = 64u << 20;
+    ExposureWorkspace local;
+    if (reuse && bytes > retained_limit) {
+        *reuse = {};
+        reuse = nullptr;
+    }
+    auto& workspace = reuse ? *reuse : local;
+    if (workspace.capacity < bytes) {
+        workspace = {};
+        uint8_t* memory;
+        check_cuda(cudaMalloc(&memory, bytes), "allocate exposure workspace");
+        workspace.data.reset(memory, release);
+        workspace.capacity = bytes;
+        if (profile)
+            ++profile->exposure_allocations;
+    }
+    auto* storage = workspace.data.get();
     if (profile)
         profile->allocation_ms +=
             std::chrono::duration<double, std::milli>(Clock::now() - allocation_start).count();
@@ -363,7 +380,7 @@ void expose_cuda(std::span<Job> jobs, grid::Pass pass, std::shared_ptr<Vec>& lev
     if (profile) {
         profile->views += jobs.size();
         profile->workspace_peak_bytes = std::max<uint64_t>(
-            profile->workspace_peak_bytes, bytes + (levels ? accumulator : 0));
+            profile->workspace_peak_bytes, workspace.capacity + (levels ? accumulator : 0));
         profile->descriptor_bytes += jobs.size_bytes();
         profile->descriptors_ms += times->start.since(times->descriptors);
         profile->kernel_ms += times->kernel.since(times->start);

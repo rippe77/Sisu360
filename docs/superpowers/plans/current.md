@@ -320,11 +320,13 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] [Separate API wait from actual copy time](../../validation.md#host-waits-and-video-api-timing)
      using correlated device and runtime intervals. Add separate optional
      aggregate video decoder and encoder utilization to `--host-load`.
-   - [ ] Test [exposure storage reuse](../../improvement-candidates.md#cuda-storage-across-a-moving-shot)
-     separately. Check the effect on host and device memory and avoid
-     extending buffer lifetimes without a measured benefit.
-   - [ ] Profile the remaining CUDA arithmetic and single- and multi-sample
-     exposure costs. Repeat the matched timings for four analysis views,
+   - [x] [Reuse bounded exposure storage](../../validation.md#bounded-cuda-exposure-storage)
+     and measure active and retained allocations, repeated long exports
+     and exact output. Keep caller and per-picture state independent.
+   - [x] [Profile corner projection and sampling](../../validation.md#projection-kernel-profile)
+     with hardware counters and identify register use and cache traffic.
+   - [ ] Compare single- and multi-sample exposure costs on matched
+     camera moves. Repeat the matched timings for four analysis views,
      fine stills and longer preview and export runs. Measure the now larger
      share of decode, output staging and encode time before choosing the
      next optimization.

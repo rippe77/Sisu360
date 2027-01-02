@@ -621,7 +621,8 @@ reference::Exposure::Exposure(const View& view, size_t samples, void* output, si
 }
 
 void reference::Exposure::add(const Frame& frame, std::span<const View> views,
-                              [[maybe_unused]] GpuProfile* profile) {
+                              [[maybe_unused]] GpuProfile* profile,
+                              [[maybe_unused]] ExposureWorkspace* workspace) {
     require(!views.empty() && views.size() <= total_ - count_, "invalid exposure sample count");
     const auto& data = FrameAccess::get(frame);
     require(!source_ || source_ == data.meta, "different sources in exposure");
@@ -657,7 +658,7 @@ void reference::Exposure::add(const Frame& frame, std::span<const View> views,
     if (device_ || data.pic[0]->format == AV_PIX_FMT_CUDA) {
         const auto& device = cuda_source(data);
         expose_cuda(jobs, pass, device_levels_, device.cuda_ctx, device.stream, output_, pitch_,
-                    device_, profile);
+                    device_, profile, workspace);
     } else
 #endif
     {

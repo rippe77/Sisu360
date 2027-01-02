@@ -110,7 +110,10 @@ def test_shot_opencv_cuda_delivers_multiframe_exposure(tmp_path, strips, bits, p
         assert s.render_shot_cuda(shot, index, target, stream=stream) is target
         assert target.cudaPtr() == ptr
         pixels = storage.download()
-        np.testing.assert_array_equal(pixels[:, 2:98], host.render(index))
+        # Reuse the same Shot across pitched device and larger host scratch.
+        reference = host.render(index)
+        np.testing.assert_array_equal(pixels[:, 2:98], reference)
+        np.testing.assert_array_equal(shot.render(index), reference)
         assert np.all(pixels[:, [0, 1, 98, 99]] == 31)
 
     with pytest.raises(ValueError, match="matching size"):

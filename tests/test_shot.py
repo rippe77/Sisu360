@@ -37,6 +37,28 @@ def digest():
     return value.digest()
 
 
+@pytest.mark.skipif(os.getenv("SISU360_TEST_CUDA") != "1", reason="optional NVDEC and CUDA")
+@pytest.mark.parametrize("size", [(320, 180), (4096, 2752)])
+def test_shot_reuses_only_bounded_cuda_scratch(tmp_path, strips, size):
+    path = moving_chart(tmp_path, strips, "tail")
+    request = spec(1, 180)
+    request.stabilization = "world"
+    request.width, request.height = size
+    request.yaw_deg = [key(0, 0), key(2, 4000 / size[0])]
+    shot = s.open_shot(path, request, backend="cuda", prefetch=True)
+    views = shot.samples(1)
+    assert len(views) > 1 and len({sample.source_frame for sample in views}) == 1
+    control, first = shot._render_timed(1)
+    assert first["cuda_exposure_allocations"] == 1
+    assert first["cuda_workspace_peak_bytes"] > control.nbytes
+    retained = control.nbytes < 64 << 20
+    for _ in range(2):
+        pixels, again = shot._render_timed(1)
+        assert again["cuda_exposure_allocations"] == int(not retained)
+        assert again["cuda_workspace_peak_bytes"] == first["cuda_workspace_peak_bytes"]
+        np.testing.assert_array_equal(pixels, control)
+
+
 def test_software_upload_requires_cuda(tmp_path):
     with pytest.raises(ValueError, match="software_decode requires CUDA"):
         s.open_shot(tmp_path / "unused", spec(), software_decode=True)
@@ -116,6 +138,7 @@ def test_shot_combines_selected_source_groups(tmp_path, strips, backend):
         assert stats["cuda_descriptors_s"] >= 0
         assert stats["cuda_output_bytes"] == pixels.nbytes
         assert stats["cuda_workspace_peak_bytes"] >= pixels.nbytes + pixels.size * 4
+        assert stats["cuda_exposure_allocations"] == 0
         assert stats["cuda_optics_bytes"] == stats["cuda_status_bytes"] == 0
     else:
         assert all(value == 0 for name, value in stats.items() if name.startswith("cuda_"))
