@@ -448,6 +448,7 @@ struct Source::Impl {
     std::optional<int64_t> previous_seam_pts;
     std::vector<seam::Spot> spots;
     std::vector<seam::Pair> overlap;
+    std::shared_ptr<seam::DeviceSamples> device_overlap;
     std::shared_ptr<AVBufferRef> reduction_pool, upload_pool;
     std::optional<ReferenceNormalization> normalization;
     uint64_t updates = 0;
@@ -766,6 +767,10 @@ struct Source::Impl {
         i.backend=resident?"cuda":(device?"nvdec":"cpu");
         try_initial_nvdec = device && opt.backend == "auto";
         try {
+#ifdef SISU360_CUDA
+            if (resident && !spots.empty())
+                device_overlap = cuda_seam_samples(device, spots);
+#endif
             if (i.ilog_to_rec709) {
 #ifdef SISU360_CUDA
                 if (resident)
@@ -913,7 +918,7 @@ struct Source::Impl {
                                                          double settle_frames, StageTimes* timing) {
         {
             const StageTimer gathering(timing ? &timing->seam_gather_s : nullptr);
-            sample_overlap(data, spots, overlap);
+            sample_overlap(data, spots, overlap, device_overlap.get());
         }
         const StageTimer solving(timing ? &timing->seam_solve_s : nullptr);
         return std::make_shared<const seam::Result>(seam::compare(overlap, previous, settle_frames));

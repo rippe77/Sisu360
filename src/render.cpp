@@ -557,7 +557,7 @@ std::vector<seam::Spot> seam_spots(const Metadata& m) {
 }
 
 void sample_overlap(const FrameData& data, std::span<const seam::Spot> grid,
-                    std::span<seam::Pair> output) {
+                    std::span<seam::Pair> output, [[maybe_unused]] seam::DeviceSamples* samples) {
     const auto& info = data.meta->info;
     require(grid.size() == seam::count && output.size() == grid.size(), "invalid overlap grid");
     Surface input[2];
@@ -575,7 +575,8 @@ void sample_overlap(const FrameData& data, std::span<const seam::Spot> grid,
 #ifdef SISU360_CUDA
     if (info.backend == "cuda") {
         const auto& device = cuda_source(data);
-        gather_cuda(input[0], input[1], grid.data(), output.data(), device.cuda_ctx, device.stream);
+        require(samples != nullptr, "missing CUDA overlap storage");
+        gather_cuda(input[0], input[1], samples, output.data(), device.cuda_ctx, device.stream);
         return;
     }
 #endif

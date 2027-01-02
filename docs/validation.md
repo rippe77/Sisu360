@@ -3393,3 +3393,40 @@ The strict decoded-frame comparison **failed** for x264. See the
 [separate uncompressed comparison and repeated synthetic encodes](#rgb48-and-x264-repeatability-on-the-long-x4-export).
 No raw difference was waived. Keep this failure visible when rerunning
 the matrix with the original codec settings.
+
+## Reusing CUDA seam storage
+
+Repeat the [CUDA and video API trace](#cuda-and-video-api-trace)
+on the `da3ee77` control and the same build with per-source storage.
+Change `--grid-uploads 36` to `--grid-uploads 1` for the latter.
+Each source owns its calibrated coordinates and mutable sample area.
+Solved corrections belong to the selected picture. Test distinct
+calibrations concurrently with `tests/test_reference_seam.py`, including
+backward access and frames retained across a source close.
+
+On all three 36-picture routes the 272,640-byte host-to-device grid
+transfer count fell from 36 to one. The 408,960-byte device-to-host
+sample count stayed at 36. There was no full image transfer on direct
+or prefetch. The pinned control still had 36 in each direction.
+All six MP4 files were identical. The direct trace went from 73 to
+37 `cudaMalloc` calls and 74 to 38 `cudaFree` calls. One driver
+allocation and release replaced the per-frame grid allocations. Peak
+tracked device and array bytes increased by 681,600 per live reader,
+from 766,393,828 to 767,075,428 on direct and prefetch, or 791,277,028
+to 791,958,628 on the host round trip.
+
+Outside the profiler, alternate fresh processes five times per route
+on the first 240 outputs of the [same X4 turn](#sustained-4k-x4-export).
+Rotate route order, measure whole-process time with host load and
+compare complete MP4 bytes. All 30 exports matched. Report the two
+median rates and the median of the five paired throughput changes.
+
+| Route | Before fps | Reuse fps | Paired change | Total CPU range |
+|---|---:|---:|---:|---:|
+| Direct | 34.47 | 34.89 | +1.03% | 14.8–17.9% |
+| Host round trip | 29.80 | 29.80 | 0.00% | 15.8–19.2% |
+| Prefetch | 42.47 | 42.70 | −0.10% | 15.1–20.4% |
+
+The rates overlap and the direction varied across pairs. Retain the
+change for the bounded reduction in transfers and allocations. These
+timings do not establish an end-to-end speedup.

@@ -1,11 +1,5 @@
 // Reference I-Log curve, gamut and display fit from reframe360 grade.blood.
 #include "detail.hpp"
-#ifdef SISU360_CUDA
-#include "cuda_context.hpp"
-extern "C" {
-#include <libavutil/hwcontext_cuda.h>
-}
-#endif
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -91,33 +85,4 @@ void configure_color(Info& info, bool convert) {
     info.output_primaries = "bt709";
     info.output_transfer = "bt709";
 }
-
-#ifdef SISU360_CUDA
-Grade cuda_ilog_table(AVBufferRef* device) {
-    // Retained frames share the allocation, including after the source closes.
-    auto owner = std::shared_ptr<AVBufferRef>(av_buffer_ref(device),
-                                              [](AVBufferRef* ref) { av_buffer_unref(&ref); });
-    if (!owner)
-        throw std::bad_alloc();
-    const auto* hw = reinterpret_cast<const AVHWDeviceContext*>(owner->data);
-    require(hw->type == AV_HWDEVICE_TYPE_CUDA, "expected CUDA grade device");
-    const auto context = static_cast<const AVCUDADeviceContext*>(hw->hwctx)->cuda_ctx;
-    const auto table = ilog_table();
-    CurrentContext current(context);
-    constexpr size_t bytes = grade_count * sizeof(GradePoint);
-    CUdeviceptr memory;
-    if (cuMemAlloc(&memory, bytes) != CUDA_SUCCESS)
-        throw std::runtime_error("cannot allocate CUDA grade table");
-    Grade result(reinterpret_cast<GradePoint*>(memory), [context, owner](const GradePoint* ptr) {
-        if (cuCtxPushCurrent(context) == CUDA_SUCCESS) {
-            cuMemFree(reinterpret_cast<CUdeviceptr>(ptr));
-            CUcontext previous;
-            cuCtxPopCurrent(&previous);
-        }
-    });
-    if (cuMemcpyHtoD(memory, table.get(), bytes) != CUDA_SUCCESS)
-        throw std::runtime_error("cannot upload CUDA grade table");
-    return result;
-}
-#endif
 } // namespace sisu360::reference

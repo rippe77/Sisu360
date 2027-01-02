@@ -19,7 +19,7 @@ void project_cuda(const Job&, CUcontext, CUstream, const DeviceTarget&);
 struct GpuProfile;
 void launch_cells(Job, const CellOptics*, uint8_t*, size_t, unsigned*, CUstream);
 void project_cuda_to_host(const Job&, CUcontext, CUstream, void*, size_t, GpuProfile* = nullptr);
-void gather_cuda(const Surface&, const Surface&, const seam::Spot*, seam::Pair*, CUcontext,
+void gather_cuda(const Surface&, const Surface&, seam::DeviceSamples*, seam::Pair*, CUcontext,
                  CUstream);
 #endif
 

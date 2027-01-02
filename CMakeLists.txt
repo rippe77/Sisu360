@@ -35,7 +35,7 @@ if(SISU360_CUDA)
   enable_language(CUDA)
   find_package(CUDAToolkit REQUIRED)
   target_compile_definitions(sisu360 PRIVATE SISU360_CUDA=1)
-  target_sources(sisu360 PRIVATE src/cuda.cu src/reference_cells.cu)
+  target_sources(sisu360 PRIVATE src/cuda.cu src/reference_cells.cu src/cuda_storage.cpp)
   # The reference renderer rounds after each multiply and add. Keep its
   # reconstruction order without changing the existing native kernels.
   set_source_files_properties(src/reference_cells.cu PROPERTIES COMPILE_OPTIONS

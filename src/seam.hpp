@@ -20,6 +20,12 @@ struct Pair {
 struct Spot {
     std::uint16_t x[2], y[2];
 };
+// One private device buffer per CUDA source. The calibrated locations are
+// immutable. Only the source reader writes to the sample area.
+struct DeviceSamples {
+    Spot spots[count];
+    Pair pairs[count];
+};
 struct Bin {
     double apart; // radians, back minus front
     Vec colour;   // Y, Cb, Cr, front minus back

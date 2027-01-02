@@ -188,26 +188,19 @@ void reduce_cuda(const reference::Reduction& source, const reference::ReducedPic
     check_cuda(cudaStreamSynchronize(stream), "complete X4 reduction");
 }
 
-void gather_cuda(const Surface& front, const Surface& back, const seam::Spot* grid,
+void gather_cuda(const Surface& front, const Surface& back, seam::DeviceSamples* buffer,
                  seam::Pair* samples, CUcontext context, CUstream input) {
     CurrentContext current(context);
-    constexpr size_t upload = seam::count * sizeof(seam::Spot);
-    constexpr size_t download = seam::count * sizeof(seam::Pair);
-    static_assert(upload == 272640 && download == 408960);
-    seam::Spot* spots = nullptr;
-    check_cuda(cudaMalloc(&spots, upload + download), "allocate seam samples");
-    const std::unique_ptr<void, decltype(&cudaFree)> buffer(spots, cudaFree);
-    auto* pairs = reinterpret_cast<seam::Pair*>(spots + seam::count);
-    check_cuda(cudaMemcpyAsync(spots, grid, upload, cudaMemcpyHostToDevice, input),
-               "upload seam grid");
+    constexpr size_t download = sizeof(buffer->pairs);
+    static_assert(sizeof(buffer->spots) == 272640 && download == 408960);
     constexpr int block = 256;
-    gather_overlap<<<(seam::count + block - 1) / block, block, 0, input>>>(front, back, spots, pairs);
+    gather_overlap<<<(seam::count + block - 1) / block, block, 0, input>>>(
+        front, back, buffer->spots, buffer->pairs);
     const auto launched = cudaGetLastError();
     const auto copied = launched == cudaSuccess
-                            ? cudaMemcpyAsync(samples, pairs, download, cudaMemcpyDeviceToHost, input)
+                            ? cudaMemcpyAsync(samples, buffer->pairs, download, cudaMemcpyDeviceToHost, input)
                             : launched;
-    // Both host buffers and decoded surfaces must remain alive through all
-    // queued operations, including an error after a successful grid upload.
+    // Complete the readback before solving or reusing this source's sample area.
     check_cuda(cudaStreamSynchronize(input), "complete seam measurement");
     check_cuda(launched, "launch seam measurement");
     check_cuda(copied, "download seam samples");

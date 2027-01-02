@@ -336,3 +336,23 @@ record the trailer and stream color fields separately, compare P010
 codes on saturated patches after software and NVDEC normalization, then
 compare the graded RGB48 before encoding. Do not infer the recording
 curve from the output appearance or the transfer flag alone.
+
+## CUDA storage across a moving shot
+
+The [36-picture NVENC trace](validation.md#cuda-and-video-api-trace)
+showed 73 runtime allocations and 74 frees. The overlap grid is
+constant for one calibrated reader. Keep its sample coordinates and
+one mutable gather area on the device until that reader closes. Keep
+the solved correction in each frame so old frames and concurrent
+sources are independent. Require a single 272,640-byte grid upload
+per source and 36 unchanged 408,960-byte readbacks in the same trace.
+
+The two-sample UHD exposure then requests the same corner and
+descriptor workspace on consecutive draws. Try retaining only its
+high-water allocation on one synchronous shot. Compare device,
+one-picture prefetch and host delivery before and after the change.
+Check peak device allocation, allocation calls, earlier failures,
+backward seeks and retained output bytes. Keep frame rendering safe
+across callers. Measure the extra idle storage for a shot that stays
+open. A host BGR16 destination needs 49,766,400 bytes more scratch
+at UHD than writing directly to an application GPU buffer.

@@ -617,3 +617,34 @@ def test_cuda_overlap(tmp_path):
         for tick in (200, 80, 120, 40, 160):
             np.testing.assert_array_equal(cpu.seek_pts(tick)._seam(), device.seek_pts(tick)._seam())
         assert cpu.seam_updates == device.seam_updates == 6 and device.downloads == 0
+
+
+@pytest.mark.skipif(os.getenv("SISU360_TEST_CUDA") != "1", reason="optional NVDEC and CUDA")
+def test_concurrent_sources_keep_separate_cuda_overlap_grids(tmp_path):
+    original = encode(tmp_path / "source", "original.mp4", "-f", "lavfi", "-i",
+                      "testsrc2=s=256x128:r=25", "-frames:v", "6", "-c:v", fixture_encoder(),
+                      "-pix_fmt", "yuv420p", "-video_track_timescale", "1000")
+    alternate = tmp_path / "alternate.mp4"
+    alternate.write_bytes(original.read_bytes())
+    calibrated(original, focal=48)
+    calibrated(alternate, focal=42)
+    options = dict(lens="bare", seam="reframe")
+    order = [0, 40, 80, 200, 40, 160]
+
+    def read(source):
+        return [source.seek_pts(tick) for tick in order]
+
+    def expected(path):
+        with s.open(path, **options) as source:
+            return [frame._seam() for frame in read(source)]
+
+    controls = [expected(path) for path in (original, alternate)]
+    assert not np.array_equal(*controls)
+    with (s.open(original, backend="cuda", **options) as first,
+          s.open(alternate, backend="cuda", **options) as second,
+          ThreadPoolExecutor(max_workers=2) as workers):
+        sequences = list(workers.map(read, (first, second)))
+        assert first.downloads == second.downloads == 0
+    # Retained corrections must not alias either reader's reusable scratch.
+    for frames, expected_bins in zip(sequences, controls, strict=True):
+        np.testing.assert_array_equal([frame._seam() for frame in frames], expected_bins)

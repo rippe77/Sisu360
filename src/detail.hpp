@@ -55,5 +55,7 @@ struct FrameAccess {
 Surface decoded_surface(const AVFrame&);
 void reduce_x4(FrameData&, AVBufferRef* pool);
 std::vector<seam::Spot> seam_spots(const Metadata&);
-void sample_overlap(const FrameData&, std::span<const seam::Spot>, std::span<seam::Pair>);
+std::shared_ptr<seam::DeviceSamples> cuda_seam_samples(AVBufferRef*, std::span<const seam::Spot>);
+void sample_overlap(const FrameData&, std::span<const seam::Spot>, std::span<seam::Pair>,
+                    seam::DeviceSamples*);
 }
