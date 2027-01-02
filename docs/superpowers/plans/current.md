@@ -61,9 +61,13 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      `32602a6` the CLI selects individual frames for a sheet and has no
      interactive display loop. Keep continuous delivery and any future
      display timing separate from sheet timing.
-   - [ ] Investigate repeated four-second review requests. The legacy
-     renderer reuses a clip. Check whether a private lossless cache
-     saves enough time, including validation and image loading.
+   - [x] Measure [lossless review cache reuse](../../consumer.md#repeated-x4-review-with-a-lossless-cache)
+     on both X4 rates. Verify invalidation, damaged frames, storage
+     failure and rollback. Keep the setting off by default on the
+     integration branch.
+   - [ ] Exercise selected and legacy shots together in a longer review
+     sheet. Verify per-shot invalidation across revisions, labels,
+     sync-event sampling and rollback without changing the existing edit.
 2. [x] **Build and verify optional CUDA OpenCV.** Build OpenCV 5.1 with
    Python bindings and the CUDA modules on Windows and Linux in isolated
    development environments. Verify four views from one decoded X4 instant

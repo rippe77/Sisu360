@@ -169,3 +169,35 @@ fork's encoder. The one-second raw control also varied roll by 10°.
 Compression can change the legacy sheet's pixels. The cold advantage
 does not carry over to repeated four-second requests. Preserve rollback
 and check cache invalidation before considering a consumer change.
+
+#### Repeated X4 review with a lossless cache
+
+[SisuCutAI revision 8db4e72](https://github.com/rippe77/sisucutai/commit/8db4e72c38b955100287325a3fd87a44324b2375)
+adds an optional local cache for shots already selected for the X4
+review path. Set `sisu360_preview_cache = true` in the private pilot
+configuration to enable it. Disable it to return to in-memory rendering.
+The key includes the verified source and proxy identity, renderer pixel
+revision, camera settings and selected positions. Each frame owns a
+contiguous NumPy allocation as required by `render_into`. Five 960 × 540
+BGR8 images and a key-bound SHA-256 checksum take 7,776,032 bytes per
+shot. A write requires at least 1 GiB of remaining free space. There is
+no automatic eviction. The files are private image data.
+
+Repeat the four-second CLI measurement above with three fresh projects
+per rate, alternating which runs first, the uncached request or the
+cache fill and immediate reuse. The table shows Windows medians in
+seconds, including validation, labels and sheet output.
+
+| X4 LRV | Disabled | Fill | Reuse |
+|---|---:|---:|---:|
+| 24 | 1.483 | 1.505 | 0.933 |
+| 30000/1001 | 1.520 | 1.472 | 0.931 |
+
+Aggregate CPU usage ranged from 13% to 26.5%. All 18 calls gave
+byte-identical sheets within each project and created no video. A
+single WSL2 Linux 24 fps project passed the same three checks. The
+31 focused tests passed on both platforms, including damaged entries,
+camera and renderer changes, portrait output and unavailable storage.
+The full Windows suite passed with the installed wheel (760 tests) and
+without Sisu360 (755 passed and five optional skips). The consumer's
+default configuration continues to use the original renderer.
