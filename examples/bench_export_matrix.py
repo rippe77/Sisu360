@@ -33,8 +33,12 @@ GROUPS = {"upstream": "x264", "cpu": "x264", "upload": "x264",
 
 def settings(count, *, shutter=None):
     require(2 <= count <= FRAMES, "expected 2 to 1350 frames")
-    if shutter is None:
+    # Cache keys include the serialized shot. Preserve the original integer
+    # default, normalize signed zero and keep fractional CLI values exact.
+    if shutter is None or shutter == 180:
         shutter = 180
+    else:
+        shutter = float(shutter) if shutter else 0.0
     require(0 <= shutter <= 360, "shutter must be in [0, 360]")
     # The last sample is one frame before the end of one full revolution.
     return SimpleNamespace(width=3840, height=2160, frames=count, rate=RATE, layout="insta",

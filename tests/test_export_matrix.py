@@ -425,3 +425,19 @@ def test_rgb48_shutter_reaches_both_camera_paths(matrix, monkeypatch, capsys, an
         opts.shutter = invalid
         with pytest.raises(matrix.Mismatch, match="shutter"):
             check.compare(opts)
+
+
+def test_equivalent_shutters_share_a_reference_key(matrix, tmp_path):
+    from shot_cache import cache_path
+
+    env, source = matrix.inputs(matrix.settings(36))
+
+    def key(angle):
+        args = matrix.settings(36, shutter=angle)
+        _, payload = matrix.shot_settings(args, source, matrix.RATE, 16)
+        return cache_path(tmp_path, payload, source, sys.executable, env["FFMPEG"],
+                          ["raw-rgb48-v1", "fork"])
+
+    assert key(None) == key(180) == key(180.0)
+    assert key(0) == key(0.0) == key(-0.0)
+    assert len({key(None), key(0), key(179.999), key(180.001)}) == 4
