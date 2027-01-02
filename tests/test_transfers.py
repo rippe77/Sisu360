@@ -1,10 +1,11 @@
 """Synthetic profiler checks without CUDA, Nsight or a physical GPU."""
 from contextlib import closing
 import sqlite3
+import sys
 
 import pytest
 
-from check_transfers import check_trace, peak_device_bytes
+from check_transfers import check_trace, main, peak_device_bytes
 
 
 @pytest.mark.parametrize("mode,projection,sizes", [
@@ -61,6 +62,15 @@ def test_device_peak_tracks_overlaps_and_reuse():
     with closing(sqlite3.connect(":memory:")) as db:
         memory_trace(db)
         assert peak_device_bytes(db) == 120
+
+
+def test_peak_from_one_private_trace(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "private trace.sqlite"
+    with closing(sqlite3.connect(path)) as db:
+        memory_trace(db)
+    monkeypatch.setattr(sys, "argv", ["check_transfers", "--memory", str(path)])
+    main()
+    assert capsys.readouterr().out.strip() == "peak live device and array bytes 120"
 
 
 @pytest.mark.parametrize("change", [

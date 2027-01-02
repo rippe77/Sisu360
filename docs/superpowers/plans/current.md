@@ -120,9 +120,12 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      with projection on request. Check exact frames, audio and packet times.
      Retain the [direct interpolation experiment](../../improvement-candidates.md#direct-horizontal-interpolation)
      for owner review. Keep all intermediate roundings in production.
-   - [ ] Verify prefetch on longer mixed timelines and measure device
-     memory peaks, cancellation and repeated edit points before enabling
-     it in a consumer.
+   - [x] [Check CUDA prefetch across nine shot instances](../../validation.md#prefetch-across-edits-and-early-stops)
+     with repeated edit points, early stops between requests and traced
+     peak device allocations. Compare all 795 output images.
+   - [ ] Check prefetch with a consumer writer on a continuous mixed
+     timeline, including cancellation, encoder drain and audio offsets,
+     before enabling it in a consumer.
    - [ ] Qualify the consumer writer at exact fractional rates with the
      required color metadata and original audio. Compare the same export
      configuration with the pinned fork. Reuse the consumer's audio mix

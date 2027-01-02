@@ -2912,6 +2912,32 @@ cover repeated access, seeks with an unused prefetched picture, a
 clipped range, recovery around a damaged next packet and CUDA OpenCV
 targets with pitched storage across multiple shutter groups.
 
+#### Prefetch across edits and early stops
+
+On Windows, run three cycles with one open CUDA shot at a time. Start
+with tagged 30000/1001 bare X4, then 30000/1001 MAX, then untagged 24 fps
+bare X4. Use the original and its native clock for each. Set 120 output
+pictures, 1920 × 1080 host BGR8, World, stereographic, pitch −5°, FOV
+110° and 180° shutter. Interpolate source index 23 to 143 and yaw 68°
+to 100° linearly over output positions 0 to 120.
+
+In cycles one and three render 0 through 119, then 119, 60, 60 and 0.
+In cycle two stop after index 16 and drop the shot with its unused
+prefetch. Reopen for each edit. Compare the digest of all 795 images
+in order in independent processes with prefetch off and on. They matched.
+Peak process working sets were 721,383,424 and 724,742,144 bytes,
+respectively, with aggregate CPU usage of 18–22%. After releasing the
+last shot the working sets were 243,060,736 and 243,544,064 bytes.
+
+Repeat each process under Nsight Systems with CUDA memory tracking
+and export to SQLite. Use `python tests/check_transfers.py --memory TRACE.sqlite`
+on each complete local trace. Both contained 795 output copies of
+6,220,800 bytes. All traced CUDA device and array allocations balanced,
+with an identical peak of 503,250,052 bytes. This excludes untracked
+driver and decoder memory. The test stops between requests. It does
+not cover interruption within a call, the consumer writer, or muxing
+across different clocks.
+
 ## GPU shot output and original audio export proof
 
 `render_shot_cuda` exposes the existing CUDA shot renderer through the

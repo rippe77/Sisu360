@@ -171,6 +171,15 @@ def test_prefetch_stops_at_cut_and_recovers_from_seeks(tmp_path, strips, backend
     cut = s.open_shot(path, request, backend=backend, prefetch=True, end_frame=1)
     np.testing.assert_array_equal(cut.render(0), expected[0])
     assert cut._decoder_counts()["decoded"] == 2
+    del cut, shot
+    # Stop between requests, leaving an unused picture in the future.
+    # A new edit must start with independent decoder state.
+    for stop in (1, 2, 1, 3):
+        edit = s.open_shot(path, request, backend=backend, prefetch=True)
+        for i in range(stop):
+            np.testing.assert_array_equal(edit.render(i), expected[i])
+        assert edit._decoder_counts()["decoded"] == 2 * min(stop + 1, 3)
+        del edit
 
 
 def test_max_shot_rejects_manual_lens_profile(tmp_path, strips):

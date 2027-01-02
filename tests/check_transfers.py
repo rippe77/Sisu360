@@ -64,10 +64,16 @@ def peak_device_bytes(db):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path)
+    parser.add_argument("path", type=Path, help="fixture directory or one SQLite export with --memory")
     parser.add_argument("--memory", action="store_true", help="require complete CUDA memory events")
     args = parser.parse_args()
-    folder = args.directory
+    folder = args.path
+    if folder.is_file():
+        if not args.memory:
+            parser.error("single-trace inspection requires --memory")
+        with closing(sqlite3.connect(folder.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            print(f"peak live device and array bytes {peak_device_bytes(db)}")
+        return
     for mode in ("nvdec", "host", "device"):
         path = (folder / f"{mode}.sqlite").resolve(strict=True)
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
