@@ -153,6 +153,20 @@ def test_motion_records(tmp_path, video, change):
                 action(path, lens="bare", motion=True)
 
 
+def test_selected_x4_stills_reuse_exact_forward_progress(tmp_path, video):
+    path = tmp_path / "selected.mp4"
+    path.write_bytes(video + trailer("ok"))
+    with s.open(path, lens="bare", motion=True, seam="reframe", seam_history="selected") as source:
+        start, step = source.info.start_pts, source.info.motion_step_pts
+        assert source.seek_pts(start).pts == start
+        seeks, decoded = source.seeks, source.decoded
+        assert source.seek_pts(start + 2 * step).pts == start + 2 * step
+        assert source.seeks == seeks and source.decoded == decoded + 4
+        assert source.seam_updates == 2
+        assert source.seek_pts(start + step // 2).pts == start
+        assert source.seeks == seeks + 2 and source.seam_updates == 3
+
+
 @pytest.mark.parametrize("change", ["ok", "one_table"])
 def test_reference_rows(tmp_path, video, change):
     path = tmp_path / "synthetic.mp4"

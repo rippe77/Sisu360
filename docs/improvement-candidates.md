@@ -72,11 +72,11 @@ division, the same sensor samples, padding and exact output.
 ### Decoder work in selected still batches
 
 The [12-instant X4 comparison](validation.md#selected-x4-still-batches)
-decoded 138 proxy pictures including preroll. Test short exact forward
-reads on a validated X4 clock against the current per-request seek.
-Preserve the selected seam observations and the order of repeat or
-backward requests. Measure timings and decoder counts at dense and
-sparse request intervals and retain exact decoded input and still pixels.
+originally decoded 138 proxy pictures including preroll. Reusing the
+decoder on short exact forward reads reduced the count to 59. Before
+changing the eight-picture bound, compare more request intervals and
+keyframe periods. Preserve the selected seam observations, request order
+and exact decoded input and still pixels.
 
 ## GPU-resident YUV output for video
 

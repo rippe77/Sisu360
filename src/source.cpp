@@ -804,6 +804,7 @@ struct Source::Impl {
     }
 
     static constexpr int max_forward_steps = 4;
+    static constexpr int max_still_steps = 8;
 
     std::shared_ptr<FrameData> read_forward_exact(int64_t before, int64_t step, int count) {
         std::shared_ptr<FrameData> current;
@@ -925,14 +926,17 @@ struct Source::Impl {
     }
 
     std::shared_ptr<FrameData> seek_pair(const Ticks& ticks, std::optional<int64_t> before) {
-        // The validated MAX motion clock supplies an exact CFR stride. Other
-        // sources use the regular seek path, including VFR floor selection.
-        if (m->max_motion && before && ticks[0] > *before) {
-            const auto delta = ticks[0] - *before;
-            const auto step = m->max_motion->ticks;
-            if (delta % step == 0 && delta / step <= max_forward_steps) {
+        // Use the validated motion clock for short exact skips. In a still
+        // batch only the returned picture contributes to the seam filter.
+        const bool x4_still = m->motion && m->info.seam_history == "selected";
+        if ((m->max_motion || x4_still) && before && ticks[0] > *before) {
+            const auto delta = uint64_t(ticks[0]) - uint64_t(*before);
+            const auto step = m->info.motion_step_pts;
+            const auto distance = delta / uint64_t(step);
+            const auto limit = uint64_t(x4_still ? max_still_steps : max_forward_steps);
+            if (delta % uint64_t(step) == 0 && distance <= limit) {
                 try {
-                    if (auto picture = read_forward_exact(*before, step, int(delta / step)))
+                    if (auto picture = read_forward_exact(*before, step, int(distance)))
                         return picture;
                 } catch (const std::invalid_argument&) {
                     // Retry at the seek target if the intervening span is invalid.

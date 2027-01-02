@@ -2234,6 +2234,22 @@ utilisation over these pairs ranged from about 30% to 59%. Sisu360
 decoded 138 track pictures including preroll and reused each selected
 picture for its four views.
 
+A later Windows comparison isolated decoder progress in seven alternating
+pairs per workload. For exact forward steps of at most eight pictures on
+a validated X4 motion clock, reuse the current decoder. Only the selected
+picture updates the still seam. All 48 views in the dense test remained
+pixel-exact against the fork at both depths. Aggregate CPU utilisation
+was about 18–35%.
+
+| Source picture interval | Track pictures before / after | Median before | Median after |
+|---|---:|---:|---:|
+| 5 pictures | 138 / 59 | 0.605 s | 0.488 s |
+| 37 pictures | 130 / 130 | 0.623 s | 0.618 s |
+
+The dense request's median time spent seeking and drawing fell from
+0.353 s to 0.242 s. The sparse request still uses regular seeks. Reset
+and backward access retain their existing behavior.
+
 ### Moving preview delivered to OpenCV
 
 Run [the live preview check](../examples/bench_live_preview.py) on an
@@ -2305,6 +2321,10 @@ matched all four 1536 × 864 directions at both bit depths on all three
 recordings. An installed WSL2 CUDA wheel matched the eight Windows
 rasters on one of them. Synthetic checks also reject overlapping groups
 and ambiguous split-group tails.
+On one 25 fps original, the Windows CUDA renderer matched an eight-frame
+Panini World shot at 2× and a virtual shutter varying from 210° to 180°.
+All 76 shutter samples, three out-of-order replays, both uncompressed
+depths and all eight decoded H.264 NVENC output pictures matched.
 
 On WSL2, an installed wheel built with GCC 14.2 and CUDA 13.1 matched
 seven pictures from a clipped X4 LRV and five from a MAX original in the

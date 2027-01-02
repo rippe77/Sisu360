@@ -117,8 +117,10 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      MAX clock. Retain regular seeks for fractional instants and other
      Source timelines. Check that seeking can recover at a clean keyframe
      beyond a damaged picture.
-   - [ ] Measure forward Source access on X4 and VFR inputs before
-     extending the shortcut to seam reconstruction and floor selection.
+   - [x] Reuse short exact advances in X4 selected still batches.
+     Measure dense and sparse intervals and check the same fork stills.
+   - [ ] Measure forward Source access on timeline X4 and VFR inputs
+     before extending the shortcut to seam reconstruction and floor selection.
 3. [ ] **Separate measured costs on the exact presets.** Measure direct
    analysis views and interactive preview first. Extend the diagnostic
    [preview timing](../../validation.md#first-matched-timing-of-the-reference-preview-path)
