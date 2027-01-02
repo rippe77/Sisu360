@@ -8,7 +8,6 @@
 #include "grid.cuh"
 #include "reduction.cuh"
 #include <algorithm>
-#include <array>
 #include <cstring>
 #include <limits>
 #include <numbers>
@@ -252,32 +251,6 @@ template <class T> struct Scanline {
     }
 };
 
-// A projected sample reads 16 luma and eight chroma codes. Expand the
-// 256 possible input values once for planar 8-bit software decoding.
-struct PlaneLevels {
-    std::array<float, 256> luma{}, chroma{};
-
-    constexpr explicit PlaneLevels(bool full) {
-        for (int i = 0; i < 256; ++i) {
-            luma[i] = float(limited10(i * 4, full, false) * 64);
-            chroma[i] = float(limited10(i * 4, full, true) * 64);
-        }
-    }
-};
-
-Vec sample_region(reference::Region region, float u, float v) {
-    const auto& s = region.s;
-    if (s.depth != 8 || s.packed)
-        return region.interior(u, v);
-    static constexpr PlaneLevels full(true), limited(false);
-    const auto& levels = s.full ? full : limited;
-    return reference::Region::filter(u, v, [&](int channel, int x, int y) {
-        const auto* row = s.planes[channel] + std::ptrdiff_t(y) * s.pitch[channel];
-        const int col = x + (channel ? region.offset / 2 : region.offset);
-        return (channel ? levels.chroma : levels.luma)[row[col]];
-    });
-}
-
 int single_lens(const grid::Corner* points) {
     const int k = points[0].weight[0] == 1 ? 0 : 1;
     for (int i = 0; i < 4; ++i) {
@@ -309,8 +282,7 @@ bool draw_single_lens(const Job& job, const grid::Corner* points, int k, int lef
             const Vec correction = shift.next();
             Vec colour;
             if (inside_lens(x, y, s.height)) {
-                const auto pixel = sample_region(region, bounded(x, 2.f, edge),
-                                                bounded(y, 2.f, edge));
+                const auto pixel = region.interior(bounded(x, 2.f, edge), bounded(y, 2.f, edge));
                 colour = reference::to_bgr(pixel + (k ? correction * -1.f : correction));
             } else if (!grid::sample(job, points, left + dx, top + dy, colour)) {
                 return false;

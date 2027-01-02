@@ -1,6 +1,7 @@
 // Sampling and colour conversion ported from reframe360 stitch.blood and max_eac.blood.
 #pragma once
 #include "seam_samples.cuh"
+#include <array>
 
 namespace sisu360::reference {
 // Keep the fork's operation order. A mathematically equivalent cubic can
@@ -13,6 +14,19 @@ S360_HD inline Taps catmull_rom(float t) {
     return {((1 - .5f * t) * t - .5f) * t, (1.5f * t - 2.5f) * t * t + 1,
             ((2 - 1.5f * t) * t + .5f) * t, (.5f * t - .5f) * t * t};
 }
+
+// A projected sample reads 16 luma and eight chroma codes. Expand the
+// 256 possible input values once for planar 8-bit software decoding.
+struct PlaneLevels {
+    std::array<float, 256> luma{}, chroma{};
+
+    constexpr explicit PlaneLevels(bool full) {
+        for (int i = 0; i < 256; ++i) {
+            luma[i] = float(limited10(i * 4, full, false) * 64);
+            chroma[i] = float(limited10(i * 4, full, true) * 64);
+        }
+    }
+};
 
 // Read logical P010 values in place. The origin is a luma column in the
 // decoded picture, including packed proxies and the split outer MAX faces.
@@ -56,6 +70,17 @@ struct Region {
     }
 
     S360_HD Vec interior(float x, float y) const {
+#ifndef __CUDA_ARCH__
+        if (s.depth == 8 && !s.packed) {
+            static constexpr PlaneLevels full(true), limited(false);
+            const auto& levels = s.full ? full : limited;
+            return filter(x, y, [&](int channel, int i, int j) {
+                const auto* row = s.planes[channel] + std::ptrdiff_t(j) * s.pitch[channel];
+                const int col = i + (channel ? offset / 2 : offset);
+                return (channel ? levels.chroma : levels.luma)[row[col]];
+            });
+        }
+#endif
         return filter(x, y, [&](int channel, int i, int j) { return level(channel, i, j); });
     }
 

@@ -2425,6 +2425,32 @@ and file playback. The totals compare workflows and include different
 delivery costs. Repeat on Linux and measure the consumer display loop
 before drawing conclusions about interactive playback.
 
+#### CPU projection from a retained MAX picture
+
+The CPU X4 single-lens path expanded planar 8-bit codes with two
+tables per range. Reuse the same tables inside the common interior
+filter for X4 overlap and MAX. Keep packed, high-depth, edge and CUDA
+reads unchanged. The synthetic exposure test compares the fast filter
+to direct conversion for all 256 codes, both ranges, a nonzero region
+offset and different pitches for Y, U and V.
+
+On Windows with six OpenMP threads, seek the MAX original to index 23
+once and keep that decoded picture. Use world hold, stereographic
+projection, pitch −5°, horizontal FOV 90°, and yaw from 68° in 2° steps.
+Warm the renderer once and time only BGR8 rendering. Compare full
+output digests outside the timer. Five alternating pairs matched at
+each size. Median per-view means in milliseconds were as follows.
+
+| Output | Views per run | Previous | Shared lookup |
+|---|---:|---:|---:|
+| 960 × 540 | 60 | 10.32 | 7.05 |
+| 1920 × 1080 | 20 | 39.57 | 26.79 |
+
+Aggregate CPU usage spanned 12–45%. Every pair improved. These
+isolated costs exclude initial seeking, reading the next picture and
+display. The Windows CPU shot matrix also matched all 20 X4 and MAX
+references at both bit depths with prefetch enabled.
+
 ### OpenCV NVENC video-only
 
 Build [OpenCV 5.1 with `cudacodec`](opencv-cuda.md#optional-nvenc-video-only-check)

@@ -29,6 +29,31 @@ template <class F> void reject(F attempt) {
     throw std::runtime_error("invalid exposure accepted");
 }
 
+void check_planar_levels() {
+    uint8_t y[8 * 19], u[4 * 11], v[4 * 13];
+    Surface surface{{y, u, v}, {19, 11, 13}, 16, 8};
+    // Sample the second region with independent chroma pitches and offsets.
+    const reference::Region region{surface, 8};
+    for (bool full : {false, true}) {
+        surface.full = full;
+        for (int code = 0; code < 256; ++code) {
+            for (size_t i = 0; i < sizeof y; ++i)
+                y[i] = uint8_t(code + i);
+            for (size_t i = 0; i < sizeof u; ++i)
+                u[i] = uint8_t(code + 3 * i);
+            for (size_t i = 0; i < sizeof v; ++i)
+                v[i] = uint8_t(code - 5 * i);
+            constexpr float x = 3.25f, row = 4.75f;
+            const auto expected = reference::Region::filter(x, row, [&](int c, int a, int b) {
+                return region.level(c, a, b);
+            });
+            const auto actual = region.interior(x, row);
+            require(actual.x == expected.x && actual.y == expected.y && actual.z == expected.z,
+                    "planar lookup changed the reference filter");
+        }
+    }
+}
+
 void exercise(int bits) {
     const auto source = test::dual_metadata(128);
     const auto a = test::dual_picture(source, plane(65));
@@ -77,6 +102,7 @@ int main() try {
         require(grid::step(0.f, 8.f, 2.f, 10.f, x, .5f) == float(x + 1),
                 "grid step selected the wrong column");
     }
+    check_planar_levels();
     exercise(8);
     exercise(16);
     std::cout << "synthetic exposure passed\n";
