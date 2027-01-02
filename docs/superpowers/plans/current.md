@@ -344,7 +344,7 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    - [ ] Repeat matched timings for four analysis views, fine stills and
      longer previews and exports. Measure scheduling and kernel layout
      before choosing the next optimization.
-4. [ ] **Fix isolated correctness issues with regressions.** Preserve a
+4. [x] **Fix isolated correctness issues with regressions.** Preserve a
    second lens failure even when the first reaches EOF. Keep exact PTS
    and the documented recovery contract. Make automatic decoder selection
    fall back to software for unavailable hardware codec support and keep
@@ -370,6 +370,10 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      Retain Sisu360's fallback and check six neighbouring or narrower
      views against generated reference pixels. Revisit the fallback as
      a separate image change if camera evidence warrants it.
+   - [x] [Document the X4 input limits](../../support.md#x4-motion-input-limits)
+     and exercise duplicate IMU stamps, the 50 ms gap boundary, excessive
+     duration, both ends of readout and missing exposure times on the
+     reference path. Keep the existing rejections and the fork control.
 5. [x] **Port I-Log to Rec.709.** Preserve the I-Log curve and gamut
    through decoding, projection and lens blending. Match the fork's
    [range and matrix normalization](../../validation.md#synthetic-input-matrix-check-for-i-log)

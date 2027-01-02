@@ -9,14 +9,17 @@
 #include <numbers>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 
 namespace {
 using namespace sisu360;
 
-template <typename F> void reject(F attempt) {
+template <typename F> void reject(F attempt, std::string_view reason = {}) {
     try {
         attempt();
-    } catch (const std::invalid_argument&) {
+    } catch (const std::invalid_argument& error) {
+        if (!reason.empty() && reason != error.what())
+            throw;
         return;
     }
     throw std::runtime_error("invalid motion was accepted");
@@ -256,6 +259,42 @@ template <typename F> void corrupt(F edit) {
     reject([&] { data.read(); });
 }
 
+void reference_coverage() {
+    // The reference solver shares the strict input checks with the native one.
+    // Check that each fixture fails at the intended validation step.
+    const auto rejected = [](std::string_view reason, auto edit) {
+        TestFile data;
+        data.info.orientation = "reframe";
+        edit(data);
+        reject([&] { data.read(); }, reason);
+    };
+    rejected("invalid IMU timestamp", [](auto& d) { d.replace(d.config.imu.offset + 20, origin); });
+    const auto gap = [](TestFile& d, std::uint64_t interval) {
+        // Shift the whole suffix to isolate a single long interval.
+        for (int n = 600; n <= 1300; ++n)
+            d.replace(d.config.imu.offset + n * 20, origin + (n - 1) * 1000 + interval);
+    };
+    TestFile valid;
+    valid.info.orientation = "reframe";
+    gap(valid, 49'999);
+    valid.read();
+    rejected("invalid IMU timestamp", [&](auto& d) { gap(d, 50'000); });
+    rejected("excessive IMU duration", [](auto& d) {
+        // Each individual interval is legal. Start near zero to avoid timestamp wrap.
+        for (int n = 0; n <= 1300; ++n)
+            d.replace(d.config.imu.offset + n * 20, std::uint64_t(n) * 48'000);
+    });
+    // Exposure centres are covered, but the first or last sensor row is not.
+    rejected("incomplete IMU coverage", [](auto& d) {
+        d.config.imu.offset += 90 * 20;
+        d.config.imu.bytes -= 90 * 20;
+    });
+    rejected("incomplete IMU coverage", [](auto& d) { d.config.imu.bytes = 1066 * 20; });
+    rejected("invalid exposure record length", [](auto& d) { d.config.exposures[0].bytes -= 48; });
+    // Pre-roll counts towards the table length but cannot fill a missing video instant.
+    rejected("incomplete exposure coverage", [](auto& d) { d.config.exposures[1].bytes -= 16; });
+}
+
 void shutter_drift() {
     // Both lenses can move together while each adjacent interval is within
     // 1 ms. Include a clock that recovers before the last picture.
@@ -441,6 +480,7 @@ int main() try {
     projection();
     shared_exposure();
     invalid_motion();
+    reference_coverage();
     shutter_drift();
     clock_24();
     std::cout << "synthetic X4 motion records passed\n";

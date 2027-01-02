@@ -77,6 +77,26 @@ Windows recheck with the FFmpeg 9.1 SDK on the same approved set. Full sensor in
 
 On all three MAX originals the independent FFprobe strip clocks matched the motion step and started at zero. Two had equal strip counts. One had a one-picture difference. All had one fewer oriented instant than the shorter video strip. The synthetic checks cover a full timeline, a one-picture omission and invalid sensor records. Keep ordinary camera-only inspection and playback independent of this optional scan.
 
+### X4 motion input limits
+
+Sisu360 checks raw timestamps before either orientation solver runs.
+The following exclusions also apply to `orientation="reframe"`.
+They restrict which recordings can be opened with motion enabled.
+They leave the arithmetic for accepted samples unchanged.
+
+| Input | Sisu360 | Fork at 9695556 |
+|---|---|---|
+| Duplicate or decreasing IMU time, or a gap of at least 50,000 µs | Reject the track. A single 49,999 µs interval passes this check. | [Gyro integration](https://github.com/rippe77/reframe360/blob/969555648c4b95d203faa097dd96c83dc4bc9333/src/orientation.blood#L197-L210) keeps the previous rotation for intervals outside (0, 0.05) seconds. |
+| The first or last sensor row falls outside the IMU span | Require the full readout of each exposure on both lenses. | [Pose sampling](https://github.com/rippe77/reframe360/blob/969555648c4b95d203faa097dd96c83dc4bc9333/src/orientation.blood#L177-L189) uses the nearest endpoint beyond the track. |
+| IMU span longer than the video frame count times the period plus 60 seconds | Reject before allocating time-indexed solver buffers. | No equivalent duration limit in the reference solver. |
+| Too few shutter entries, including a table shortened after excluding pre-roll | Require one measured exposure per video instant in each required table. | [Exposure lookup](https://github.com/rippe77/reframe360/blob/969555648c4b95d203faa097dd96c83dc4bc9333/src/clip.blood#L136-L142) advances from the last known time or uses the clip clock for an empty table. |
+
+The [synthetic X4 reader test](../tests/motion.cpp) checks the exact
+failure at each boundary, including missing first and last rows with
+valid exposure centres. A future recovery mode should reproduce the
+fork's hold behavior and carry a diagnostic before it is considered
+for damaged recordings.
+
 ## X4 evidence
 
 With `a0652f4` on Windows, the installed package opened the original motion track of 88 confirmed bare-lens X4 standard recordings. All used a common shutter table. Seven camera accessory indications disagreed with the physical profile (six at 24 fps). Use explicit `lens="bare"` only with independent confirmation. The flag discrepancy now produces a warning. Duplicate identity, timing, crop or calibration fields fail validation.
