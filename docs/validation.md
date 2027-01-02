@@ -442,6 +442,26 @@ Repeat the [post-correction test](#post-correction-video-comparison) on Windows 
 
 Median paired ratio 2.40 and median saving 5.959 seconds. The absolute Sisu360 times improved over the earlier median but reference times were lower too. With verification and startup, throughput was 26.37–28.53 fps. Peak parent RSS stayed below 579 MiB and the frame counts were unchanged, with zero full-input downloads. A separate decoded comparison produced MAE 1.7964, worst frame p95 6, maximum 29 and PSNR 39.92 dB. Audio, stabilized delivery, UI preview and complete consumer export remain outside this result.
 
+## Initial NVDEC format rejection
+
+The [optional GPU tests](../tests/test_decode_gpu.py) use FFmpeg 9.1
+with a 10-bit libx264 encoder. On the RTX A1000 Laptop GPU on Windows
+and WSL2 Linux, FFmpeg lists NVDEC for H.264 but the decoder rejects
+the High 10 format at the first packet. The old automatic route failed
+all four Windows controls. The new route checks for FFmpeg withdrawing
+the CUDA format during initial negotiation. It retries the request using
+software decoding, including the first lens if the second lens failed.
+
+The four cases cover an equirectangular stream and a paired input with
+an 8-bit first lens and a High 10 second lens. Start with either the
+first frame or a seek between frames. The requested picture, following
+picture and backward seek to the beginning all matched CPU PTS and
+BGR16 pixels on both platforms. Explicit NVDEC and CUDA still failed
+on the unsupported format. Damaged packets in a supported two-track
+input raised errors on the initial seek and after a successful read,
+with no switch to CPU. This is a decoder capability test on synthetic
+inputs. Hardware accepting the profile skips this rejection case.
+
 ## Repeatable transfer and fallback checks
 
 Run CTest with `SISU360_GPU_TESTS=ON` first. The GPU contract executable accepts `nvdec`, `host` and `device` for one workload per profiler process. With Nsight Systems 2026.5.2 on Linux and the CUDA Release build, run from the project root in a fresh local trace directory as follows.

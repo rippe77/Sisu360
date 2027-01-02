@@ -90,7 +90,7 @@ struct Track {
     AVPacket* packet=nullptr;
     AVStream* stream=nullptr;
     bool draining=false, device=false, probed=false;
-    bool keep_device = false, decoder_failed = false;
+    bool keep_device = false, decoder_failed = false, nvdec_rejected = false;
     uint64_t decoded = 0, downloads = 0, seeks = 0;
     Picture pending;
     int64_t previous = AV_NOPTS_VALUE;
@@ -162,15 +162,20 @@ struct Track {
         if (gpu) {
             ctx->hw_device_ctx=av_buffer_ref(gpu);
             if (!ctx->hw_device_ctx) throw std::bad_alloc();
-            ctx->get_format=[](AVCodecContext*,const AVPixelFormat* p){
+            ctx->opaque = this;
+            ctx->get_format=[](AVCodecContext* context,const AVPixelFormat* p){
                 for (;*p!=AV_PIX_FMT_NONE;++p) if (*p==AV_PIX_FMT_CUDA) return *p;
+                // FFmpeg asks again without CUDA if this device cannot
+                // initialise the format advertised by the bitstream.
+                static_cast<Track*>(context->opaque)->nvdec_rejected = true;
                 return AV_PIX_FMT_NONE;
             };
-            device = true;
         }
         check(avcodec_open2(ctx,codec,nullptr),"start decoder");
         avcodec_free_context(&decoder);
         decoder = replacement.release();
+        device = gpu != nullptr;
+        nvdec_rejected = false;
         decoder_failed = false;
     }
     void seek(int64_t pts) {
@@ -446,6 +451,7 @@ struct Source::Impl {
     std::optional<ReferenceNormalization> normalization;
     uint64_t updates = 0;
     bool ended=false;
+    bool try_initial_nvdec = false;
     std::optional<reference::ShotPlan> shot;
     std::vector<int64_t> selected;
 
@@ -751,6 +757,7 @@ struct Source::Impl {
             if (result<0) i.fallback="CUDA device unavailable";
         }
         i.backend=resident?"cuda":(device?"nvdec":"cpu");
+        try_initial_nvdec = device && opt.backend == "auto";
         try {
             if (resident && (divisor > 1 || normalization))
                 reduction_pool = make_reduction_pool(device, i);
@@ -778,6 +785,30 @@ struct Source::Impl {
     }
 
     std::shared_ptr<FrameData> read_pair(std::optional<Ticks> target = {}) {
+        if (!std::exchange(try_initial_nvdec, false))
+            return decode_pair(target);
+        try {
+            return decode_pair(target);
+        } catch (const std::runtime_error&) {
+            // Retry only failed initial format negotiation, never ordinary
+            // decode errors or a backend change after publishing a frame.
+            if (std::none_of(tracks, tracks + m->info.tracks,
+                             [](const Track& track) { return track.nvdec_rejected; }))
+                throw;
+            // A second-track failure can leave the first decoder ahead.
+            // Restart both on the same request before applying seam history.
+            for (int k = 0; k < m->info.tracks; ++k) {
+                tracks[k].start(nullptr, false);
+                if (!target)
+                    tracks[k].seek(start_of(tracks[k].stream));
+            }
+            m->info.backend = "cpu";
+            m->info.fallback = "NVDEC rejected initial video format";
+            return decode_pair(target);
+        }
+    }
+
+    std::shared_ptr<FrameData> decode_pair(std::optional<Ticks> target) {
         const auto base = tracks[0].stream->time_base;
         auto d=std::make_shared<FrameData>();
         d->meta=m;

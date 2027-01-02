@@ -290,9 +290,10 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] Require GYRO and ACCL streams for MAX reference motion and
      validate the accelerometer axes, counters, rate and video coverage.
      Exercise synthetic failures and three original MAX recordings.
-   - [ ] Validate unsupported NVDEC profiles on real hardware separately
-     from FFmpeg's codec-wide capabilities. A decode-time failure currently
-     follows the same recovery contract as other decoder errors.
+   - [x] Reproduce [initial NVDEC format rejection](../../validation.md#initial-nvdec-format-rejection)
+     on real hardware with synthetic High 10 H.264. Retry both tracks on
+     CPU in automatic mode only when the initial format negotiation
+     fails. Keep forced backends strict and preserve packet errors.
 5. [ ] **Port I-Log to Rec.709.** Preserve the I-Log curve and gamut
    through decoding, projection and lens blending. Match the fork's
    [range and matrix normalization](../../validation.md#synthetic-input-matrix-check-for-i-log)
