@@ -77,6 +77,9 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] Check [cuts between audio samples](../../validation.md#fractional-rate-nvenc-muxing)
      with exact video packets at 30000/1001 fps. Verify both rounding
      directions and the 24 fps case in the standalone mux test.
+   - [x] Stream encoded packets to the native test muxer one callback
+     batch at a time. Verify packet cadence, decoded color and lossless
+     audio on Windows and WSL2.
    - [ ] Qualify the consumer writer at exact fractional rates with the
      required color metadata and original audio. Compare the same export
      configuration with the pinned fork. Compute audio boundaries on the

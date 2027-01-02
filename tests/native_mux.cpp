@@ -198,6 +198,8 @@ void write_mp4(AVFormatContext* input, std::span<const int16_t> pcm, const char*
         av_packet_rescale_ts(packet.get(), clock, picture->time_base);
         check_ffmpeg(av_interleaved_write_frame(output.get(), packet.get()), "mux video packet");
     }
+    if (input->pb)
+        check_ffmpeg(input->pb->error, "drain encoded video");
     // Audio ends on the closest sample boundary. Video keeps its exact packet clock.
     require(next_picture > 0 && av_rescale_q(next_picture * duration, clock, codec->time_base) == samples,
             "video and audio coverage differ");

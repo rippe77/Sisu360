@@ -2,6 +2,7 @@
 #include "sisu360/cuda.hpp"
 #include "sisu360/shot.hpp"
 #include <algorithm>
+#include <exception>
 #include <iostream>
 #include <memory>
 #include <opencv2/core/cuda.hpp>
@@ -23,6 +24,8 @@ class VideoPackets final : public cv::cudacodec::EncoderCallback {
   public:
     std::vector<uint8_t> bytes;
     std::size_t next = 0;
+    std::size_t total_bytes = 0;
+    std::size_t peak_bytes = 0;
     bool finished = false;
 
     void onEncoded(const std::vector<std::vector<uint8_t>>& packets,
@@ -31,7 +34,9 @@ class VideoPackets final : public cv::cudacodec::EncoderCallback {
         for (std::size_t i = 0; i < packets.size(); ++i) {
             require(timestamps[i] == next++, "encoder callback reordered pictures");
             bytes.insert(bytes.end(), packets[i].begin(), packets[i].end());
+            total_bytes += packets[i].size();
         }
+        peak_bytes = std::max(peak_bytes, bytes.size());
     }
 
     bool setFrameIntervalP(int interval) override { return interval <= 1; }
@@ -39,16 +44,44 @@ class VideoPackets final : public cv::cudacodec::EncoderCallback {
 };
 
 struct MemoryVideo {
-    std::span<const uint8_t> bytes;
+    sisu360::Shot& shot;
+    cv::cuda::GpuMat& target;
+    cv::cudacodec::VideoWriter& writer;
+    VideoPackets& packets;
+    std::exception_ptr failure{};
+    std::size_t offset = 0;
+    int frame = 0;
 
-    static int read(void* opaque, uint8_t* target, int capacity) {
+    // Let libavformat pull encoded data. Stop pumping the writer as soon
+    // as another batch is available and drain it before writing again.
+    static int read(void* opaque, uint8_t* target, int capacity) noexcept {
         auto& self = *static_cast<MemoryVideo*>(opaque);
-        const auto count = std::min(self.bytes.size(), static_cast<std::size_t>(capacity));
-        if (!count)
-            return AVERROR_EOF;
-        std::copy_n(self.bytes.begin(), count, target);
-        self.bytes = self.bytes.subspan(count);
-        return static_cast<int>(count);
+        if (self.failure)
+            return AVERROR_EXTERNAL;
+        try {
+            while (self.offset == self.packets.bytes.size()) {
+                self.packets.bytes.clear();
+                self.offset = 0;
+                if (self.frame < self.shot.frame_count()) {
+                    sisu360::render_shot_device(self.shot, self.frame++, {self.target.data, self.target.step,
+                        self.target.step * self.target.rows, 0, nullptr});
+                    self.writer.write(self.target);
+                } else if (!self.packets.finished) {
+                    self.writer.release();
+                    require(self.packets.finished && self.packets.next == static_cast<std::size_t>(self.frame),
+                            "encoder did not deliver the complete shot");
+                } else {
+                    return AVERROR_EOF;
+                }
+            }
+            const auto count = std::min(self.packets.bytes.size() - self.offset, static_cast<std::size_t>(capacity));
+            std::copy_n(self.packets.bytes.data() + self.offset, count, target);
+            self.offset += count;
+            return static_cast<int>(count);
+        } catch (...) {
+            self.failure = std::current_exception();
+            return AVERROR_EXTERNAL;
+        }
     }
 };
 
@@ -82,15 +115,7 @@ void export_shot(const char* original, const char* audio, const char* output, in
     params.tuningInfo = cv::cudacodec::ENC_TUNING_INFO_LOW_LATENCY;
     auto writer = cv::cudacodec::createVideoWriter("", {spec.width, spec.height}, cv::cudacodec::Codec::H264,
         spec.fps_num / double(spec.fps_den), cv::cudacodec::ColorFormat::BGR, params, callback);
-    for (int i = 0; i < shot.frame_count(); ++i) {
-        sisu360::render_shot_device(shot, i, {target.data, target.step, target.step * spec.height, 0, nullptr});
-        writer->write(target);
-    }
-    writer->release();
-    require(callback->finished && callback->next == static_cast<std::size_t>(shot.frame_count()),
-            "encoder did not deliver the complete shot");
-
-    MemoryVideo memory{callback->bytes};
+    MemoryVideo memory{shot, target, *writer, *callback};
     constexpr int buffer_size = 16384;
     auto* buffer = static_cast<uint8_t*>(av_malloc(buffer_size));
     require(buffer != nullptr, "allocate H.264 reader buffer");
@@ -104,12 +129,22 @@ void export_shot(const char* original, const char* audio, const char* output, in
     require(av_input != nullptr, "allocate H.264 reader");
     av_input->pb = io.get();
     av_input->flags |= AVFMT_FLAG_CUSTOM_IO;
-    sisu360::test::check_ffmpeg(avformat_open_input(&av_input, nullptr, av_find_input_format("h264"), nullptr),
-                               "open encoded shot");
+    // Limit how much compressed video FFmpeg can retain while finding stream parameters.
+    av_input->probesize = 1024 * 1024;
+    av_input->max_analyze_duration = AV_TIME_BASE;
+    const int opened = avformat_open_input(&av_input, nullptr, av_find_input_format("h264"), nullptr);
     auto close = [](AVFormatContext* context) { avformat_close_input(&context); };
     auto input = std::unique_ptr<AVFormatContext, decltype(close)>(av_input, close);
-    auto pcm = sisu360::test::read_pcm(audio, channels);
-    sisu360::test::write_mp4(input.get(), pcm, output, channels, spec.fps_num, spec.fps_den);
+    try {
+        sisu360::test::check_ffmpeg(opened, "open encoded shot");
+        auto pcm = sisu360::test::read_pcm(audio, channels);
+        sisu360::test::write_mp4(input.get(), pcm, output, channels, spec.fps_num, spec.fps_den);
+    } catch (...) {
+        if (memory.failure)
+            std::rethrow_exception(memory.failure);
+        throw;
+    }
+    std::cout << callback->peak_bytes << ' ' << callback->total_bytes << '\n';
 }
 }
 

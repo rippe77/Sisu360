@@ -62,7 +62,9 @@ def check(original, executable, count):
         directory = Path(directory)
         sound_path, output = directory / "source.pcm", directory / "export.mp4"
         sound_path.write_bytes(pcm)
-        command(executable, original, sound_path, output, channels, count)
+        encoded = command(executable, original, sound_path, output, channels, count)
+        peak_bytes, total_bytes = map(int, encoded.split())
+        assert 0 < peak_bytes < total_bytes, "exporter buffered the entire encoded shot"
         assert {file.name for file in directory.iterdir()} == {sound_path.name, output.name}
 
         info = probe(output, "-show_streams", "-show_packets")
@@ -88,7 +90,8 @@ def check(original, executable, count):
     assert (after.st_size, after.st_mtime_ns) == (before.st_size, before.st_mtime_ns)
     return dict(width=WIDTH, height=HEIGHT, exact_rate=str(RATE), video_frames=count,
                 audio_samples_per_channel=len(pcm) // (2*channels), audio_channels=channels,
-                mean_bgr_error=float(np.mean(errors)), max_frame_bgr_error=max(errors))
+                mean_bgr_error=float(np.mean(errors)), max_frame_bgr_error=max(errors),
+                peak_callback_bytes=peak_bytes, encoded_bytes=total_bytes)
 
 
 def main():

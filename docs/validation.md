@@ -2481,6 +2481,14 @@ samples. Shortening any input by one sample still fails without publishing
 an incomplete file. A multi-shot edit must derive each interval from the
 cumulative output clock before passing its audio to a writer.
 
+The in-memory reader now pulls encoded batches as libavformat requests
+them. The peak queued payload was 87,993 of 187,860 encoded bytes in
+the seven-picture shot and 90,660 of 221,598 bytes in the ten-picture
+shot on both systems. Video timestamps, decoded picture errors and
+audio samples reproduced the results above. These figures measure
+the callback queue. They exclude FFmpeg's probing buffers, which have
+their own limits, and the test's PCM input.
+
 OpenCV's BGR input leaves the color conversion to NVENC. A red RGB patch
 encoded as limited-range YUV 81/90/240 at 320 × 180 (BT.601) and
 63/102/240 at 1920 × 1080 (BT.709). Both Windows and WSL2 produced

@@ -155,6 +155,9 @@ approved bare X4 original at 30000/1001 fps with 48 kHz audio starting
 at zero. The test extracts the matching PCM and verifies the MP4.
 The test executable renders to a GpuMat and hands the encoded packets
 from OpenCV's callback to libavformat through an in-memory reader.
+The reader requests more pictures as it needs packets and drains each
+callback batch before encoding more. The probe window in libavformat
+has its own limits. The test still receives its audio as PCM input.
 The proof uses seven- and ten-picture windows with a 180° shutter at 1080p.
 
 The pinned OpenCV mux wrapper takes an integer frame rate. Establish
