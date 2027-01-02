@@ -171,7 +171,7 @@ private mock catalogue for one approved bare X4 pair at a time. Time
 `film --stage preview` from process creation through JSON response,
 including planning, five thumbnails and writing a landscape sheet.
 Check the image and clip cache outside the timer. The inputs are a
-one-second and a four-second World stereographic turn starting at
+two-second and a five-second World stereographic turn starting at
 second one, yaw 170° to −160°, pitch −5° to 5° and FOV 110° to 90°.
 Use three fresh projects for each duration and rate and alternate
 renderer order. Repeat the identical revision immediately for each
@@ -180,19 +180,23 @@ pages may already be resident in both cases.
 
 | X4 LRV | Duration | Fork cold s | Sisu360 cold s | Fork warm s | Sisu360 warm s |
 |---|---:|---:|---:|---:|---:|
-| 24 | 1 s | 2.695 | 1.311 | 1.396 | 1.275 |
-| 30000/1001 | 1 s | 2.792 | 1.371 | 1.417 | 1.334 |
-| 24 | 4 s | 3.280 | 1.468 | 1.445 | 1.465 |
-| 30000/1001 | 4 s | 3.359 | 1.559 | 1.444 | 1.576 |
+| 24 | 2 s | 2.695 | 1.311 | 1.396 | 1.275 |
+| 30000/1001 | 2 s | 2.792 | 1.371 | 1.417 | 1.334 |
+| 24 | 5 s | 3.280 | 1.468 | 1.445 | 1.465 |
+| 30000/1001 | 5 s | 3.359 | 1.559 | 1.444 | 1.576 |
 
 Values are medians. Aggregate CPU usage spanned 14–32%. Every cold
 fork invocation wrote a clip. Every warm fork invocation reused it.
 Sisu360 wrote no intermediate video and rendered again on every call.
-All 48 CLI runs returned a valid sheet. A separate raw check matched
-the five selected BGR8 images at each rate and duration before the
-fork's encoder. The one-second raw control also varied roll by 10°.
+All 48 CLI runs returned a valid sheet. The cut tuple gives start and
+duration. Earlier labels interpreted the duration as the end time.
+The times above are unchanged. The original separate one- and
+four-second raw controls matched, including a 10° roll change in the
+short control. A repeat with the measured durations matched all five
+selected BGR8 images before the fork's encoder for each of the 48-,
+60-, 120- and 150-picture turns.
 Compression can change the legacy sheet's pixels. The cold advantage
-does not carry over to repeated four-second requests. Preserve rollback
+does not carry over to repeated five-second requests. Preserve rollback
 and check cache invalidation before considering a consumer change.
 
 #### Repeated X4 review with a lossless cache
@@ -208,7 +212,7 @@ BGR8 images and a key-bound SHA-256 checksum take 7,776,032 bytes per
 shot. A write requires at least 1 GiB of remaining free space. There is
 no automatic eviction. The files are private image data.
 
-Repeat the four-second CLI measurement above with three fresh projects
+Repeat the five-second CLI measurement above with three fresh projects
 per rate, alternating which runs first, the uncached request or the
 cache fill and immediate reuse. The table shows Windows medians in
 seconds, including validation, labels and sheet output.
@@ -226,3 +230,25 @@ camera and renderer changes, portrait output and unavailable storage.
 The full Windows suite passed with the installed wheel (760 tests) and
 without Sisu360 (755 passed and five optional skips). The consumer's
 default configuration continues to use the original renderer.
+
+#### Mixed X4 review and rollback
+
+On Windows, a disposable X4 project at 30000/1001 fps used three
+four-second shots beginning at 1, 5 and 9 seconds. The saved plan
+confirmed cuts at 4 and 8 seconds and an end at 12 seconds. The first
+and third World shots used the opt-in cache. The middle Camera Heading
+shot used the pinned fork. Only one intermediate clip was created.
+
+Changing the final yaw of the third shot in a second revision reused
+only the first shot and left the first revision's sheet byte-identical.
+Both revisions produced the same sheet with caching enabled and disabled
+within that revision. Clearing the asset opt-in rendered all three clips
+through the fork. Restoring it reused the two cached World shots and
+reproduced the second sheet exactly.
+
+The [synthetic sync check](https://github.com/rippe77/sisucutai/commit/46b924a049027c42c39797db2bbb9df47a0b6a29)
+also verifies that changing the event label preserves cache reuse
+and updates the correct caption. Moving the event to the shot start
+changes the selected frames and drops the out-of-range neighbour.
+All 32 focused tests passed on Windows and WSL2 with Sisu360.
+Windows without Sisu360 passed 27 and skipped five optional checks.

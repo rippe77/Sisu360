@@ -72,9 +72,13 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      on both X4 rates. Verify invalidation, damaged frames, storage
      failure and rollback. Keep the setting off by default on the
      integration branch.
-   - [ ] Exercise selected and legacy shots together in a longer review
-     sheet. Verify per-shot invalidation across revisions, labels,
-     sync-event sampling and rollback without changing the existing edit.
+   - [x] Exercise [selected and legacy shots together](../../consumer.md#mixed-x4-review-and-rollback)
+     in a 12-second Windows review. Verify per-shot invalidation across
+     revisions and rollback. Check labels and sync-event samples on
+     synthetic inputs on both platforms.
+   - [ ] Verify a wider set of existing projects and interactive delivery
+     when a consumer display loop is available. Keep the two X4 rates
+     and the confirmed lens profile as the limits of the current pilot.
 2. [x] **Build and verify optional CUDA OpenCV.** Build OpenCV 5.1 with
    Python bindings and the CUDA modules on Windows and Linux in isolated
    development environments. Verify four views from one decoded X4 instant
