@@ -259,6 +259,16 @@ for X4 headings reproduced all affected row poses. The synthetic
 orientation test covers both rear quadrants and the signed axes. Retain
 the full two-depth sweep as a real-input control.
 
+## X4 single-sample camera rounding
+
+**Resolved in pixel revision 17.** A [moving 4K view with a closed
+virtual shutter](validation.md#x4-single-view-rgb48-rounding) exposed
+two rounding differences that a 180° shutter concealed. Preserve both
+angles in real controls. A different zoom trajectory could still reveal
+a rare disagreement between adjacent lens vertices. Exercise all four
+projections with a continuous FOV change and compare RGB48 before
+deciding which additional math needs reference-specific treatment.
+
 ## 4K multi-sample exposure
 
 **Recorded 2027-01-02. Measured.** The [direct 4K export stage timings](validation.md#4k-render-and-encode-stage-timings)

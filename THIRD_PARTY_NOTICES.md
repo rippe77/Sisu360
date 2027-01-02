@@ -9,7 +9,8 @@ This fork includes [joshp123/reframe360, 2c32239a7b32960861e955cbecaba8f92b3b77f
 
 The optical mapping, overlap grid and blend in `src/metadata.cpp`, `src/render.cpp`,
 `src/seam_samples.cuh`, `src/reference_sampling.cuh`, `src/project.cuh`,
-`src/grid.cuh` and `src/reference_view.cuh` draw on `lens.blood`,
+`src/grid.cuh`, `src/reference_orientation.cpp` and `src/reference_view.cuh`
+draw on `lens.blood`,
 `seam.blood`, `stitch.blood`, `max_eac.blood` and `view.blood`.
 The shot-wide lens size selection in `src/render.cpp` follows `clip.blood`
 and `view.blood`. The area filter in `src/reduction.cuh` was implemented
@@ -62,10 +63,10 @@ SOFTWARE.
 ## Blood math
 
 The reference camera calculations in `src/reference_trig.cuh` adapt the
-bounded double-precision sine, cosine and positive-denominator arctangent
+bounded double-precision sine, cosine, tangent and arctangent
 from the Blood 0.0.24 standard library (`std/math/trig.blood` and
 `std/math/atan.blood`, revision `7352f74b360e84a7307298e9c6a71286a68d8a65`).
-The arctangent uses the [FDLIBM](https://www.netlib.org/fdlibm/) polynomial.
+The arctangent and tangent use [FDLIBM](https://www.netlib.org/fdlibm/) polynomials.
 
 ```text
 MIT License

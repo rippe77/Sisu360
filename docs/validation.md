@@ -3970,3 +3970,53 @@ There were no host transfers of a full output image. With the longer
 1,350-picture sweep both CUDA schedules matched every cached fork
 RGB48 checksum. The installed MAX tests cover both shutter settings
 below and above the retention limit.
+
+## X4 single-view RGB48 rounding
+
+Pixel revision 16 was exact on the 1,350-picture 180° control on both
+CUDA decoding routes. Setting both shutter keys to 0° on the same
+camera path exposed differences from the pinned fork at pictures 563
+and 1270, numbered from zero. The [bounded replay](../tests/reference/reframe360-9695556.md#rgb48-before-compression)
+recovered both from the diagnostic fork and verified their original
+RGB48 hashes before reporting errors.
+
+| Output | Location of the differing cell vertex | CUDA differing pixels | CUDA differing channels | Peak error in 16-bit codes |
+|---:|---|---:|---:|---:|
+| 563 | Rear lens, vertical coordinate at (816, 672) | 8 | 13 | 1 |
+| 1270 | Front lens, horizontal coordinate at (2632, 712) | 1 | 1 | 1 |
+
+The first picture matched on the original MSVC CPU path. The second
+also differed there. Rounding the resulting codes to BGR8 hid all the
+differences. The same decoded picture digests, sensor rows and seam
+bins on both sides ruled out a different seek or seam history. A local
+trace recovered the first mismatch before filtering the image. One
+projected float differed by 1/16384 of a sensor pixel and the other by
+1/131072. The discrepancies survived a change from NVDEC to software
+decoding followed by upload. Matching the camera ray alone made CPU
+and CUDA agree on the wrong side of the first rounding boundary.
+
+Pixel revision 17 follows the fork's quaternion order and performs the
+rear lens's half turn last. It uses the reference trigonometry for
+stereographic and fisheye rays and a compensated tangent for the focal
+length. This is specific to reference views. The native projector keeps
+its established arithmetic. The C++ checks compare 10,280 synthetic
+rays, 4,100 focal lengths and eight lens mounting matrices to the fork.
+The optional CUDA check repeats the same ray vectors on the device.
+Before the change, MSVC missed 20 of the 40 ray sets and the focal
+length checks for rectilinear and stereographic projections. The switch
+in calibration order resolved both real examples after the ray change.
+
+At pixel revision 17, all 1,350 RGB48 frame checksums matched the
+pinned fork on each of four Windows paths at **both 0° and 180°**.
+Use the [same long 4K move](#sustained-4k-x4-export), with CPU,
+CUDA with NVDEC, CUDA with one-picture prefetch and CUDA with software
+decoding followed by upload. This covered 10,800 frames across the
+eight runs, including the two previously failing frames. The check
+precedes compression. It covers these camera settings and this source.
+
+The synthetic vectors also pass in an optimized clang-cl AVX2 build.
+The first attempt there exposed two more places where fused
+multiply-add could affect a check. Compile the reference orientation
+test with the same contraction policy as the library and build the
+quaternion matrix inside the reference translation unit. The ordinary
+MSVC, GCC and Clang builds keep their portable CPU targets.

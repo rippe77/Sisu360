@@ -2,13 +2,16 @@
 // (joshp123, MIT, rippe77 fork 9695556). See THIRD_PARTY_NOTICES.md.
 #include "reference_orientation.hpp"
 #include "project.cuh"
+#include "ray_fixture.hpp"
 #include "reference_trig.cuh"
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <iostream>
 #include <limits>
 #include <numbers>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace {
@@ -360,6 +363,60 @@ void camera_angles() {
     reject([] { reference_aim(std::numeric_limits<double>::max(), 0, 0); });
 }
 
+using test::mix_bits;
+
+void focal_vectors() {
+    struct FocalSet {
+        int projection;
+        uint32_t checksum;
+    };
+    constexpr FocalSet sets[] = {
+#include "reference/focal_vectors.inc"
+    };
+    constexpr int limits[] = {145, 340, 175, 220};
+    for (const auto& c : sets) {
+        uint64_t sum = 0;
+        for (int i = 0; i <= 1024; ++i) {
+            const double fov = 5 + (limits[c.projection] - 5) * i / 1024.;
+            const View view{
+                3840,     2160, 0,        0, 0, fov, test::projection_names[c.projection],
+                "camera", 16,   "reframe"};
+            sum = mix_bits(sum, reference::focal(view));
+        }
+        if (sum != c.checksum)
+            throw std::runtime_error(std::string{"reference focal length mismatch for "} +
+                                     test::projection_names[c.projection]);
+    }
+}
+
+void ray_vectors() {
+    test::check_rays([](const View& view, int, test::Rays& rays) {
+        for (int i = 0; i < test::ray_count; ++i)
+            rays[i] = reference::direction(view, test::ray_vertex(i, 43, view.width),
+                                           test::ray_vertex(i, 97, view.height));
+    });
+}
+
+void mount_vectors() {
+    struct Mount {
+        double x, y, z;
+        int rear;
+        uint32_t checksum;
+    };
+    constexpr Mount mounts[] = {
+#include "reference/mount_vectors.inc"
+    };
+    for (const auto& m : mounts) {
+        const auto [a, b, c] = reference_mount(m.x, m.y, m.z, m.rear != 0);
+        uint64_t sum = 0;
+        // The reference stores rows. Mat64 stores columns.
+        for (double v : {a.x, b.x, c.x, a.y, b.y, c.y, a.z, b.z, c.z})
+            sum = mix_bits(sum, v);
+        if (sum != m.checksum)
+            throw std::runtime_error("reference lens mounting mismatch");
+    }
+}
+
 void heading_angles() {
     using sisu360::reference::heading_atan2;
     // Blood 0.0.24 golden angles on both sides of |y| = |x|. These
@@ -439,6 +496,9 @@ int main() try {
     fpv();
     fork_vectors();
     camera_angles();
+    focal_vectors();
+    ray_vectors();
+    mount_vectors();
     heading_angles();
     max_projection_vectors();
     invalid();

@@ -1,6 +1,8 @@
 // Adapted from Blood 0.0.24 std/math/{trig,atan}.blood. See THIRD_PARTY_NOTICES.md.
 #pragma once
 #include "math.hpp"
+#include <bit>
+#include <cstdint>
 
 namespace sisu360::reference {
 // Camera rays can land exactly on a cube edge. Even a one-bit difference
@@ -66,6 +68,53 @@ S360_HD inline SinCos camera_sincos(double angle) {
     default:
         return {s, c};
     }
+}
+
+// The only inputs are half a rectilinear FOV or a quarter of a
+// stereographic FOV, from 1.25 through 85 degrees. The host computes
+// this once per view, before either CPU or CUDA projects the grid.
+inline double camera_tangent(double angle) {
+    const bool reciprocal = angle * .6366197723675814 + .5 >= 1.;
+    auto [x, y] = reciprocal ? reduce_angle(angle, 1) : Sum{angle, 0};
+    const bool fold = std::abs(x) >= .67434;
+    if (fold) {
+        const auto d = two_sum(pi64 / 4, -std::abs(x));
+        const double tail = d.lo + (3.061616997868383e-17 - (reciprocal ? -y : y));
+        x = d.hi + tail;
+        y = tail - (x - d.hi);
+    }
+    const double z = x * x, w = z * z;
+    const double r = .13333333333320124 +
+                     w * (.021869488294859542 +
+                          w * (.0035920791075913124 +
+                               w * (.0005880412408202641 +
+                                    w * (.00007817944429395571 - w * .000018558637485527546))));
+    const double v = z * (.05396825397622605 +
+                          w * (.0088632398235993 +
+                               w * (.0014562094543252903 +
+                                    w * (.0002464631348184699 + w * (.00007140724913826082 +
+                                                                     w * .00002590730518636337)))));
+    const double s = z * x;
+    const double tail = y + z * (s * (r + v) + y) + s * .3333333333333341;
+    const double t = x + tail;
+    if (fold) {
+        // Recover tan(pi/4 - x) with a compensated division, reversing
+        // numerator and denominator for the second half of the domain.
+        const double delta = reciprocal ? t : -t;
+        const double error = tail - (t - x);
+        const auto a = two_sum(1., delta), b = two_sum(1., -delta);
+        const double q = a.hi / b.hi;
+        const double lo = reciprocal ? error : -error;
+        const double residual = std::fma(-q, b.hi, a.hi) + (a.lo + lo) - q * (b.lo - lo);
+        return q + residual / b.hi;
+    }
+    if (!reciprocal)
+        return t;
+    const auto high = [](double d) {
+        return std::bit_cast<double>(std::bit_cast<std::uint64_t>(d) & 0xffffffff00000000ull);
+    };
+    const double a = high(t), b = -1 / t, c = high(b);
+    return c + b * ((1 + c * a) + c * ((x - a) + tail));
 }
 
 S360_HD inline double atan_polynomial(double z, double hi, double lo) {

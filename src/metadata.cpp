@@ -2,13 +2,13 @@
 #include "detail.hpp"
 #include "legacy.hpp"
 #include "motion.hpp"
+#include "reference_orientation.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cstring>
 #include <fstream>
 #include <initializer_list>
 #include <map>
-#include <numbers>
 #include <span>
 #include <type_traits>
 extern "C" {
@@ -157,15 +157,7 @@ void calibrated_lens(LensModel<T, Rotation>& lens, const T* data, bool compact, 
     if constexpr (std::is_same_v<T, float>) {
         lens.transform = rz((90 - a[7]) * rad) * rx(a[5] * rad) * ry(a[6] * rad) * ry(k * pi);
     } else {
-        // The same Rz Rx Ry product in double precision for the sampling grid.
-        constexpr double degree = std::numbers::pi / 180;
-        const double x = a[5] * degree, y = a[6] * degree + k * std::numbers::pi;
-        const double z = (90 - a[7]) * degree;
-        const double sx = std::sin(x), sy = std::sin(y), sz = std::sin(z);
-        const double cx = std::cos(x), cy = std::cos(y), cz = std::cos(z);
-        lens.transform = {{cz * cy - sz * sx * sy, sz * cy + cz * sx * sy, -cx * sy},
-                          {-sz * cx, cz * cx, sx},
-                          {cz * sy + sz * sx * cy, sz * sy - cz * sx * cy, cx * cy}};
+        lens.transform = reference_mount(a[5], a[6], a[7], k == 1);
     }
 }
 

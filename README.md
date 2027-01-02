@@ -59,6 +59,11 @@ all 1,350 uncompressed RGB48 frames from CPU and CUDA matched both
 reference renderers. Threaded x264 with rate limits produced different
 files even on repeated encodes of identical input.
 
+A [follow-up at pixel revision 17](docs/validation.md#x4-single-view-rgb48-rounding)
+also checked the same move with the virtual shutter set to 0°.
+All 1,350 RGB48 frames matched the fork at both shutter angles on
+four Sisu360 routes. The table retains the original benchmark timings.
+
 Against the same uncompressed sequence, [mean luma SSIM](docs/validation.md#encoded-image-quality-on-the-4k-matrix)
 was 0.98575 for P6 (570 MB) and 0.99117 for P5 (958 MB). The higher
 P5 data rate matters when comparing delivery quality.

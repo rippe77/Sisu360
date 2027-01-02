@@ -9,6 +9,9 @@ namespace sisu360 {
 // quaternion operation order for rays landing exactly on a cube edge.
 Mat64 reference_aim(double yaw, double pitch, double roll);
 
+// Mounting angles 5 through 7 from the original calibration, in degrees.
+Mat64 reference_mount(double x, double y, double z, bool rear);
+
 // Preserve the fork's double precision from unpacking through the pose rows.
 struct ReferenceMotionSample {
     double seconds;
@@ -34,7 +37,7 @@ class ReferenceOrientation {
         return world_to_camera(times_.at(frame), hold);
     }
     Mat64 frame_pose64(std::size_t frame, Hold hold) const {
-        return camera_rotation(times_.at(frame), hold).matrix64().inv();
+        return pose_at64(times_.at(frame), .5, 0, hold);
     }
     Mat camera_to_world(double seconds, Hold hold = Hold::world) const;
     Mat world_to_camera(double seconds, Hold hold = Hold::world) const;

@@ -239,8 +239,11 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] Add [MAX cell boundary controls](../../../tests/reference/grid_golden.blood)
      at all 12 edges and four horizontal face centres. Exercise partial
      cells and the small-view path with 32 fork-generated checksums.
+   - [x] [Verify projection geometry before float rounding](../../validation.md#x4-single-view-rgb48-rounding)
+     against the fork with 10,280 rays, 4,100 focal lengths and eight
+     mounting matrices. Repeat the ray checks on the GPU.
    - [ ] Repeat the local matrix in the manual CI workflow. The new
-     tests run in the existing exposure and reference plan executables,
+     tests run in the exposure, orientation and reference plan executables,
      with device checks in the optional GPU contract.
 2. [x] **Reuse decoder progress.** Preserve the repeated-picture hold and
    adjacent-frame read already used by Shot. Reuse an exact held pair for
@@ -341,6 +344,9 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      at both bit depths and check all 180 P6 outputs with each method.
    - [x] [Reuse shot storage at 0° shutter and on single-view endpoints](../../validation.md#reusing-cuda-storage-for-single-view-shots).
      Verify the cap, real RGB48 sweep and GPU transfer trace.
+   - [x] [Recover and fix the two 0° shutter differences](../../validation.md#x4-single-view-rgb48-rounding).
+     Verify all 1,350 uncompressed pictures on four routes at both
+     shutter angles and invalidate image caches from earlier revisions.
    - [ ] Repeat matched timings for four analysis views, fine stills and
      longer previews and exports. Measure scheduling and kernel layout
      before choosing the next optimization.

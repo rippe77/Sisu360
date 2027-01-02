@@ -217,3 +217,79 @@ test "sisu360 golden I-Log grade" {
         }
     }
 }
+
+// Preserve complete double-precision rays before float lens coordinates are rounded.
+test "sisu360 golden camera directions" {
+    provide { std.sys.SystemStdio } {
+        let projections: [Projection; 4] = [.Rectilinear, .Stereographic, .Panini, .Fisheye]
+        for (width, height) in [(3840u64, 2160u64), (1001u64, 633u64)] {
+            for kind in 0..4 {
+                let limits = [145.0f64, 340.0, 175.0, 220.0]
+                for fov in [5.0f64, 37.5, 90.0, 110.0, limits[kind]] {
+                    let view = View.through_camera(Aim { yaw: 0.0, pitch: 0.0, roll: 0.0, fov, projection: projections[kind] }, width, height)
+                    let sum: u64 = 0
+                    for i in 0..257 {
+                        let x = 8 * ((i * 43) % ((width + 7) / 8 + 1))
+                        let y = 8 * ((i * 97) % ((height + 7) / 8 + 1))
+                        let ray = view.direction(x.to_f64(), y.to_f64())
+                        for lane in [ray.x, ray.y, ray.z] {
+                            let bits = lane.to_bits()
+                            sum = golden_checksum(sum, bits >> 32u64)
+                            sum = golden_checksum(sum, bits & 0xffff_ffffu64)
+                        }
+                    }
+                    std.sys.Stdio.eprintln("SISU_RAYS,$width,$height,$kind,$fov,$sum")
+                }
+            }
+        }
+    }
+}
+
+// Preserve the order of the four physical calibration rotations.
+test "sisu360 golden calibrated lens mounts" {
+    provide { std.sys.SystemStdio } {
+        let numbers = [0.0f64; 27]
+        numbers[24] = 7680.0
+        numbers[25] = 3840.0
+        for (x, y, z) in [(0.0f64, 0.0f64, 0.0f64), (0.25, -0.75, 1.125),
+                          (-1.71, 0.67, -2.57), (0.31, 0.9, 91.25)] {
+            numbers[5] = x
+            numbers[6] = y
+            numbers[7] = z
+            for side in 0..2 {
+                let lens = FisheyeLens.from_calibration(numbers, 3840.0, 3840.0, 1.0, side == 1)
+                let sum: u64 = 0
+                let turn = lens.lens_from_camera
+                for row in [turn.x, turn.y, turn.z] {
+                    for lane in [row.x, row.y, row.z] {
+                        let bits = lane.to_bits()
+                        sum = golden_checksum(sum, bits >> 32u64)
+                        sum = golden_checksum(sum, bits & 0xffff_ffffu64)
+                    }
+                }
+                std.sys.Stdio.eprintln("SISU_MOUNT,$x,$y,$z,$side,$sum")
+            }
+        }
+    }
+}
+
+// Log a mix of fractional field angles across every supported projection.
+test "sisu360 golden focal lengths" {
+    provide { std.sys.SystemStdio } {
+        let kinds: [Projection; 4] = [.Rectilinear, .Stereographic, .Panini, .Fisheye]
+        let limits = [145.0f64, 340.0, 175.0, 220.0]
+        for kind in 0..4 {
+            let sum: u64 = 0
+            for i in 0..1025 {
+                let fov = 5.0 + (limits[kind] - 5.0) * i.to_f64() / 1024.0
+                let view = View.through_camera(Aim { yaw: 0.0, pitch: 0.0, roll: 0.0, fov, projection: kinds[kind] }, 3840, 2160)
+                if view is .Camera { focal, .. } {
+                    let bits = focal.to_bits()
+                    sum = golden_checksum(sum, bits >> 32u64)
+                    sum = golden_checksum(sum, bits & 0xffff_ffffu64)
+                }
+            }
+            std.sys.Stdio.eprintln("SISU_FOV,$kind,$sum")
+        }
+    }
+}

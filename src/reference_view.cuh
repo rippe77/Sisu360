@@ -13,13 +13,16 @@ S360_HD inline Vec64 view_ray(int projection, double focal, double right, double
         const auto lower = camera_sincos(camera_atan2(down * (1 + turn.cos), 2 * focal));
         return {turn.sin * lower.cos, lower.sin, turn.cos * lower.cos};
     }
-    const double radius = std::hypot(right, down);
+    // Integer grid vertices and half-pixel centres keep both squares
+    // and their sum exact within the supported raster sizes.
+    const double radius = std::sqrt(right * right + down * down);
     if (radius < 1.e-9)
         return {0, 0, 1};
     const double angle =
-        projection == 3 ? std::fmin(pi64, radius / focal) : 2 * std::atan2(radius, 2 * focal);
-    const double sideways = std::sin(angle) / radius;
-    return {right * sideways, down * sideways, std::cos(angle)};
+        projection == 3 ? std::fmin(pi64, radius / focal) : 2 * camera_atan2(radius, 2 * focal);
+    const auto turn = camera_sincos(angle);
+    const double sideways = turn.sin / radius;
+    return {right * sideways, down * sideways, turn.cos};
 }
 
 S360_HD inline Vec64 direction(const Job& j, int x, int y) {

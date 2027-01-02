@@ -12,6 +12,10 @@
 #include <type_traits>
 #include <vector>
 
+namespace test {
+void check_device_rays();
+}
+
 namespace {
 using namespace sisu360;
 
@@ -274,6 +278,7 @@ void run(const std::filesystem::path& path) {
           "NVDEC reference did not download each decoded frame");
     source.close();
     reference.close();
+    test::check_device_rays();
     check_device_grid(first);
     shutter_target(first, second, host, other);
     check(first.render(sample).pixels == before.pixels, "retained frame changed after close");

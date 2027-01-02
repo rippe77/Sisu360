@@ -27,8 +27,8 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
     set(reference_rounding "/clang:-ffp-contract=off")
   endif()
   set_source_files_properties(src/render.cpp src/reference_orientation.cpp src/reference_curve.cpp
-    src/reference_plan.cpp src/reference_grade.cpp tests/exposure.cpp tests/grade_probe.cpp PROPERTIES
-    COMPILE_OPTIONS "${reference_rounding}")
+    src/reference_plan.cpp src/reference_grade.cpp tests/exposure.cpp tests/grade_probe.cpp
+    tests/reference_orientation.cpp PROPERTIES COMPILE_OPTIONS "${reference_rounding}")
   unset(reference_rounding)
 endif()
 if(SISU360_CUDA)
@@ -38,7 +38,8 @@ if(SISU360_CUDA)
   target_sources(sisu360 PRIVATE src/cuda.cu src/reference_cells.cu src/cuda_storage.cpp)
   # The reference renderer rounds after each multiply and add. Keep its
   # reconstruction order without changing the existing native kernels.
-  set_source_files_properties(src/reference_cells.cu tests/grade_probe_gpu.cu PROPERTIES COMPILE_OPTIONS
+  set_source_files_properties(src/reference_cells.cu tests/grade_probe_gpu.cu tests/ray_probe.cu
+    PROPERTIES COMPILE_OPTIONS
     "$<$<CUDA_COMPILER_ID:NVIDIA>:--fmad=false>")
   set_target_properties(sisu360 PROPERTIES CUDA_STANDARD 20 CUDA_STANDARD_REQUIRED YES
     CUDA_EXTENSIONS NO CUDA_RUNTIME_LIBRARY None)
@@ -103,7 +104,9 @@ if(NOT SKBUILD)
     target_include_directories(imu_stress PRIVATE ${PROJECT_SOURCE_DIR}/src)
     target_link_libraries(imu_stress PRIVATE sisu360)
     if(SISU360_CUDA)
-      add_executable(gpu_contract tests/gpu.cpp)
+      add_executable(gpu_contract tests/gpu.cpp tests/ray_probe.cu)
+      set_target_properties(gpu_contract PROPERTIES CUDA_STANDARD 20 CUDA_STANDARD_REQUIRED YES
+        CUDA_EXTENSIONS NO CUDA_RUNTIME_LIBRARY None)
       sisu360_development_options(gpu_contract)
       target_include_directories(gpu_contract PRIVATE ${PROJECT_SOURCE_DIR}/src)
       target_link_libraries(gpu_contract PRIVATE sisu360 Sisu360FFmpeg CUDA::cudart_static)

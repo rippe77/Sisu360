@@ -106,9 +106,9 @@ double reference_focal(const View& v, int projection) {
     const double w = v.width * .5;
     switch (projection) {
     case 0:
-        return w / std::tan(half);
+        return w / reference::camera_tangent(half);
     case 1:
-        return w / (2 * std::tan(half * .5));
+        return w / (2 * reference::camera_tangent(half * .5));
     case 2: {
         const auto angle = reference::camera_sincos(half);
         return w / (2 * angle.sin / (1 + angle.cos));

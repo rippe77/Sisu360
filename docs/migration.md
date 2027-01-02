@@ -6,6 +6,11 @@ The active development SDKs are FFmpeg 9.1 and OpenCV 5.1. Reconfigure from fres
 
 The new `Info` fields `motion_frames` and `motion_step_pts` change the C++ structure layout. Recompile all callers even though the development version string is unchanged. Older Python wheels may lack both fields and the motion inspection argument.
 
+Pixel revision 17 corrects [reference camera rounding](validation.md#x4-single-view-rgb48-rounding).
+Invalidate cached Sisu360 images from earlier revisions. A change to a
+single 16-bit channel can be invisible in an 8-bit preview. Retain the
+pinned fork's independent reference checksums for identical requests.
+
 Pixel revision 3 extends the experimental X4 gyro bias estimate to periodic acceleration in camera coordinates. Revision 2 introduced the world-relative model. Invalidate image caches keyed to prior revisions. A camera profile still needs independent validation.
 
 ## Before replacing a build

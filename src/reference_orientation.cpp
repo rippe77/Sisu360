@@ -51,6 +51,11 @@ struct Rows {
     Rows operator+(Rows b) const { return {x + b.x, y + b.y, z + b.z}; }
     Rows operator*(double k) const { return {x * k, y * k, z * k}; }
     DVec apply(DVec v) const { return {x.dot(v), y.dot(v), z.dot(v)}; }
+    // Keep every reference rotation in this translation unit. Native
+    // quaternion conversions may use a different FP contraction policy.
+    Mat64 columns() const {
+        return {{x.x, y.x, z.x}, {x.y, y.y, z.y}, {x.z, y.z, z.z}};
+    }
     DVec solve(DVec b) const {
         const DVec a = y.cross(z), c = z.cross(x), d = x.cross(y);
         const double determinant = x.dot(a);
@@ -324,21 +329,34 @@ double nearest_turn(double angle, double reference) {
     constexpr double turn = 2 * std::numbers::pi;
     return angle - turn * std::round((angle - reference) / turn);
 }
+
+reference::SinCos half_angle(double degrees) {
+    const double angle = degrees * std::numbers::pi / 180 * .5;
+    check(std::isfinite(angle), "invalid reference angle");
+    return reference::camera_sincos(angle);
+}
 } // namespace
 
+Mat64 reference_mount(double x, double y, double z, bool rear) {
+    // Match FisheyeLens.from_calibration. Folding the rear half turn into
+    // the Y angle can change the last bit of a projected sensor coordinate.
+    const auto a = half_angle(x), b = half_angle(y), c = half_angle(90 - z);
+    const Q tilt = after({a.cos, a.sin, 0, 0}, {b.cos, 0, b.sin, 0});
+    const Q front = after({c.cos, 0, 0, c.sin}, tilt);
+    if (!rear)
+        return matrix(front).columns();
+    const auto turn = reference::camera_sincos(std::numbers::pi * .5);
+    return matrix(after(front, {turn.cos, 0, turn.sin, 0})).columns();
+}
+
 Mat64 reference_aim(double yaw, double pitch, double roll) {
-    const auto half = [](double degrees) {
-        const double angle = degrees * std::numbers::pi / 180 * .5;
-        check(std::isfinite(angle), "invalid reference angle");
-        return angle;
-    };
-    const auto y = reference::camera_sincos(half(yaw));
-    const auto p = reference::camera_sincos(half(pitch));
-    const auto r = reference::camera_sincos(half(roll));
+    const auto y = half_angle(yaw);
+    const auto p = half_angle(pitch);
+    const auto r = half_angle(roll);
     const Q horizontal{y.cos, 0, y.sin, 0};
     const Q vertical{p.cos, p.sin, 0, 0};
     const Q bank{r.cos, 0, 0, r.sin};
-    return after(after(horizontal, vertical), bank).matrix64();
+    return matrix(after(after(horizontal, vertical), bank)).columns();
 }
 
 ReferenceOrientation::ReferenceOrientation(std::span<const MotionSample> samples,
@@ -478,7 +496,7 @@ MotionQuaternion ReferenceOrientation::camera_rotation(double seconds, Hold hold
 }
 
 Mat ReferenceOrientation::camera_to_world(double seconds, Hold hold) const {
-    return camera_rotation(seconds, hold).matrix();
+    return matrix(camera_rotation(seconds, hold)).columns().as<float>();
 }
 
 Mat ReferenceOrientation::world_to_camera(double seconds, Hold hold) const {
@@ -494,6 +512,7 @@ Mat64 ReferenceOrientation::pose_at64(double center_s, double normalized_row, do
                                       Hold hold) const {
     check(normalized_row >= 0 && normalized_row <= 1 && readout_s >= 0,
           "invalid sensor row or duration");
-    return camera_rotation(center_s + (normalized_row - .5) * readout_s, hold).matrix64().inv();
+    const auto q = camera_rotation(center_s + (normalized_row - .5) * readout_s, hold);
+    return matrix(q).columns().inv();
 }
 } // namespace sisu360
