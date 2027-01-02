@@ -1789,13 +1789,13 @@ correct rate. The Windows CUDA wheel passed 552 Python tests with
 
 The full pixel-revision-14 matrix was repeated with one approved
 untagged bare X4 pair at each rate and one original MAX recording at
-30000/1001 fps. Windows CUDA reproduced the pinned fork in all 20
-rows. WSL2 Linux repeated all 20 rows on each of CPU and CUDA. Both
-backends matched the source-picture selections and 256 rasters at
-BGR8 and BGR16 combined, or 512 rasters across both backends. Three
-out-of-order replays per row also matched at each depth. The Linux
-test used the same recordings and local pre-encoder reference image
-digests as Windows. The source recordings and image digests stayed local.
+30000/1001 fps. Each of Windows CPU, Windows CUDA, WSL2 Linux CPU
+and WSL2 Linux CUDA matched all 20 rows. The four combinations
+matched the source-picture selections and 1,024 pre-encoder BGR8
+and BGR16 image rasters in total. The replay check visited the last,
+middle and first picture of each row. Comparisons used the same
+recordings and the pinned fork's Windows reference rasters. The
+recordings and image digests stayed local.
 
 ### Consumer-generated camera curves and the installed CUDA API
 
@@ -2464,6 +2464,8 @@ skip. The reusable-target checks reproduce the host shot's BGR8 and
 BGR16 pixels across several source pictures per shutter. They check
 out-of-order rendering and sentinel pixels outside a pitched ROI.
 The installed Windows CPU wheel passed 12 tests with four GPU skips.
+The installed C++ consumer also passed with and without OpenCV on
+Windows and WSL2 Linux. Each platform passed all nine synthetic CTests.
 
 On Windows, time seven alternating pairs of 100 renders of the same
 retained X4 picture at 3840 × 2160. Reuse an allocated target on both
