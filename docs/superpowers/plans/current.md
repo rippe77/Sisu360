@@ -308,9 +308,12 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      the first long x264 mismatch at index 109 against raw RGB48 and
      repeat the software encoder controls. Retain the pinned unmodified
      binaries for timing and isolate instrumentation from measured runs.
-   - [ ] Separate decode, seam work, full-image transfers and encoder
-     waits on the 4K NVENC paths. Confirm traffic with Nsight Systems and
-     use equivalent controls before accepting any speedup.
+   - [x] [Separate decode, seam work, full-image transfers and encoder waits](../../validation.md#decode-transfers-and-encoding-on-the-moving-4k-matrix)
+     on the 4K NVENC paths. Confirm traffic with Nsight Systems, test a
+     staged writer and isolate [x264 repeatability](../../validation.md#rgb48-and-x264-repeatability-on-the-long-x4-export).
+   - [ ] Reuse the fixed CUDA seam grid and sample workspace where safe.
+     Measure allocations, transfer counts, waits, exact checksums and
+     throughput against the direct, prefetch and host controls.
    - [ ] Profile the remaining CUDA arithmetic and single- and multi-sample
      exposure costs. Repeat the matched timings for four analysis views,
      fine stills and longer preview and export runs. Measure the now larger

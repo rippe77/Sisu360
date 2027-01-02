@@ -62,17 +62,65 @@ def peak_device_bytes(db):
     return peak
 
 
+def check_export_trace(db, route, frames, grid_uploads):
+    """Check the moving X4 benchmark's BGR8 transfers and bounded seam traffic."""
+    if frames < 2 or not 1 <= grid_uploads <= frames:
+        raise ValueError("invalid frame or grid upload count")
+    rows = db.execute("""
+        SELECT op.name, m.bytes, count(*), sum(m.end - m.start)
+        FROM CUPTI_ACTIVITY_KIND_MEMCPY m
+        LEFT JOIN ENUM_CUDA_MEMCPY_OPER op ON op.id = m.copyKind
+        GROUP BY op.name, m.bytes
+    """)
+    copies = {}
+    for kind, size, count, duration in rows:
+        if kind == "CUDA_MEMCPY_KIND_DTOD":
+            continue
+        if kind not in ("CUDA_MEMCPY_KIND_HTOD", "CUDA_MEMCPY_KIND_DTOH"):
+            raise ValueError("unexpected copy direction")
+        copies[kind[-4:], size] = (count, duration)
+    # A full 4K frame has no row padding. Limit every other host transfer
+    # to the overlap readback, including the two source lens planes.
+    full = 3840 * 2160 * 3
+    expected = {("HTOD", 272640): grid_uploads, ("DTOH", 408960): frames,
+                ("DTOH", 4): frames}
+    if route == "roundtrip":
+        expected.update({("HTOD", full): frames, ("DTOH", full): frames})
+    elif route not in ("device", "prefetch"):
+        raise ValueError("unsupported route")
+    for key, count in expected.items():
+        if copies.get(key, (0, 0))[0] != count:
+            raise ValueError(f"expected {count} copies of {key}")
+    for key in copies:
+        if key not in expected and (key[0] == "DTOH" or key[1] > 65536):
+            raise ValueError(f"unexpected host transfer {key}")
+    # Bound total upload too, so another image split across small calls fails.
+    other = sum(count * key[1] for key, (count, _) in copies.items() if key not in expected)
+    if other > frames * 65536:
+        raise ValueError("unexpected aggregate descriptor uploads")
+    return {f"{kind}_{size}": {"count": count, "ms": round(duration / 1e6, 3)}
+            for (kind, size), (count, duration) in sorted(copies.items())}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path, help="fixture directory or one SQLite export with --memory")
     parser.add_argument("--memory", action="store_true", help="require complete CUDA memory events")
+    parser.add_argument("--export", choices=["device", "roundtrip", "prefetch"])
+    parser.add_argument("--frames", type=int, help="output count in a complete 4K export trace")
+    parser.add_argument("--grid-uploads", type=int, help="expected seam grid transfer count")
     args = parser.parse_args()
     folder = args.path
+    if args.export and not (folder.is_file() and args.frames and args.grid_uploads):
+        parser.error("--export requires one SQLite trace, --frames and --grid-uploads")
     if folder.is_file():
-        if not args.memory:
-            parser.error("single-trace inspection requires --memory")
+        if not (args.memory or args.export):
+            parser.error("single-trace inspection requires --memory or --export")
         with closing(sqlite3.connect(folder.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-            print(f"peak live device and array bytes {peak_device_bytes(db)}")
+            if args.export:
+                print(check_export_trace(db, args.export, args.frames, args.grid_uploads))
+            if args.memory:
+                print(f"peak live device and array bytes {peak_device_bytes(db)}")
         return
     for mode in ("nvdec", "host", "device"):
         path = (folder / f"{mode}.sqlite").resolve(strict=True)

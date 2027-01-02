@@ -110,3 +110,63 @@ def test_matrix_rejects_short_input(matrix, monkeypatch, tmp_path):
     monkeypatch.setattr(matrix.s, "open", lambda *a, **kw: nullcontext(SimpleNamespace(info=info)))
     with pytest.raises(matrix.Mismatch, match="long enough"):
         matrix.benchmark(SimpleNamespace(frames=1350, case=None, repeat=1, host_load=False, work=tmp_path))
+
+@pytest.mark.parametrize("route", ["cpu", "upload", "cuda", "prefetch"])
+def test_profile_ignores_warmup_and_keeps_overlapping_times(matrix, route, monkeypatch):
+    import profile_export as profile
+
+    class Shot:
+        info = SimpleNamespace(stream_probes=2)
+
+        def __init__(self, path, spec, **options):
+            assert options["backend"] == ("cpu" if route == "cpu" else "cuda")
+            assert options["prefetch"] == (route == "prefetch")
+            assert options["software_decode"] == (route == "upload")
+
+        def _render_timed(self, index):
+            image = SimpleNamespace(shape=(2160, 3840, 3), itemsize=2)
+            elapsed = (.1, .001, .003)[index]
+            return image, dict(decode_s=elapsed, exposure_s=elapsed * 2,
+                               cuda_output_bytes=100, cuda_workspace_peak_bytes=10 - index)
+
+        def _decoder_counts(self):
+            return dict(decoded=6, seeks=1, seam_updates=3)
+
+    monkeypatch.setattr(profile.s, "open_shot", Shot)
+    result = profile.stages(route, matrix.settings(3), None, SimpleNamespace(bits=16), 1)
+    assert result["steady"] == 2 and result["decoded"] == 6 and result["seam_updates"] == 3
+    assert result["ms"]["decode_s"] == dict(mean=2, p50=2, p95=3)
+    assert result["ms"]["exposure_s"] == dict(mean=4, p50=4, p95=6)
+    assert result["workspace_peak_bytes"] == 9
+    assert result["steady_totals"] == {"cuda_output_bytes": 200}
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_prepared_writer_requires_identical_files(matrix, tmp_path, monkeypatch, capsys, changed):
+    import profile_export as profile
+
+    monkeypatch.setenv("SISU360_EXPORT", "test")
+    args = SimpleNamespace(frames=36, writer=True, repeat=2, bits=8, host_load=False, work=tmp_path)
+    calls = []
+
+    def export(command, **kwargs):
+        case = command[-1]
+        calls.append(case)
+        Path(command[-3]).write_bytes(case.encode() if changed else b"video")
+        extra = b" 0.6" if case == "prepared" else b""
+        return SimpleNamespace(returncode=0, stdout=b"100 1000 2 0 0.5 0.01" + extra)
+
+    monkeypatch.setattr(matrix.subprocess, "run", export)
+    monkeypatch.setattr(matrix, "verify", lambda *a: [b"yuv"] * 36)
+    if changed:
+        with pytest.raises(profile.Mismatch, match="different MP4 bytes"):
+            profile.run(args)
+        return
+    profile.run(args)
+    rows = list(map(json.loads, capsys.readouterr().out.splitlines()))
+    assert calls == ["device", "prepared", "prepared", "device"]
+    assert all(row["identical_mp4"] for row in rows)
+    assert "prepared_writer_s" not in rows[0] and rows[1]["prepared_writer_s"] == 0.6
+    args.frames = 37
+    with pytest.raises(profile.Mismatch, match="36 pictures"):
+        profile.run(args)

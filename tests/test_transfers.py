@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from check_transfers import check_trace, main, peak_device_bytes
+from check_transfers import check_export_trace, check_trace, main, peak_device_bytes
 
 
 @pytest.mark.parametrize("mode,projection,sizes", [
@@ -89,3 +89,29 @@ def test_bad_memory_trace(change):
         db.execute(change)
         with pytest.raises(ValueError):
             peak_device_bytes(db)
+
+@pytest.mark.parametrize("route,uploads", [("device", 1), ("roundtrip", 2), ("prefetch", 1)])
+def test_moving_x4_export_rejects_unexpected_transfers(route, uploads):
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript("""
+            CREATE TABLE ENUM_CUDA_MEMCPY_OPER(id, name);
+            INSERT INTO ENUM_CUDA_MEMCPY_OPER VALUES(1, 'CUDA_MEMCPY_KIND_DTOD'),
+                (2, 'CUDA_MEMCPY_KIND_DTOH'), (3, 'CUDA_MEMCPY_KIND_HTOD');
+            CREATE TABLE CUPTI_ACTIVITY_KIND_MEMCPY(copyKind, bytes, start, end);
+        """)
+        transfers = [(1, 14745600), (2, 408960), (2, 4), (3, 3840)]
+        if route == "roundtrip":
+            transfers.extend([(2, 24883200), (3, 24883200)])
+        insert = "INSERT INTO CUPTI_ACTIVITY_KIND_MEMCPY VALUES(?, ?, 0, 100000)"
+        db.executemany(insert, transfers * 2 + [(3, 272640)] * uploads)
+        report = check_export_trace(db, route, 2, uploads)
+        assert report["DTOH_408960"] == {"count": 2, "ms": .2}
+        with pytest.raises(ValueError, match="expected .* copies"):
+            check_export_trace(db, route, 2, 3 - uploads)
+        db.execute(insert, (2, 14745600))
+        with pytest.raises(ValueError, match="unexpected host transfer"):
+            check_export_trace(db, route, 2, uploads)
+        db.execute("DELETE FROM CUPTI_ACTIVITY_KIND_MEMCPY WHERE copyKind=2 AND bytes=14745600")
+        db.executemany(insert, [(3, 4096)] * 33)
+        with pytest.raises(ValueError, match="aggregate"):
+            check_export_trace(db, route, 2, uploads)

@@ -151,6 +151,7 @@ def test_nvenc_stream_preserves_exact_video_and_nearest_audio_boundary(tmp_path,
 @pytest.mark.parametrize(("width", "height", "red_luma_chroma"), [
     (320, 180, (81, 90, 240)),
     (1920, 1080, (63, 102, 240)),
+    (3840, 2160, (63, 102, 240)),
 ])
 def test_opencv_bgr_nvenc_checks_the_color_codes_at_each_size(tmp_path, width, height, red_luma_chroma):
     import cv2 as cv

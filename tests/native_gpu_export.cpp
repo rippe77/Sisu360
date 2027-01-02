@@ -10,6 +10,8 @@
 #include <opencv2/cudacodec.hpp>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 extern "C" {
 #include <libavformat/avformat.h>
@@ -57,6 +59,7 @@ struct MemoryVideo {
     int padding;
     bool cancel;
     cv::Mat host{};
+    std::vector<cv::cuda::GpuMat> prepared{};
     double render_s = 0, upload_s = 0, write_s = 0, flush_s = 0;
     std::exception_ptr failure{};
     std::size_t offset = 0;
@@ -67,7 +70,9 @@ struct MemoryVideo {
         const int index = frame - padding;
         if (cancel && index == 3)
             throw std::runtime_error("cancelled during shot");
-        if (index >= 0 && index < shot.frame_count()) {
+        if (!prepared.empty()) {
+            target = prepared.at(static_cast<size_t>(index));
+        } else if (index >= 0 && index < shot.frame_count()) {
             if (host.empty()) {
                 sisu360::render_shot_device(shot, index, {target.data, target.step,
                     target.step * target.rows, 0, nullptr});
@@ -133,7 +138,9 @@ void export_shot(const char* original, const char* audio, const char* output, in
     const bool mixed = mode == "mixed" || mode == "mixed-prefetch" || cancel;
     if (benchmark) {
         require(count >= 2 && count <= 1350, "expected 2 to 1350 pictures");
-        require(mode == "roundtrip" || mode == "device" || mode == "prefetch", "unknown benchmark mode");
+        require(mode == "roundtrip" || mode == "device" || mode == "prefetch" || mode == "prepared",
+                "unknown benchmark mode");
+        require(mode != "prepared" || count <= 36, "expected up to 36 staged GPU pictures");
     } else {
         require(count > 0 && count <= 10, "expected one to ten pictures");
         require(mode == "shot" || (mixed && count == 7), "expected a single shot or a seven-picture mixed cut");
@@ -166,6 +173,18 @@ void export_shot(const char* original, const char* audio, const char* output, in
     options.prefetch = mode == "prefetch" || mode == "mixed-prefetch" || cancel;
     sisu360::Shot shot(original, spec, options);
     cv::cuda::GpuMat target(spec.height, spec.width, CV_8UC3);
+    // Diagnostic only. Fill bounded, independent BGR targets before starting
+    // the writer timer. No projection or extra device copy in the timed loop.
+    std::vector<cv::cuda::GpuMat> prepared;
+    if (mode == "prepared") {
+        prepared.reserve(count);
+        for (int i = 0; i < count; ++i) {
+            auto& image = prepared.emplace_back(spec.height, spec.width, CV_8UC3);
+            sisu360::render_shot_device(shot, i, {image.data, image.step,
+                                        image.step * image.rows, 0, nullptr});
+        }
+    }
+    const auto writer_start = Clock::now();
     auto callback = cv::makePtr<VideoPackets>();
     cv::cudacodec::EncoderParams params;
     params.tuningInfo = cv::cudacodec::ENC_TUNING_INFO_LOW_LATENCY;
@@ -179,6 +198,7 @@ void export_shot(const char* original, const char* audio, const char* output, in
         spec.fps_num / double(spec.fps_den), cv::cudacodec::ColorFormat::BGR, params, callback);
     cv::cuda::HostMem staging(cv::cuda::HostMem::PAGE_LOCKED);
     MemoryVideo memory{shot, target, *writer, *callback, mixed ? count : 0, cancel};
+    memory.prepared = std::move(prepared);
     if (mode == "roundtrip") {
         staging.create(spec.height, spec.width, CV_8UC3);
         memory.host = staging.createMatHeader();
@@ -213,10 +233,13 @@ void export_shot(const char* original, const char* audio, const char* output, in
             std::rethrow_exception(memory.failure);
         throw;
     }
+    const auto writer_s = elapsed(writer_start);
     std::cout << callback->peak_bytes << ' ' << callback->total_bytes;
     if (benchmark)
         std::cout << ' ' << memory.render_s - memory.upload_s << ' ' << memory.upload_s
                   << ' ' << memory.write_s << ' ' << memory.flush_s;
+    if (mode == "prepared")
+        std::cout << ' ' << writer_s;
     std::cout << '\n';
 }
 }

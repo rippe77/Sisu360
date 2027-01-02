@@ -61,18 +61,25 @@ def reference(case, args, env, original, payload, movie):
     return dict(seconds=elapsed)
 
 
+def native(case, args, env, original, movie):
+    command = [env["SISU360_EXPORT"], "--benchmark", str(original), str(movie),
+               str(args.frames), case]
+    start = perf_counter()
+    run = subprocess.run(command, env=env, capture_output=True, timeout=3600)
+    elapsed = perf_counter() - start
+    require(run.returncode == 0, "native in-memory export failed")
+    values = run.stdout.split()
+    require(len(values) == (7 if case == "prepared" else 6), "unexpected writer diagnostics")
+    peak, total, render, upload, writer, flush = values[:6]
+    selected = {"prepared_writer_s": float(values[-1])} if case == "prepared" else {}
+    return dict(seconds=elapsed, peak_packet_bytes=int(peak), payload_bytes=int(total),
+                draw_s=float(render), upload_s=float(upload), write_s=float(writer),
+                flush_s=float(flush), **selected)
+
+
 def sisu(case, args, env, original, spec, movie):
     if GROUPS[case] == "opencv":
-        command = [env["SISU360_EXPORT"], "--benchmark", str(original), str(movie),
-                   str(args.frames), case]
-        start = perf_counter()
-        run = subprocess.run(command, env=env, capture_output=True, timeout=3600)
-        elapsed = perf_counter() - start
-        require(run.returncode == 0, "native in-memory export failed")
-        peak, total, render, upload, writer, flush = run.stdout.split()
-        return dict(seconds=elapsed, peak_packet_bytes=int(peak), payload_bytes=int(total),
-                    draw_s=float(render), upload_s=float(upload), write_s=float(writer),
-                    flush_s=float(flush))
+        return native(case, args, env, original, movie)
     run = SimpleNamespace(**vars(args), backend="cpu" if case == "cpu" else "cuda",
                           bgr_pipe=True, prefetch=False, stage_timing=False)
     encoder = "h264_nvenc" if case == "pipe" else "libx264"

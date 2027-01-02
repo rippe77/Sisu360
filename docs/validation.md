@@ -3195,3 +3195,121 @@ and changed the two non-neutral results. The expected codes were kept.
 This covers software normalization. No original X5 or X6 I-Log take
 has been qualified. These tests establish neither camera support nor
 how a display should be calibrated.
+
+### RGB48 and x264 repeatability on the long X4 export
+
+The [moving 4K matrix](../tests/reference/reframe360-9695556.md#moving-4k-export-matrix)
+uses 1,350 output images and 2,698 ordered shutter samples. On Windows,
+the first software-only Sisu360 export differed from upstream after
+H.264 decoding in 1,173 pictures, first at zero-based index 109.
+The software-decode plus CUDA run differed from the CPU run in 1,194.
+This failed the strict decoded-image check.
+
+Repeat outside the speed measurement with the [framehash diagnostics](../tests/reference/reframe360-9695556.md#rgb48-before-compression).
+The SHA-256 of every RGB48LE picture **before encoding** agreed between
+upstream `2c32239` and fork `9695556`. Sisu360 CPU, software decode with
+CUDA, NVDEC with CUDA and NVDEC with CUDA prefetch each matched the
+upstream checksums for all 11,197,440,000 pixels. These comparisons
+use real footage. The cached reference for one full turn stores 91,800
+bytes of checksums, excluding the directory entry. The 8-bit OpenCV
+writer has separate controls.
+
+Run `python examples/check_x264_repeatability.py --work build` with
+FFmpeg 9.1 and libx264. Encode the same 210 synthetic 960 × 540 YUV420
+pictures three times per setting. The input is generated once, with
+fixed noise and no camera or renderer. Compare all three pairs of
+software-decoded streams. With automatic threading and the reference
+VBV limits, 197, 197 and 193 pictures differed. A previous run gave
+197 in all three pairs. With one encoder thread and the same limits,
+all three pairs were exact. With automatic threading and no VBV limits,
+all three pairs were also exact. The [x264 developers describe this interaction](https://mailman.videolan.org/pipermail/x264-devel/2015-April/011036.html).
+Thread scheduling can affect the encoder's rate control. These counts
+are observations on this machine, never a tolerance for different
+pixels. Keep the requested settings for timing and report any encoder
+difference separately. Do not waive a raw RGB discrepancy.
+
+### Decode, transfers and encoding on the moving 4K matrix
+
+Use [the stage and writer controls](../tests/reference/reframe360-9695556.md#separate-render-and-writer-diagnostics)
+on the same Windows X4 original. Stage measurements use the installed
+pre-grade build at `6b1a32b` and 18 OpenMP workers. Each pass renders
+120 pictures to NumPy and discards the first 12 from timing statistics.
+All passes performed two stream probes, two seeks, 260 decoded lens
+pictures including preroll and 120 seam updates. Each cell below is the
+median of three per-run means in milliseconds per output picture. The
+last column uses the median of the three 95th percentiles.
+
+| Decode and draw to host | Decode | Upload | Seam read | Seam solve | Exposure | GPU kernels | GPU readback | Wall | Wall p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Software and CPU, BGR8 | 0.77 | — | 3.05 | 3.44 | 109.56 | — | — | 116.94 | 122.47 |
+| Software and CUDA, BGR8 | 30.04 | 5.05 | 1.12 | 2.45 | 20.30 | 12.74 | 5.45 | 58.59 | 83.66 |
+| NVDEC and CUDA, BGR8 | 6.88 | — | 1.25 | 2.05 | 17.31 | 10.16 | 4.94 | 27.58 | 31.30 |
+| NVDEC and CUDA with prefetch, BGR8 | 17.98 | — | 1.40 | 2.00 | 18.20 | 10.53 | 5.01 | 21.68 | 23.65 |
+| NVDEC and CUDA, BGR16 | 6.92 | — | 1.28 | 2.24 | 23.64 | 10.14 | 10.37 | 34.15 | 40.08 |
+| NVDEC and CUDA with prefetch, BGR16 | 24.18 | — | 1.67 | 2.24 | 24.79 | 10.37 | 10.71 | 28.51 | 32.73 |
+
+Decode is time in the reader, including any wait for a ready picture.
+FFmpeg can continue decoding while the CPU draws, so 0.77 ms cannot
+represent the entire cost of decoding two lens tracks. Prefetch overlaps
+the next reader call with the current exposure. Delivery to NumPy uses
+ordinary host memory. Kernel and readback event intervals are both
+inside exposure. Timing calls and allocation overhead are included.
+The CPU-only draws used 83–87% system CPU, software plus CUDA 29–31%,
+and NVDEC runs 16–28%. The slowest CPU pass averaged 144 ms. Use
+alternating runs and retain exact pixels when testing a change.
+
+On the 36-picture OpenCV control the **staged writer** took 0.745 s
+(median of five, 48.3 pictures/s), including initialization and MP4
+finalization. Median submission time was 486 ms and drain took 51 ms.
+In a normal direct export with rendering interleaved, submission and
+drain took 32 and 18 ms, respectively. All ten MP4 files were identical
+at 18,356,104 bytes. The entire direct process took 1.452 s versus
+1.929 s including staging. System CPU was 13–23%. Staging is a way to
+measure writer cost. It prevents overlap and adds nearly 0.9 GB for this
+short clip. The short writer-only rate is specific to these pictures
+and startup costs. It does not establish a hardware throughput ceiling.
+
+#### CUDA and video API trace
+
+Use Nsight Systems 2026.6.1 on Windows with the exact native 36-picture
+benchmark, once each for `device`, `roundtrip` and `prefetch`. Set
+`SISU360_EXPORT` and `SISU360_ORIGINAL` as in the
+[benchmark instructions](../tests/reference/reframe360-9695556.md#moving-4k-export-matrix).
+Use a new private trace directory. Keep command lines, reports, media
+and the exported databases local.
+
+```powershell
+$mode = "device"
+nsys profile --sample=none --cpuctxsw=none --trace=cuda,nvvideo --cuda-memory-usage=true -o "build/$mode" "$env:SISU360_EXPORT" --benchmark "$env:SISU360_ORIGINAL" "build/$mode.mp4" 36 "$mode"
+nsys export -t sqlite -o "build/$mode.sqlite" "build/$mode.nsys-rep"
+python tests/check_transfers.py "build/$mode.sqlite" --memory --export "$mode" --frames 36 --grid-uploads 36
+```
+
+The `6b1a32b` control measured the following. CUDA event durations and
+synchronous host API durations have different time bases and can overlap.
+The runs below are diagnostics, excluded from speed measurements.
+
+| 36 outputs | Full BGR downloads / uploads | Sum of full BGR transfer durations | Peak tracked live device and array bytes | Time in 92 decoder map calls |
+| --- | ---: | ---: | ---: | ---: |
+| Host round trip | 36 / 36 | 138.08 ms | 791,277,012 | 547.61 ms |
+| Device | 0 / 0 | 0 | 766,393,812 | 551.16 ms |
+| Device with prefetch | 0 / 0 | 0 | 766,393,812 | 165.44 ms |
+
+The full BGR image is 24,883,200 bytes. Downloading into a reusable
+pinned buffer and uploading it again consumed 67.98 and 70.10 ms,
+or 3.84 ms per frame combined. The tracked peak excludes unreported
+driver and codec allocations. All routes recorded 92 NVDEC submissions
+and mappings, 92 pairs of device-to-device 3840 × 3840 NV12 plane
+copies, 36 seam measurements and 36 bitstream locks. The map times
+include preroll and any wait for decoder surfaces. Each route spent
+about 9 ms in the 39 NVENC submission calls, including drain calls.
+That time cannot be interpreted as the hardware encoder duration.
+
+On the direct route the two projection kernels took a combined
+373.07 ms. The grid for selecting seam samples cost 272,640 bytes
+per picture, with a 408,960-byte readback. The other downloads were
+36 four-byte coverage checks. There were 73 `cudaMalloc` and 74
+`cudaFree` calls, occupying 9.59 and 18.52 ms respectively. A
+`cudaFree` can include a wait. Test reusing the grid and storage
+without changing any of the overlap codes. Recheck both the trace and
+unprofiled throughput before accepting an optimization.
