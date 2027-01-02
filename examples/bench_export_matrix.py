@@ -96,14 +96,18 @@ def verify(args, env, movie):
     return decoded_hashes(args, env["FFMPEG"], movie, tick, RATE, encoder="libx264")
 
 
-def verify_once(args, env, movie, checked):
-    # Reuse an independent decode only for a byte-for-byte identical MP4 in
-    # this invocation, with the same requested picture count and FFmpeg.
+def movie_digest(movie):
     checksum = hashlib.sha256()
     with movie.open("rb") as stream:
         while chunk := stream.read(1024 * 1024):
             checksum.update(chunk)
-    digest = checksum.digest()
+    return checksum.digest()
+
+
+def verify_once(args, env, movie, checked):
+    # Reuse an independent decode only for a byte-for-byte identical MP4 in
+    # this invocation, with the same requested picture count and FFmpeg.
+    digest = movie_digest(movie)
     if digest not in checked:
         checked[digest] = verify(args, env, movie)
     return checked[digest]
@@ -136,10 +140,16 @@ def inputs(args):
 
 def benchmark(opts):
     args = settings(opts.frames)
-    env, original = inputs(args)
-    spec, payload = shot_settings(args, original, RATE, 16)
     cases = opts.case or CASES
     require(opts.repeat > 0 and len(set(cases)) == len(cases), "invalid case list or repeat count")
+    retained = getattr(opts, "keep_first", None)
+    if retained is not None:
+        # Private recordings and even derived examples must stay out of version control.
+        require(not retained.exists(), "choose a new private output directory")
+    env, original = inputs(args)
+    spec, payload = shot_settings(args, original, RATE, 16)
+    if retained is not None:
+        retained.mkdir()
     reference_pixels = {}
     checked = {}
     failed = False
@@ -153,6 +163,8 @@ def benchmark(opts):
                     job = (sisu, case, args, env, original, spec, movie)
                 result = measure(*job) if opts.host_load else job[0](*job[1:])
                 hashes = verify_once(args, env, movie, checked)
+                if retained is not None and iteration == 0:
+                    shutil.copyfile(movie, retained / f"{case}.mp4")
                 group = GROUPS[case]
                 baseline, expected = reference_pixels.setdefault(group, (case, hashes))
                 changed = [i for i, (x, y) in enumerate(zip(expected, hashes, strict=True)) if x != y]
@@ -174,6 +186,8 @@ def main():
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--host-load", action="store_true")
     parser.add_argument("--work", type=Path, help="existing local directory for temporary exports")
+    parser.add_argument("--keep-first", type=Path,
+                        help="new private directory to retain first-pass movies for quality checks")
     opts = parser.parse_args()
     try:
         benchmark(opts)

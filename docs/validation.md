@@ -3509,3 +3509,31 @@ No result establishes absolute sensor latency, IMU axis mapping, lens
 assignment or rolling-shutter direction. Verify these against visible
 motion and a known lens profile before using any new sensor clock for
 rendering.
+
+## Encoded image quality on the 4K matrix
+
+Compare the first outputs of the [45.045-second export](#sustained-4k-x4-export)
+with the [quality diagnostic](../tests/reference/reframe360-9695556.md#quality-of-the-encoded-outputs).
+Each of the 1,350 reference pictures was checked against the pinned
+fork's RGB48 digest before conversion to limited-range BT.709 8-bit
+4:2:0. Each MP4 passed the independent frame, color and rational clock
+checks. Measure one file per distinct bitstream. Use decimal MB and
+compute the average Mbit/s from the whole video-only file. Use the
+mean per-picture squared error to compute PSNR. SSIM below is the
+mean luma SSIM with the lowest score and its zero-based position.
+
+| Path | MB | Mbit/s | Y PSNR (dB) | YUV PSNR (dB) | Y SSIM | Lowest | Index |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Upstream x264 | 423.7 | 75.26 | 41.26 | 42.80 | 0.979742 | 0.963882 | 313 |
+| Sisu360 CPU x264 | 421.7 | 74.89 | 41.21 | 42.75 | 0.979565 | 0.960846 | 691 |
+| Sisu360 CUDA x264 | 425.0 | 75.49 | 41.30 | 42.84 | 0.979863 | 0.966326 | 311 |
+| Fork and Sisu360 FFmpeg NVENC P6 | 570.1 | 101.25 | 44.05 | 45.45 | 0.985746 | 0.973683 | 290 |
+| Sisu360 OpenCV NVENC P5, all three routes | 958.3 | 170.19 | 46.28 | 47.57 | 0.991168 | 0.988490 | 899 |
+
+P5 had lower error here and produced a 68% larger file than P6.
+The measurements include differences in precision, RGB conversion,
+chroma subsampling and compression. They cannot isolate the effect
+of the preset. The P6 files matched each other exactly, as did the
+three P5 files. The [x264 repeatability failure](#rgb48-and-x264-repeatability-on-the-long-x4-export)
+remains visible. Evaluate seams, motion and lens geometry independently
+of these compression scores.

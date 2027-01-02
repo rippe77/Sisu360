@@ -308,6 +308,9 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      the first long x264 mismatch at index 109 against raw RGB48 and
      repeat the software encoder controls. Retain the pinned unmodified
      binaries for timing and isolate instrumentation from measured runs.
+   - [x] [Compare every encoded 4K picture](../../validation.md#encoded-image-quality-on-the-4k-matrix)
+     against one fork-checked RGB48 sequence. Record bitrate, pooled
+     PSNR, mean and minimum luma SSIM for each distinct output.
    - [x] [Separate decode, seam work, full-image transfers and encoder waits](../../validation.md#decode-transfers-and-encoding-on-the-moving-4k-matrix)
      on the 4K NVENC paths. Confirm traffic with Nsight Systems, test a
      staged writer and isolate [x264 repeatability](../../validation.md#rgb48-and-x264-repeatability-on-the-long-x4-export).

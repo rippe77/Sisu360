@@ -59,6 +59,10 @@ all 1,350 uncompressed RGB48 frames from CPU and CUDA matched both
 reference renderers. Threaded x264 with rate limits produced different
 files even on repeated encodes of identical input.
 
+Against the same uncompressed sequence, [mean luma SSIM](docs/validation.md#encoded-image-quality-on-the-4k-matrix)
+was 0.98575 for P6 (570 MB) and 0.99117 for P5 (958 MB). The higher
+P5 data rate matters when comparing delivery quality.
+
 See the [full measurements](docs/validation.md#sustained-4k-x4-export)
 for ranges, background load, encoder settings, checksums and limits.
 [Reproduce the matrix](tests/reference/reframe360-9695556.md#moving-4k-export-matrix)

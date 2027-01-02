@@ -27,7 +27,8 @@ def matrix(tmp_path, monkeypatch):
     return bench
 
 
-def test_export_comparisons_and_verification_cache(matrix, tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("retain", [False, True])
+def test_export_comparisons_and_verification_cache(matrix, tmp_path, monkeypatch, capsys, retain):
     calls = []
     checked = []
 
@@ -50,7 +51,9 @@ def test_export_comparisons_and_verification_cache(matrix, tmp_path, monkeypatch
     monkeypatch.setattr(matrix, "reference", run)
     monkeypatch.setattr(matrix, "sisu", run)
     monkeypatch.setattr(matrix, "verify", verify)
-    matrix.benchmark(SimpleNamespace(frames=1350, case=None, repeat=2, host_load=False, work=tmp_path))
+    opts = SimpleNamespace(frames=1350, case=None, repeat=2, host_load=False, work=tmp_path,
+                           keep_first=tmp_path / "private" if retain else None)
+    matrix.benchmark(opts)
     assert calls == list(matrix.CASES) + list(reversed(matrix.CASES))
     assert checked == [b"x264", b"nvenc", b"opencv"]
     rows = list(map(json.loads, capsys.readouterr().out.splitlines()))
@@ -58,7 +61,14 @@ def test_export_comparisons_and_verification_cache(matrix, tmp_path, monkeypatch
     assert {row["case"]: row["compared_with"] for row in rows} == {
         "upstream": "upstream", "cpu": "upstream", "upload": "upstream", "fork": "fork",
         "pipe": "fork", "roundtrip": "roundtrip", "device": "roundtrip", "prefetch": "roundtrip"}
-    assert not list(tmp_path.rglob("*.mp4"))
+    if retain:
+        assert {file.stem: file.read_text() for file in opts.keep_first.glob("*.mp4")} == matrix.GROUPS
+        assert all(file.parent == opts.keep_first for file in tmp_path.rglob("*.mp4"))
+        with pytest.raises(matrix.Mismatch, match="new private output directory"):
+            matrix.benchmark(opts)
+        assert len(calls) == 2 * len(matrix.CASES)
+    else:
+        assert not list(tmp_path.rglob("*.mp4"))
 
 
 def test_changed_export_requires_another_decode(matrix, tmp_path, monkeypatch):
