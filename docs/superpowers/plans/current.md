@@ -52,8 +52,15 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      during CPU seeks. Retain the sequential read path between seeks.
    - [x] Verify [five sustained previews on WSL2](../../validation.md#preview-checksums-on-wsl2-linux)
      with CPU and CUDA using the same private Windows fork checksums.
-   - [ ] Measure the consumer display loop and investigate frame interval
-     overruns on original material with local guest storage.
+   - [x] [Compare storage on WSL2](../../validation.md#wsl2-original-preview-and-file-location).
+     Recheck CUDA on both X4 originals using guest-local storage and
+     monitor both host and guest load.
+   - [ ] Time the consumer's film review sheet from request to usable
+     output, including clipping, thumbnail generation and sheet writing.
+     Check cold and warm caches separately. At integration revision
+     `32602a6` the CLI selects individual frames for a sheet and has no
+     interactive display loop. Keep continuous delivery and any future
+     display timing separate from sheet timing.
 2. [x] **Build and verify optional CUDA OpenCV.** Build OpenCV 5.1 with
    Python bindings and the CUDA modules on Windows and Linux in isolated
    development environments. Verify four views from one decoded X4 instant

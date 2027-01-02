@@ -2512,6 +2512,31 @@ tests. Both X4 originals exceeded some frame budgets even on CUDA.
 Use these as coverage and latency observations. Repeat under matched
 load with guest storage before attributing the delays to a component.
 
+#### WSL2 original preview and file location
+
+Repeat the CUDA 960 × 540 case for the two X4 originals. Alternate
+three pairs on the Windows mount and a temporary guest-local copy in
+the same offline container, under the same three-CPU and 4 GiB limits.
+Verify both depths against the private references before timing each
+120-picture run. Exclude copying the recording. Keep the sources
+read-only and discard the temporary copy after each set of pairs.
+
+| X4 original | Storage | First ms | Steady p95 ms | Over interval / 357 | Total ms |
+|---|---|---:|---:|---:|---:|
+| 30000/1001 | Windows mount | 480 | 41.24 | 57 | 3680 |
+| 30000/1001 | Guest | 151 | 16.30 | 0 | 1789 |
+| 24 | Windows mount | 539 | 68.50 | 68 | 4850 |
+| 24 | Guest | 142 | 18.11 | 0 | 1892 |
+
+These are medians from the repeat with direct host load monitoring.
+Windows aggregate CPU use was 15–19% over each case including setup
+and checks. WSL2 reported 1.5–2.5% during capture. An earlier set
+with buffered host reporting also saw no guest-local overruns at
+either rate. Every timing pair favored guest storage. These are warm
+reads and include filesystem and virtualization effects. Use local
+storage when characterizing the Linux renderer. Measure the cost of
+copying separately before considering staging in a real workflow.
+
 ### OpenCV NVENC video-only
 
 Build [OpenCV 5.1 with `cudacodec`](opencv-cuda.md#optional-nvenc-video-only-check)
