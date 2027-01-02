@@ -256,13 +256,17 @@ def video_format(encoder):
 
 
 def check_export(args, data, source, destination, rate, *, preview_start=None, shot_frames=None,
-                 encoder="prores_ks", decoder="software"):
+                 encoder="prores_ks", decoder="software", upstream=False):
     """Check the fork's own selection before inspecting the encoded result."""
     facts = json_object(data, "invalid diagnostic JSON")
     require(same_file(source, facts.get("rendered_from")), "diagnostic rendered_from mismatch")
     require(same_file(destination, facts.get("output_path")), "diagnostic output path mismatch")
-    require(facts.get("decoder") == decoder and facts.get("encoder") == encoder,
-            "diagnostic decoder or encoder mismatch")
+    if upstream:
+        require("decoder" not in facts and "encoder" not in facts and encoder == "libx264"
+                and decoder == "software", "unexpected upstream codec selection")
+    else:
+        require(facts.get("decoder") == decoder and facts.get("encoder") == encoder,
+                "diagnostic decoder or encoder mismatch")
     require(integer_fields(facts, interpolated_frames=0)
             and (getattr(args, "allow_vfi_fallback", False) or facts.get("vfi_warning") is None),
             "unexpected interpolation or VFI fallback")

@@ -1,0 +1,180 @@
+"""Time a private moving 4K X4 shot. Only aggregate measurements go to stdout."""
+
+import argparse
+from fractions import Fraction
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+from time import perf_counter
+from types import SimpleNamespace
+
+import sisu360 as s
+
+from bench_reference_shot import encode_pipe
+from compare_fork import (Mismatch, check_export, decoded_hashes, ffmpeg, probe_output,
+                          require)
+from compare_shot import shot_settings
+from host_load import measure
+
+
+RATE = Fraction(30000, 1001)
+FRAMES = 1350
+CASES = ("upstream", "fork", "cpu", "upload", "pipe", "roundtrip", "device", "prefetch")
+GROUPS = {"upstream": "x264", "cpu": "x264", "upload": "x264",
+          "fork": "nvenc", "pipe": "nvenc",
+          "roundtrip": "opencv", "device": "opencv", "prefetch": "opencv"}
+
+
+def settings(count):
+    require(2 <= count <= FRAMES, "expected 2 to 1350 frames")
+    # The last sample is one frame before the end of one full revolution.
+    return SimpleNamespace(width=3840, height=2160, frames=count, rate=RATE, layout="insta",
+                           proxy=False, original=True, start=30, advance=1, freeze=0,
+                           projection="stereographic", stabilization="world", ease="linear",
+                           yaw=68, end_yaw=68 + 360 * (count - 1) / FRAMES,
+                           pitch=-5, end_pitch=-5, fov=110, end_fov=110, shutter=180,
+                           end_shutter=180, allow_vfi_fallback=True)
+
+
+def reference(case, args, env, original, payload, movie):
+    upstream = case == "upstream"
+    executable = env["SISU360_JOSH" if upstream else "SISU360_FORK"]
+    command = [executable, "clip-export", "-", "--strip-metadata", "--color-grade", "rec709",
+               "-o", str(movie)]
+    if not upstream:
+        command.extend(["--decoder", "nvdec", "--encoder", "nvenc"])
+    job = json.dumps(payload, allow_nan=False).encode()
+    start = perf_counter()
+    run = subprocess.run(command, env=env, input=job, capture_output=True, timeout=3600)
+    elapsed = perf_counter() - start
+    require(run.returncode == 0, "reference export failed")
+    encoder = "libx264" if upstream else "h264_nvenc"
+    decoder = "software" if upstream else "nvdec"
+    # The upstream 0.6.8 CLI predates the fork's codec selection fields.
+    colour = check_export(args, run.stdout, original, movie, RATE, encoder=encoder,
+                          decoder=decoder, upstream=upstream)
+    require(colour == "Rec.709", "benchmark requires Rec.709")
+    return dict(seconds=elapsed)
+
+
+def sisu(case, args, env, original, spec, movie):
+    if GROUPS[case] == "opencv":
+        command = [env["SISU360_EXPORT"], "--benchmark", str(original), str(movie),
+                   str(args.frames), case]
+        start = perf_counter()
+        run = subprocess.run(command, env=env, capture_output=True, timeout=3600)
+        elapsed = perf_counter() - start
+        require(run.returncode == 0, "native in-memory export failed")
+        peak, total, render, upload, writer, flush = run.stdout.split()
+        return dict(seconds=elapsed, peak_packet_bytes=int(peak), payload_bytes=int(total),
+                    draw_s=float(render), upload_s=float(upload), write_s=float(writer),
+                    flush_s=float(flush))
+    run = SimpleNamespace(**vars(args), backend="cpu" if case == "cpu" else "cuda",
+                          bgr_pipe=True, prefetch=False, stage_timing=False)
+    encoder = "h264_nvenc" if case == "pipe" else "libx264"
+    report = encode_pipe(run, env, original, "", spec, movie, encoder=encoder,
+                         software_decode=case == "upload")
+    report["seconds"] = report.pop("render_encode_s")
+    return report
+
+
+def verify(args, env, movie):
+    # All groups produce 8-bit 4:2:0 H.264. Verify timing and all decoded
+    # planes with a software decoder, outside the measured export window.
+    tick = probe_output(args, movie, RATE, tags=("bt709", "bt709"), encoder="libx264")
+    return decoded_hashes(args, env["FFMPEG"], movie, tick, RATE, encoder="libx264")
+
+
+def verify_once(args, env, movie, checked):
+    # Reuse an independent decode only for a byte-for-byte identical MP4 in
+    # this invocation, with the same requested picture count and FFmpeg.
+    checksum = hashlib.sha256()
+    with movie.open("rb") as stream:
+        while chunk := stream.read(1024 * 1024):
+            checksum.update(chunk)
+    digest = checksum.digest()
+    if digest not in checked:
+        checked[digest] = verify(args, env, movie)
+    return checked[digest]
+
+
+def inputs(args):
+    env = dict(os.environ)
+    for key in list(env):
+        if key.startswith("REFRAME360_RAW_") or key in ("REFRAME360_INTERPOLATOR", "DEVENV_STATE"):
+            env.pop(key)
+    for key in ("FFMPEG", "FFPROBE"):
+        binary = shutil.which(env.get(key, key.lower()))
+        require(binary, f"missing {key}")
+        env[key] = str(Path(binary).resolve())
+        version = ffmpeg(binary, "version", "-version").split()
+        require(len(version) >= 3 and version[:2] == [key.lower().encode(), b"version"]
+                and version[2].removeprefix(b"n").split(b"-")[0].split(b".")[:2] == [b"9", b"1"],
+                "benchmark requires FFmpeg 9.1")
+    original = Path(env["SISU360_ORIGINAL"]).resolve(strict=True)
+    # inspect() may skip the HEVC probe which supplies the range and matrix.
+    with s.open(original, lens="bare", motion=True, orientation="reframe") as source:
+        info = source.info
+    require(info.model == "Insta360 X4" and info.tracks == 2 and not info.proxy
+            and info.motion_step_pts > 0 and Fraction(info.den, info.num * info.motion_step_pts) == RATE
+            and info.motion_frames >= args.start + args.frames
+            and info.matrix == "bt709" and info.range in ("tv", "pc"),
+            "expected a long enough tagged bare X4 original at 30000/1001 fps")
+    return env, original
+
+
+def benchmark(opts):
+    args = settings(opts.frames)
+    env, original = inputs(args)
+    spec, payload = shot_settings(args, original, RATE, 16)
+    cases = opts.case or CASES
+    require(opts.repeat > 0 and len(set(cases)) == len(cases), "invalid case list or repeat count")
+    reference_pixels = {}
+    checked = {}
+    failed = False
+    with TemporaryDirectory(dir=opts.work) as temp:
+        for iteration in range(opts.repeat):
+            for case in (cases if iteration % 2 == 0 else reversed(cases)):
+                movie = Path(temp).resolve() / f"{iteration}-{case}.mp4"
+                if case in ("upstream", "fork"):
+                    job = (reference, case, args, env, original, payload, movie)
+                else:
+                    job = (sisu, case, args, env, original, spec, movie)
+                result = measure(*job) if opts.host_load else job[0](*job[1:])
+                hashes = verify_once(args, env, movie, checked)
+                group = GROUPS[case]
+                baseline, expected = reference_pixels.setdefault(group, (case, hashes))
+                changed = [i for i, (x, y) in enumerate(zip(expected, hashes, strict=True)) if x != y]
+                failed |= bool(changed)
+                print(json.dumps(dict(case=case, run=iteration + 1, frames=args.frames,
+                                      fps=args.frames / result["seconds"], bytes=movie.stat().st_size,
+                                      compared_with=baseline, different_yuv_frames=len(changed),
+                                      first_different_frame=changed[0] if changed else None,
+                                      **result), allow_nan=False), flush=True)
+                movie.unlink()
+    # Report every requested route even if one encoder group disagrees.
+    require(not failed, "decoded images differ within the same encoder group")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--case", action="append", choices=CASES)
+    parser.add_argument("--frames", type=int, default=FRAMES)
+    parser.add_argument("--repeat", type=int, default=3)
+    parser.add_argument("--host-load", action="store_true")
+    parser.add_argument("--work", type=Path, help="existing local directory for temporary exports")
+    opts = parser.parse_args()
+    try:
+        benchmark(opts)
+    except Mismatch as error:
+        parser.error(str(error))
+    except (OSError, KeyError, ValueError, RuntimeError, subprocess.SubprocessError):
+        parser.error("check the authorized input, benchmark executables, SDKs and local space")
+
+
+if __name__ == "__main__":
+    main()

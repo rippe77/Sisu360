@@ -44,16 +44,17 @@ def reference_delivery(args, env, payload, source, path):
     return dict(total_s=perf_counter() - start, render_encode_s=rendered - start, tick=tick)
 
 
-def sisu_delivery(args, env, original, proxy, spec, path):
+def encode_pipe(args, env, original, proxy, spec, path, *, encoder=ENCODER, software_decode=False):
     start = perf_counter()
     shot = s.open_shot(original, spec, backend=args.backend, lens="bare",
-                       proxy=proxy, preview=not args.original, prefetch=args.prefetch)
+                       proxy=proxy, preview=not args.original, prefetch=args.prefetch,
+                       software_decode=software_decode)
     opened = perf_counter()
     pixel_format = "bgr48le" if args.bgr_pipe else "rgb48le"
     command = [env["FFMPEG"], "-v", "error", "-f", "rawvideo", "-pix_fmt", pixel_format,
                "-s", f"{args.width}x{args.height}", "-r", str(args.rate), "-i", "pipe:0",
                "-map", "0:v:0", "-vf", FILTER,
-               *delivery_options(ENCODER, args.width, args.height, args.rate), str(path)]
+               *delivery_options(encoder, args.width, args.height, args.rate), str(path)]
     draw = pack = write = 0.
     stages = {}
     with TemporaryFile(dir=path.parent) as errors, subprocess.Popen(
@@ -81,9 +82,7 @@ def sisu_delivery(args, env, original, proxy, spec, path):
             if process.poll() is None:
                 process.kill()
     rendered = perf_counter()
-    tick = probe_output(args, path, args.rate, tags=TAGS, encoder=ENCODER)
-    report = dict(total_s=perf_counter() - start, render_encode_s=rendered - start,
-                  open_s=opened - start, tick=tick,
+    report = dict(render_encode_s=rendered - start, open_s=opened - start,
                   pipe_format=pixel_format, draw_s=draw, pack_s=pack, write_s=write,
                   **shot._decoder_counts())
     # Faster turns can request many more views for the same shutter angle.
@@ -91,6 +90,14 @@ def sisu_delivery(args, env, original, proxy, spec, path):
     report.update(shutter_samples=sum(counts), max_samples_per_frame=max(counts))
     if stages:
         report["shot_stages"] = stages
+    return report
+
+
+def sisu_delivery(args, env, original, proxy, spec, path):
+    start = perf_counter()
+    report = encode_pipe(args, env, original, proxy, spec, path)
+    report["tick"] = probe_output(args, path, args.rate, tags=TAGS, encoder=ENCODER)
+    report["total_s"] = perf_counter() - start
     return report
 
 

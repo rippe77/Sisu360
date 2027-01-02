@@ -89,6 +89,9 @@ void write_mp4(AVFormatContext* input, std::span<const int16_t> pcm, const char*
                int fps_num, int fps_den) {
     constexpr int sample_rate = 48000;
     require(fps_num > 0 && fps_den > 0, "invalid video frame rate");
+    require((channels == 0 && pcm.empty()) ||
+                ((channels == 1 || channels == 2) && !pcm.empty() && pcm.size() % channels == 0),
+            "invalid PCM layout");
     const int divisor = std::gcd(fps_num, fps_den);
     const AVRational clock{1, fps_num / divisor};
     const int duration = fps_den / divisor;
@@ -116,8 +119,8 @@ void write_mp4(AVFormatContext* input, std::span<const int16_t> pcm, const char*
     check_ffmpeg(avformat_alloc_output_context2(&context, nullptr, "mp4", temporary.c_str()), "allocate MP4");
     auto output = std::unique_ptr<AVFormatContext, decltype(&close_output)>(context, &close_output);
     auto* picture = avformat_new_stream(output.get(), nullptr);
-    auto* sound = avformat_new_stream(output.get(), nullptr);
-    require(picture && sound, "allocate movie streams");
+    auto* sound = channels ? avformat_new_stream(output.get(), nullptr) : nullptr;
+    require(picture && (!channels || sound), "allocate movie streams");
     check_ffmpeg(avcodec_parameters_copy(picture->codecpar, bsf->par_out), "copy H.264 parameters");
     picture->codecpar->color_range = AVCOL_RANGE_MPEG;
     picture->codecpar->color_primaries = AVCOL_PRI_BT709;
@@ -127,18 +130,21 @@ void write_mp4(AVFormatContext* input, std::span<const int16_t> pcm, const char*
     picture->time_base = clock;
     picture->avg_frame_rate = {clock.den, duration};
 
-    auto* lossless = avcodec_find_encoder(AV_CODEC_ID_ALAC);
-    require(lossless, "find ALAC encoder");
-    auto codec = own<avcodec_free_context>(avcodec_alloc_context3(lossless));
-    require(bool(codec), "allocate ALAC audio");
-    av_channel_layout_default(&codec->ch_layout, channels);
-    codec->sample_rate = sample_rate;
-    codec->sample_fmt = AV_SAMPLE_FMT_S16P;
-    codec->time_base = {1, sample_rate};
-    codec->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
-    check_ffmpeg(avcodec_open2(codec.get(), lossless, nullptr), "open ALAC encoder");
-    check_ffmpeg(avcodec_parameters_from_context(sound->codecpar, codec.get()), "export audio parameters");
-    sound->time_base = codec->time_base;
+    auto codec = own<avcodec_free_context>(static_cast<AVCodecContext*>(nullptr));
+    if (sound) {
+        auto* lossless = avcodec_find_encoder(AV_CODEC_ID_ALAC);
+        require(lossless, "find ALAC encoder");
+        codec.reset(avcodec_alloc_context3(lossless));
+        require(bool(codec), "allocate ALAC audio");
+        av_channel_layout_default(&codec->ch_layout, channels);
+        codec->sample_rate = sample_rate;
+        codec->sample_fmt = AV_SAMPLE_FMT_S16P;
+        codec->time_base = {1, sample_rate};
+        codec->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+        check_ffmpeg(avcodec_open2(codec.get(), lossless, nullptr), "open ALAC encoder");
+        check_ffmpeg(avcodec_parameters_from_context(sound->codecpar, codec.get()), "export audio parameters");
+        sound->time_base = codec->time_base;
+    }
     check_ffmpeg(avio_open(&output->pb, temporary.c_str(), AVIO_FLAG_WRITE), "open movie");
     check_ffmpeg(av_opt_set_int(output->priv_data, "video_track_timescale", clock.den, 0), "set video timescale");
     check_ffmpeg(av_opt_set_int(output->priv_data, "movie_timescale", movie_scale, 0), "set movie timescale");
@@ -149,7 +155,7 @@ void write_mp4(AVFormatContext* input, std::span<const int16_t> pcm, const char*
     auto encoded = own<av_packet_free>(av_packet_alloc());
     auto frame = own<av_frame_free>(av_frame_alloc());
     require(compressed && packet && encoded && frame, "allocate movie packets");
-    const int64_t samples = static_cast<int64_t>(pcm.size() / channels);
+    const int64_t samples = sound ? static_cast<int64_t>(pcm.size() / channels) : 0;
     int64_t next_sample = 0;
     auto write_audio = [&](AVFrame* input_frame) {
         check_ffmpeg(avcodec_send_frame(codec.get(), input_frame), "submit PCM");
@@ -191,7 +197,8 @@ void write_mp4(AVFormatContext* input, std::span<const int16_t> pcm, const char*
         check_ffmpeg(av_bsf_send_packet(bsf.get(), compressed.get()), "filter H.264 picture");
         check_ffmpeg(av_bsf_receive_packet(bsf.get(), packet.get()), "read filtered H.264 picture");
         const int64_t pts = next_picture++ * duration;
-        write_until(av_rescale_q(pts, clock, codec->time_base));
+        if (sound)
+            write_until(av_rescale_q(pts, clock, codec->time_base));
         packet->pts = packet->dts = pts;
         packet->duration = duration;
         packet->stream_index = picture->index;
@@ -200,11 +207,14 @@ void write_mp4(AVFormatContext* input, std::span<const int16_t> pcm, const char*
     }
     if (input->pb)
         check_ffmpeg(input->pb->error, "drain encoded video");
-    // Audio ends on the closest sample boundary. Video keeps its exact packet clock.
-    require(next_picture > 0 && av_rescale_q(next_picture * duration, clock, codec->time_base) == samples,
-            "video and audio coverage differ");
-    write_until(samples);
-    write_audio(nullptr);
+    require(next_picture > 0, "no encoded pictures");
+    if (sound) {
+        // Audio ends on the closest sample boundary. Video keeps its exact packet clock.
+        require(av_rescale_q(next_picture * duration, clock, codec->time_base) == samples,
+                "video and audio coverage differ");
+        write_until(samples);
+        write_audio(nullptr);
+    }
     check_ffmpeg(av_write_trailer(output.get()), "finish movie");
     check_ffmpeg(avio_closep(&output->pb), "close movie");
     output.reset();

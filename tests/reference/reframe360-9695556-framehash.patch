@@ -1,0 +1,15 @@
+diff --git a/src/ffmpeg.blood b/src/ffmpeg.blood
+--- a/src/ffmpeg.blood
++++ b/src/ffmpeg.blood
+@@ -471,6 +471,11 @@
+         args.append_move(["-map", "0:v:0", "-vf", vfilter])
+     }
+     args.append_move(move codec)
+     args.push(unfinished.clone())
++    // Hash the raw RGB48 input packets before any color or codec conversion.
++    // Diagnostic builds only. The caller supplies a fresh private destination.
++    if (std.sys.Env.var("REFRAME360_RAW_FRAMEHASH") ?? "") == "1" {
++        args.append_move(["-map", "0:v:0", "-c:v", "copy", "-f", "framehash", "-hash", "sha256", "$path.rgb48.framehash"])
++    }
+     let ffmpeg = std.sync.Mutex.new(spawn_encoder(move args)?)
+     VideoWriter { ffmpeg, unfinished, finished: path.clone(), has_stopped: false }

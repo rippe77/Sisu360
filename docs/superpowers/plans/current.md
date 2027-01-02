@@ -300,6 +300,17 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] [Remove the per-thread launch parameter copy](../../validation.md#one-read-only-job-per-cuda-grid)
      from single-sample CUDA reference projection. Verify exact pixels and
      compare the original-only export and LRV preview to the NVDEC fork.
+   - [x] Add an [eight-route 4K matrix](../../../tests/reference/reframe360-9695556.md#moving-4k-export-matrix)
+     with software decode plus CUDA as a separate shot option. Verify
+     timestamps and decoded images by encoder group. Distinguish renderer
+     output from encoder effects with streaming RGB48 checksums.
+   - [ ] Publish sustained 1,350-picture X4 timings in the README. Check
+     the first long x264 mismatch at index 109 against raw RGB48 and
+     repeat the software encoder controls. Retain the pinned unmodified
+     binaries for timing and isolate instrumentation from measured runs.
+   - [ ] Separate decode, seam work, full-image transfers and encoder
+     waits on the 4K NVENC paths. Confirm traffic with Nsight Systems and
+     use equivalent controls before accepting any speedup.
    - [ ] Profile the remaining CUDA arithmetic and single- and multi-sample
      exposure costs. Repeat the matched timings for four analysis views,
      fine stills and longer preview and export runs. Measure the now larger
