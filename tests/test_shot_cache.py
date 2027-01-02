@@ -1,5 +1,6 @@
 """Use synthetic shots to exercise checksum hits and full diagnostic recovery."""
 
+import errno
 import json
 from pathlib import Path
 import shutil
@@ -122,3 +123,36 @@ def test_failed_baseline_and_incomplete_manifest(case):
     manifest.write_text("[]", encoding="ascii")
     with pytest.raises(case.error, match="cache length"):
         case.run()
+
+
+def test_trace_on_same_volume_needs_no_second_copy(case, monkeypatch):
+    case.args.keep_trace = True
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(free=1024**3))
+    monkeypatch.setattr(shutil, "copytree", lambda *a, **k: pytest.fail("unexpected copy"))
+    assert case.run()["trace_stored"]
+    assert case.run()["reference"] == "checksums"
+
+
+def test_cross_volume_disk_full_preserves_only_checksums(case, monkeypatch):
+    case.args.keep_trace = True
+    rename = Path.rename
+
+    def cross_volume(path, dest):
+        if path.name == "trace":
+            raise OSError(errno.EXDEV, "different device")
+        return rename(path, dest)
+
+    def incomplete_copy(src, dest):
+        dest.mkdir()
+        (dest / "partial").touch()
+        raise OSError(errno.ENOSPC, "disk full")
+
+    monkeypatch.setattr(Path, "rename", cross_volume)
+    monkeypatch.setattr(shutil, "copytree", incomplete_copy)
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(free=2 * 1024**3))
+    assert not case.run()["trace_stored"]
+    entry, = case.cache.iterdir()
+    assert list(entry.iterdir()) == [entry / "frames.json"]
+    assert case.run()["reference"] == "checksums"
+    case.state.changed = (1, 8)
+    assert case.run()["reference"] == "regenerated"

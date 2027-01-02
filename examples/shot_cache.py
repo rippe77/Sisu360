@@ -43,6 +43,31 @@ def reference_row(parts, expected, expected8):
     return dict(sources=sources, bgr16=checksum(expected), bgr8=checksum(expected8.astype("u1")))
 
 
+def retain_trace(folder, ready):
+    """Keep the disposable diagnostic if possible, without risking the manifest."""
+    reserve = 1024**3
+    if shutil.disk_usage(ready).free < reserve:
+        return
+    try:
+        folder.rename(ready / "trace")
+        return
+    except OSError:
+        # A local temp directory and the cache may be on different volumes.
+        pass
+    size = sum(p.stat().st_size for p in folder.iterdir())
+    if shutil.disk_usage(ready).free < size + reserve:
+        return
+    # Keep incomplete copies outside the entry, even if another process
+    # consumes the free space after the check. The temporary tree owns them.
+    pending = ready.parent / "copy"
+    try:
+        shutil.copytree(folder, pending)
+        pending.rename(ready / "trace")
+    except OSError:
+        # Retention is optional. The caller reports trace_stored=false.
+        return
+
+
 def save_reference(entry, rows, folder, keep_trace):
     entry.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=entry.parent, suffix=".sisu360-reference") as temp:
@@ -50,9 +75,7 @@ def save_reference(entry, rows, folder, keep_trace):
         ready.mkdir()
         (ready / "frames.json").write_text(json.dumps(rows), encoding="ascii")
         if keep_trace:
-            size = sum(p.stat().st_size for p in folder.iterdir())
-            if shutil.disk_usage(ready).free >= size + 1024**3:
-                shutil.copytree(folder, ready / "trace")
+            retain_trace(folder, ready)
         # Publish only a complete entry. Never replace a failed baseline.
         ready.rename(entry)
     return (entry / "trace").is_dir()
