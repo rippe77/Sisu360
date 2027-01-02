@@ -39,6 +39,19 @@ def max_projection(fields: list[str]) -> str:
     )
 
 
+def shot(fields: list[str]) -> str:
+    start, step, turn, shutter, width, index, *sources = fields
+    if not 1 <= len(sources) <= 64:
+        raise ValueError(f"invalid shutter sample count: {len(sources)}")
+    keys = ", ".join(map(literal, (start, step, turn, shutter)))
+    return f"    {{{keys}, {width}, {index}, {{{', '.join(sources)}}}}},"
+
+
+def lens_size(fields: list[str]) -> str:
+    side, width, fov, size = fields
+    return f"    {{{side}, {width}, {literal(fov)}, {size}}},"
+
+
 def write_vectors(
     log: str, prefix: str, name: str, count: int, format_row: Callable[[list[str]], str]
 ) -> None:
@@ -60,3 +73,5 @@ if __name__ == "__main__":
     write_vectors(log, "SISU_POSE", "orientation", 180, pose)
     write_vectors(log, "SISU_SEAM", "seam", 240, seam)
     write_vectors(log, "SISU_MAX", "max_projection", 96, max_projection)
+    write_vectors(log, "SISU_SHOT", "shot", 40, shot)
+    write_vectors(log, "SISU_SIZE", "lens_size", 36, lens_size)

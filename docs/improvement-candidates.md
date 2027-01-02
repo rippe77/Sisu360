@@ -30,6 +30,25 @@ Isolate those two effects. Compare known bias, disabled correction and a confide
 
 Compare a single final rounding and explicit range conversion on near-black ramps, uniform patches and dark footage. Check all rows and chroma planes, especially the join between lenses. Compare the resulting seam decisions and temporal brightness at actual preview sizes. Keep the original FFmpeg controls for compatibility.
 
+## Source selection at a full shutter
+
+**Recorded 2027-01-02. Shared behavior.** With a 24 fps source and
+output, a 0.5-frame start, 360° shutter and linear 120° pan over four
+intervals, the pinned fork selected source frames 1 and 2 equally for
+output 1, just 3 for output 2, and 3 and 4 equally for output 3.
+The [synthetic control](../tests/reference/shot_golden.blood) shows the
+same decisions in the port. The one-frame source travel is subject to
+rounding before the floor operation. At this boundary the planner can
+alternate between the locked frame and per-sample source selection.
+The three starts at 0.4995, 0.5 and 0.5005 frames produced no backward
+step. This does not establish that all valid curves are monotone.
+
+An uneven distribution of source times could affect motion smoothness.
+Before considering a different rule, compare a translating high-contrast
+target across shutter angles just below and at 360°, several frame rates
+and starts around the tie. Measure displacement and frame-to-frame changes
+in edge spread. Keep the pinned output as the control.
+
 ## Virtual shutter and bright edges
 
 **Recorded 2027-01-01. Hypothesis.** The fork clips each converted sample to the display range, squares it and averages before taking the square root. This is an approximation to averaging light. The port must reproduce the sample order, clipping, weighting and final RGB48 quantization.

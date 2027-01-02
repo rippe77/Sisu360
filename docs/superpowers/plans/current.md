@@ -210,6 +210,15 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      fork-generated rays at face ties, corners and interiors.
    - [x] Check exact double-precision gyro integration for a synthetic
      two-sample rotation that exposed platform trig rounding on Windows.
+   - [x] Run [fork-generated shutter and lens size controls](../../../tests/reference/reframe360-9695556.md#regenerate-the-synthetic-golden-vectors)
+     in the existing reference plan CTest. Compare 544 ordered source
+     choices across 40 output pictures and 36 lens size decisions. The
+     [half-frame start experiment](../../improvement-candidates.md#source-selection-at-a-full-shutter)
+     reproduced the reference's mix of single and paired source frames
+     without a backward step in the three 360° shutter controls.
+   - [ ] Extend the synthetic controls to X4 seam spot placement and
+     projection cell boundaries. Check the CI toolchain matrix on a
+     manual dispatch before changing contraction or math functions.
 2. [x] **Reuse decoder progress.** Preserve the repeated-picture hold and
    adjacent-frame read already used by Shot. Reuse an exact held pair for
    repeated `seek_pts` requests and advance across bounded forward skips
@@ -338,8 +347,7 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
 that ownership and use named initializers when changing the reader or
 bindings. Verify the stability of timing and color fields
 between `inspect` and `open` on complete and incomplete headers before
-reducing stream probes. Reproduce the proposed half-frame and 360° shutter
-edge case with a synthetic fork comparison. Specify error recovery,
+reducing stream probes. Specify error recovery,
 key-list assignment and buffer ownership before changing caller-visible
 binding or decoder behavior.
 

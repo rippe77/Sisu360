@@ -5,6 +5,7 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <vector>
 
 namespace {
 using namespace sisu360;
@@ -187,6 +188,49 @@ void shutter() {
         check(sample.source_frame == 4, "clipped sample time");
 }
 
+void fork_decisions() {
+    struct Shutter {
+        double start, step, turn, shutter;
+        int width, index;
+        std::vector<std::int64_t> sources;
+    };
+    const Shutter cases[] = {
+#include "reference/shot_vectors.inc"
+    };
+    const auto info = clock_at(24);
+    for (const auto& test : cases) {
+        auto spec = still(5);
+        spec.stabilization = "camera";
+        spec.width = test.width;
+        spec.height = 80;
+        spec.source_time_s = {{0, test.start / 24, "linear"}, {4, (test.start + 4 * test.step) / 24}};
+        spec.yaw_deg = {{0, 0, "linear"}, {4, test.turn}};
+        spec.horizontal_fov_deg = {{0, 90}};
+        spec.virtual_shutter_angle_deg = {{0, test.shutter}};
+        const auto samples = ShotPlan(spec, info).samples(test.index);
+        check(samples.size() == test.sources.size(), "fork shutter sample count");
+        for (std::size_t i = 0; i < samples.size(); ++i)
+            check(samples[i].source_frame == test.sources[i], "fork shutter source order");
+    }
+
+    struct Reduction {
+        int side, width;
+        double fov;
+        int decoded;
+    };
+    constexpr Reduction reductions[] = {
+#include "reference/lens_size_vectors.inc"
+    };
+    for (const auto& test : reductions) {
+        View view;
+        view.width = test.width;
+        view.height = 80;
+        view.fov = test.fov;
+        check(test.side / reframe_divisor(test.side, {&view, 1}) == test.decoded,
+              "fork lens size");
+    }
+}
+
 void boundaries() {
     auto info = clock_at(24);
     info.motion_frames = 2;
@@ -243,6 +287,7 @@ int main() try {
     clocks();
     heading();
     shutter();
+    fork_decisions();
     boundaries();
     return 0;
 } catch (const std::exception& e) {

@@ -1,0 +1,65 @@
+// Synthetic source clock and camera. No video, tracking files or interpolation.
+namespace reframe360
+
+test "sisu360 golden shutter and lens size" {
+    provide { std.sys.MemFs, std.sys.SystemStdio } {
+        let recording = Recording {
+            camera: "synthetic", recorded_at: "", colour_mode: "", calibration: [[], []]
+            window_side: 1.0, cover_scale: 1.0, front_track: 0, readout_seconds: 0.0
+            motion: [], frame_times: [[], []], frame_exposures: [[], []]
+        }
+        let rate = FrameRate { frames: 24, seconds: 1 }
+        let clip = Clip {
+            path: "synthetic.insv", recording: recording.clone(), frame_rate: rate, frame_count: 2400
+            lens_px: 3840, layout: .TwoTracks, is_limited_bt709: true, is_10_bit: false
+            colour: .Rec709, began: .None
+        }
+        let track = OrientationTrack.solve(recording, .Camera, 1.2)
+        let shot = Shot { clip: clip.clone(), track, grade: .None }
+        // Start and advance in source frames, pan in degrees, shutter and width.
+        for (start, step, turn, shutter, width) in [
+            (0.4995f64, 1.0f64, 120.0f64, 360.0f64, 144u64),
+            (0.5, 1.0, 120.0, 360.0, 144),
+            (0.5005, 1.0, 120.0, 360.0, 144),
+            (0.5, 1.0, 120.0, 0.0, 144),
+            (0.5, 0.0, 120.0, 180.0, 144),
+            (0.25, 0.5, 0.0, 180.0, 144),
+            (0.0, 4.375, 0.0, 360.0, 144),
+            (0.5, 2.0, 120.0, 180.0, 1920),
+        ] {
+            let spec = ShotSpec {
+                recording: "synthetic.insv", reference_frame: .Camera
+                width, height: 80, duration_frames: 5
+                source_time_s: [
+                    ScalarKey { frame: 0.0, value: start / 24.0, ease: .Linear },
+                    ScalarKey { frame: 4.0, value: (start + 4.0 * step) / 24.0 },
+                ]
+                yaw_deg: [ScalarKey { frame: 0.0, value: 0.0, ease: .Linear }, ScalarKey { frame: 4.0, value: turn }]
+                horizontal_fov_deg: [ScalarKey { frame: 0.0, value: 90.0 }]
+                virtual_shutter_angle_deg: [ScalarKey { frame: 0.0, value: shutter }]
+            }
+            let resolved = ResolvedShot.compile(spec, rate)?
+            let plans = shot.plan_resolved(resolved, 0, 5, width, 80, false)
+            for i in 0..plans.len() {
+                if plans[i] is .Normal { exposures } {
+                    let sources = ""
+                    for ex in exposures {
+                        for k in 0..ex.views.len() { sources = "${sources},${ex.frame}" }
+                    }
+                    std.sys.Stdio.eprintln("SISU_SHOT,$start,$step,$turn,$shutter,$width,$i$sources")
+                }
+            }
+        }
+        for side in [3840u64, 2880, 1152] {
+            clip.lens_px = side
+            for width in [144u64, 640, 960, 1920] {
+                for fov in [45.0f64, 90.0, 130.0] {
+                    let aim = Aim { yaw: 0.0, pitch: 0.0, roll: 0.0, fov }
+                    let view = View.through_camera(aim, width, 80)
+                    let size = clip.decode_size(view.pixels_per_degree())
+                    std.sys.Stdio.eprintln("SISU_SIZE,$side,$width,$fov,$size")
+                }
+            }
+        }
+    }
+}
