@@ -2543,13 +2543,20 @@ error fell from 3.89 to 1.70 codes. The share of channel values at least
 used more bits. These results quantify the effect of this encoding
 configuration on this shot.
 
-At 3840 × 2160, all 995,328,000 BGR8 pixels matched. The RGB48
-comparison differed at 28 pixels by at most one 16-bit code. Both
+At 3840 × 2160, all 995,328,000 BGR8 pixels matched at pixel revision
+15. The RGB48 comparison differed at 28 pixels by one 16-bit code. Both
 engines used the same 120 source pictures and 238 ordered shutter
 views. Source digests, sensor clocks and seam bins matched. The
 higher-quality H.264 export had 1.39 codes of mean decoded channel
 error and preserved all 192,192 original samples per stereo channel.
 Video packet timestamps followed the exact 30000/1001 fps clock.
+
+After [matching the X4 heading evaluation](improvement-candidates.md#rgb48-rounding-in-a-4k-shutter-sweep),
+pixel revision 16 matched all 995,328,000 uncompressed pixels at both
+depths on Windows CUDA. The same shot control verified all 238 shutter
+views, the source digests, the sensor clocks, the seam bins and three
+out-of-order replays. The Windows CPU diagnostic matches the affected
+picture at RGB48.
 
 ### Direct GPU 4K export throughput
 

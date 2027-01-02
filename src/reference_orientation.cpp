@@ -419,7 +419,9 @@ void ReferenceOrientation::follow(double first_exposure_s, bool max_camera) {
     auto previous = at(times_, world_, first_exposure_s);
     const auto start = matrix(previous);
     const auto lens = start.apply(forward);
-    if (max_camera && lens.x * lens.x + lens.z * lens.z < 1.e-4) {
+    if (!max_camera) {
+        heading_ = reference::heading_atan2(lens.x, lens.z);
+    } else if (lens.x * lens.x + lens.z * lens.z < 1.e-4) {
         const auto right = start.apply({1, 0, 0});
         heading_ = std::atan2(-right.z, right.x);
     } else {
@@ -432,7 +434,6 @@ void ReferenceOrientation::follow(double first_exposure_s, bool max_camera) {
         const double t = times_.front() + (double(i) + .5) * gravity_step;
         const auto q = at(times_, world_, t);
         const auto front = matrix(q).apply(forward);
-        const double bearing = std::atan2(front.x, front.z);
         if (max_camera) {
             // MAX transports yaw through the poles, then gradually reacquires
             // the lens heading. The X4 reference only unwraps projected yaw.
@@ -441,11 +442,12 @@ void ReferenceOrientation::follow(double first_exposure_s, bool max_camera) {
             const double horizontal = std::sqrt(front.x * front.x + front.z * front.z);
             const double weight = std::clamp((horizontal - .25) / .35, 0., 1.);
             constexpr double limit = 10 * std::numbers::pi / 180;
+            const double bearing = std::atan2(front.x, front.z);
             const double correction = nearest_turn(bearing, heading) - heading;
             heading += weight * std::clamp(correction, -limit, limit);
             previous = q;
         } else {
-            heading = nearest_turn(bearing, heading);
+            heading = nearest_turn(reference::heading_atan2(front.x, front.z), heading);
         }
         headings[i] = heading;
     }

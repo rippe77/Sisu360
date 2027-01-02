@@ -196,11 +196,19 @@ buffering and bitrate before choosing consumer settings.
 
 ## RGB48 rounding in a 4K shutter sweep
 
-**Recorded 2027-01-02. Open reference discrepancy.** In the [120-picture
+**Recorded 2027-01-02. Resolved in pixel revision 16.** In the [120-picture
 4K export control](validation.md#moving-1080p-and-4k-export), 28 pixels
-out of 995,328,000 differed by one RGB48 code on Windows CUDA. All
-BGR8 pixels matched. Both paths selected the same 120 source pictures
-and 238 shutter views, and matched decoded P010 and each seam bin.
-Retain this case as a control for 16-bit output. Compare the affected
-pixel coordinates and individual exposure contributions on CPU and
-CUDA before changing color or shutter arithmetic.
+out of 995,328,000 differed by one RGB48 code at revision 15. The same
+37 channel differences reproduced on Windows and WSL2, on CPU and CUDA.
+All BGR8 pixels matched. The reference selected the same 120 source
+pictures and 238 shutter views, with matching decoded P010 and seam bins.
+
+Every difference was in one picture across three adjacent 8 × 8 cells.
+Substituting the fork's sensor-row poses removed all 37 differences.
+The gravity-levelled orientations and row clocks in the affected
+interval matched exactly. The initial heading differed by one double
+precision step, which changed one rounded lens coordinate at a cell
+corner in the second shutter view. Using the pinned `atan2` evaluation
+for X4 headings reproduced all affected row poses. The synthetic
+orientation test covers both rear quadrants and the signed axes. Retain
+the full two-depth sweep as a real-input control.

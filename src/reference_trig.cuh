@@ -68,6 +68,21 @@ S360_HD inline SinCos camera_sincos(double angle) {
     }
 }
 
+S360_HD inline double atan_polynomial(double z, double hi, double lo) {
+    const double w = z * z, u = w * w;
+    const double a =
+        w *
+        (.3333333333333293 +
+         u * (.14285714272503466 +
+              u * (.09090887133436507 + u * (.06661073137387531 + u * (.049768779946159324 +
+                                                                       u * .016285820115365782)))));
+    const double b =
+        u * (-.19999999999876483 +
+             u * (-.11111110405462356 + u * (-.0769187620504483 + u * (-.058335701337905735 +
+                                                                       u * -.036531572744216916))));
+    return hi - ((z * (a + b) - lo) - z);
+}
+
 // atan2 for finite image coordinates and a strictly positive focal distance.
 // The frame and FOV limits keep both arguments far from overflow.
 S360_HD inline double camera_atan2(double y, double x) {
@@ -100,17 +115,38 @@ S360_HD inline double camera_atan2(double y, double x) {
         hi = pi64 / 2;
         lo = 6.123233995736766e-17;
     }
-    const double w = z * z, u = w * w;
-    const double a =
-        w *
-        (.3333333333333293 +
-         u * (.14285714272503466 +
-              u * (.09090887133436507 + u * (.06661073137387531 + u * (.049768779946159324 +
-                                                                       u * .016285820115365782)))));
-    const double b =
-        u * (-.19999999999876483 +
-             u * (-.11111110405462356 + u * (-.0769187620504483 + u * (-.058335701337905735 +
-                                                                       u * -.036531572744216916))));
-    return std::copysign(hi - ((z * (a + b) - lo) - z), y);
+    return std::copysign(atan_polynomial(z, hi, lo), y);
+}
+
+// atan on [0, 1] for the rear half-plane, where the fork rounds the ratio
+// before applying the polynomial and restores the quadrant with split pi.
+inline double atan_unit_ratio(double ratio) {
+    if (ratio < 0x1p-28)
+        return ratio;
+    if (ratio < .4375)
+        return atan_polynomial(ratio, 0, 0);
+    if (ratio < .6875)
+        return atan_polynomial((2 * ratio - 1) / (2 + ratio), .4636476090008061,
+                               2.2698777452961687e-17);
+    return atan_polynomial((ratio - 1) / (ratio + 1), pi64 / 4, 3.061616997868383e-17);
+}
+
+// The inputs are the horizontal components of a unit direction. Matching
+// the reference heading matters when the row pose crosses a sampling tie.
+inline double heading_atan2(double y, double x) {
+    if (y == 0)
+        return std::copysign(std::signbit(x) ? pi64 : 0., y);
+    if (x == 0)
+        return std::copysign(pi64 / 2, y);
+    if (x > 0) {
+        if (x < 0x1p-511)
+            return camera_atan2(y * 0x1p600, x * 0x1p600);
+        return camera_atan2(y, x);
+    }
+    const double v = std::abs(y), u = -x;
+    constexpr double half_pi_tail = 6.123233995736766e-17;
+    const double angle = v > u ? pi64 / 2 + (atan_unit_ratio(u / v) + half_pi_tail)
+                               : pi64 - (atan_unit_ratio(v / u) - 2 * half_pi_tail);
+    return std::copysign(angle, y);
 }
 } // namespace sisu360::reference

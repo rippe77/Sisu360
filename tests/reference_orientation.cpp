@@ -360,6 +360,32 @@ void camera_angles() {
     reject([] { reference_aim(std::numeric_limits<double>::max(), 0, 0); });
 }
 
+void heading_angles() {
+    using sisu360::reference::heading_atan2;
+    // Blood 0.0.24 golden angles on both sides of |y| = |x|. These
+    // synthetic directions distinguish its rounding from standard atan2.
+    struct Bearing {
+        double y, x, angle;
+    };
+    constexpr Bearing bearings[] = {
+        {13. / 128, -24. / 128, 0x1.5294ed62d4322p+1},
+        {14. / 128, -40. / 128, 0x1.67078c2eef45ep+1},
+        {16. / 128, -15. / 128, 0x1.29771d7e77920p+1},
+        {16. / 128, -22. / 128, 0x1.41a34fb542c00p+1},
+        {20. / 128, -13. / 128, 0x1.12d6846b76642p+1},
+        {37. / 128, -13. / 128, 0x1.e89ee49cc8e48p+0},
+    };
+    for (const auto& test : bearings)
+        if (heading_atan2(test.y, test.x) != test.angle ||
+            heading_atan2(-test.y, test.x) != -test.angle)
+            throw std::runtime_error("reference heading rounding");
+    if (heading_atan2(-0., -0.) != -std::numbers::pi ||
+        !std::signbit(heading_atan2(-0., 0.)) ||
+        heading_atan2(1., -0.) != std::numbers::pi / 2 ||
+        heading_atan2(0x1p-600, 0x1p-600) != std::numbers::pi / 4)
+        throw std::runtime_error("reference heading on axis or near pole");
+}
+
 void max_projection_vectors() {
     struct Vector {
         Vec64 ray;
@@ -413,6 +439,7 @@ int main() try {
     fpv();
     fork_vectors();
     camera_angles();
+    heading_angles();
     max_projection_vectors();
     invalid();
     std::cout << "synthetic reference motion passed\n";
