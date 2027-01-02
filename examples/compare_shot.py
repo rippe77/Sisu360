@@ -1,7 +1,7 @@
 """Compare a nearest-frame Sisu360 shot with a local, pinned diagnostic fork.
 
 Authorize the recording and confirm bare X4 optics before using the respective
-fixture variables. All trace and export files are temporary and stay local.
+fixture variables. Keep optional reference data private and local.
 """
 
 import argparse
@@ -23,6 +23,7 @@ import sisu360 as s
 from compare_fork import (Mismatch, PROJECTIONS, check_export, compare_encoded,
                           ffmpeg, integer_fields, numeric, probe_output,
                           require, rotations, video_tool, view_key, worst_angle)
+from shot_cache import cache_options, cache_path, check_reference, reference_row, save_reference
 
 
 def shot_settings(args, path, source_rate, bits):
@@ -73,7 +74,7 @@ def trace_rows(folder, count):
     return results
 
 
-def compare_images(args, folder, shot, byte_shot, observe=None):
+def compare_images(args, folder, shot, byte_shot, observe=None, *, reference=None):
     info = shot.info
     rate = Fraction(info.den, info.num * info.motion_step_pts)
     rows = trace_rows(folder, args.frames)
@@ -149,6 +150,8 @@ def compare_images(args, folder, shot, byte_shot, observe=None):
         pixels += args.height * args.width
         pixels16 += int(np.count_nonzero(np.any(actual != expected, axis=-1)))
         expected8 = (expected.astype(np.uint32) + 128) // 257
+        if reference is not None:
+            reference.append(reference_row(data, expected, expected8))
         pixels8 += int(np.count_nonzero(np.any(byte_shot.render(output) != expected8, axis=-1)))
         maximum = max(maximum, int(np.abs(actual.astype(np.int32) - expected).max()))
         if args.replay and output in {0, args.frames // 2, args.frames - 1}:
@@ -199,15 +202,43 @@ def compare(args):
     spec, payload = shot_settings(args, original, source_rate, 16)
     options = dict(backend=args.backend, lens=lens, proxy=proxy, preview=preview,
                    start_frame=start, end_frame=stop)
-    shot = s.open_shot(original, spec, **options)
-    spec.bits = 8
-    byte_shot = s.open_shot(original, spec, **options)
     render = SimpleNamespace(**vars(args))
     render.frames, render.width, render.height = stop - start, width, height
-    require(shot.frame_count == render.frames, "Sisu360 preview frame count mismatch")
+
+    def open_pair():
+        spec.bits = 16
+        shot = s.open_shot(original, spec, **options)
+        spec.bits = 8
+        byte_shot = s.open_shot(original, spec, **options)
+        require(shot.frame_count == byte_shot.frame_count == render.frames,
+                "Sisu360 preview frame count mismatch")
+        return shot, byte_shot
+
+    shot, byte_shot = open_pair()
     grade = getattr(args, "color_grade", "none")
     mode = getattr(args, "encoder", "prores")
     encoder = {"prores": "prores_ks", "software": "libx264", "nvenc": "h264_nvenc"}[mode]
+    binary = shutil.which(video_tool(args, "ffmpeg"))
+    require(binary, "cannot find FFmpeg")
+    cache = getattr(args, "reference_cache", None)
+    keep = getattr(args, "keep_trace", False)
+    require(not keep or cache is not None, "--keep-trace requires --reference-cache")
+    require(cache is None or not args.check_export, "encoded comparisons require a fresh reference")
+    entry = failed = None
+    if cache is not None:
+        entry = cache_path(cache, payload, source, args.diagnostic, binary,
+                           (args.layout, args.proxy, preview, start, stop, grade, encoder))
+        if entry.exists():
+            result, failed = check_reference(entry, render, shot, byte_shot)
+            if result is not None:
+                return result
+            # Start both seam histories at the same cut for diagnostics.
+            del shot, byte_shot
+            shot, byte_shot = open_pair()
+            trace = entry / "trace"
+            if trace.is_dir():
+                result = compare_images(render, trace, shot, byte_shot)
+                return dict(result, reference="stored-trace", failed_checksum_frame=failed)
     with TemporaryDirectory() as root:
         dest = Path(root) / ("export.mov" if mode == "prores" else "export.mp4")
         folder = Path(root) / "trace"
@@ -216,8 +247,6 @@ def compare(args):
                    REFRAME360_RAW_SOURCE="1")
         env.pop("REFRAME360_INTERPOLATOR", None)
         env.pop("DEVENV_STATE", None)
-        binary = shutil.which(video_tool(args, "ffmpeg"))
-        require(binary, "cannot find FFmpeg")
         env["FFMPEG"] = str(Path(binary).absolute())
         cmd = [args.diagnostic, "shot-preview" if preview else "clip-export", "-",
                "--decoder", "software", "--color-grade", grade, "-o", str(dest)]
@@ -251,12 +280,20 @@ def compare(args):
                                    lambda sink: compare_images(render, folder, shot, byte_shot, sink),
                                    encoder=encoder)
         probe_output(render, dest, rate, encoder=encoder)
-        return compare_images(render, folder, shot, byte_shot)
+        rows = [] if entry is not None and failed is None else None
+        result = compare_images(render, folder, shot, byte_shot, reference=rows)
+        if failed is not None:
+            return dict(result, reference="regenerated", failed_checksum_frame=failed)
+        if rows is not None and not (result["differing_rgb48"] or result["differing_bgr8"]):
+            stored = save_reference(entry, rows, folder, keep)
+            result.update(reference="created", trace_stored=stored)
+        return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--diagnostic", required=True)
+    cache_options(parser)
     parser.add_argument("--layout", choices=("insta", "max_eac"), default="insta")
     parser.add_argument("--backend", choices=("cpu", "cuda", "nvdec"), default="cpu")
     parser.add_argument("--proxy", action="store_true", help="compare a preview from an X4 LRV")
@@ -292,6 +329,7 @@ def main():
         report = compare(args)
         print(json.dumps(report, allow_nan=False))
         return int(bool(report["differing_rgb48"] or report["differing_bgr8"]
+                        or "failed_checksum_frame" in report
                         or "export" in report and report["export"]["exact"] != report["frames"]))
     except Mismatch as error:
         parser.error(str(error))

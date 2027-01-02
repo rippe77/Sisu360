@@ -1,4 +1,5 @@
 build*/
+*.sisu360-reference/
 CMakeUserPresets.json
 .venv*/
 compile_commands.json

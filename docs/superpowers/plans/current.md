@@ -130,6 +130,13 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
   sustained consumer use and full-cut delivery separately. Keep further
   stabilization experiments in the candidate list. Validate
   I-Log as a separate reference rendering configuration.
+- Use the [private checksum cache](../../../tests/reference/reframe360-9695556.md#fast-local-regression-runs)
+  for development iterations. Repeat full diagnostics without the cache
+  for qualification, including decoded inputs and motion intermediates.
+  Windows ran all 40 cases twice after grid reuse. The first run created
+  20 reference entries shared across CPU and CUDA. The second matched
+  all 40 cases without launching the reference. Manifests used 22,646
+  bytes and the complete cache with retained traces used 30,527,260 bytes.
 
 ## Reference and performance backlog
 

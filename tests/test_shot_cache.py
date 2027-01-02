@@ -1,0 +1,124 @@
+"""Use synthetic shots to exercise checksum hits and full diagnostic recovery."""
+
+import json
+from pathlib import Path
+import shutil
+import sys
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+
+@pytest.fixture
+def case(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "examples"))
+    import compare_shot as compare
+    import shot_cache
+
+    recording = tmp_path / "private.insv"
+    recording.write_bytes(b"fixture")
+    cache = tmp_path / "cache"
+    monkeypatch.setenv("SISU360_ORIGINAL", str(recording))
+    monkeypatch.setenv("FFMPEG", sys.executable)
+    state = SimpleNamespace(commands=0, traces=0, changed=None, opens=0)
+
+    def image(index):
+        return np.full((16, 32, 3), [257 * index, 129, 128], dtype="<u2")
+
+    class Shot:
+        frame_count = 2
+
+        def __init__(self, path, spec, **options):
+            self.bits = spec.bits
+            state.opens += 1
+
+        def samples(self, index):
+            return [SimpleNamespace(source_frame=index)]
+
+        def render(self, index):
+            frame = image(index)
+            if self.bits == 8:
+                frame = ((frame.astype("u4") + 128) // 257).astype("u1")
+            if (index, self.bits) == state.changed:
+                frame[0, 0, 1] ^= 1
+            return frame
+
+    def diagnostic(cmd, **kwargs):
+        state.commands += 1
+        Path(cmd[cmd.index("-o") + 1]).touch()
+        Path(kwargs["env"]["REFRAME360_RAW_DIR"], "trace").write_bytes(b"synthetic")
+        return SimpleNamespace(returncode=0, stdout=b"")
+
+    def trace(args, folder, wide, byte, *, reference=None):
+        state.traces += 1
+        assert (folder / "trace").read_bytes() == b"synthetic"
+        if reference is not None:
+            for i in range(2):
+                doc = {"source_frame": i, "views": [{}]}
+                narrow = (image(i).astype("u4") + 128) // 257
+                reference.append(shot_cache.reference_row([(i, doc, None)], image(i), narrow))
+        return dict(differing_rgb48=int(state.changed == (0, 16)),
+                    differing_bgr8=int(state.changed == (1, 8)))
+
+    monkeypatch.setattr(compare.s, "open_shot", Shot)
+    monkeypatch.setattr(compare.s, "inspect", lambda *a, **k:
+                        SimpleNamespace(den=24, num=1, motion_step_pts=1))
+    monkeypatch.setattr(compare.subprocess, "run", diagnostic)
+    monkeypatch.setattr(compare, "compare_images", trace)
+    monkeypatch.setattr(compare, "check_export", lambda *a, **k: "Rec.709")
+    monkeypatch.setattr(compare, "probe_output", lambda *a, **k: None)
+    args = SimpleNamespace(diagnostic=sys.executable, frames=2, width=32, height=16, freeze=0,
+                           layout="insta", proxy=False, rate=None, advance=1, yaw=0, end_yaw=1,
+                           pitch=0, end_pitch=0, fov=90, end_fov=90, ease="linear", start=0,
+                           shutter=180, end_shutter=180, stabilization="world", backend="cpu",
+                           projection="rectilinear", replay=True, reference_cache=cache,
+                           keep_trace=False, check_export=False)
+    return SimpleNamespace(run=lambda: compare.compare(args), args=args, state=state,
+                           recording=recording, cache=cache, error=compare.Mismatch)
+
+
+@pytest.mark.parametrize("keep", [True, False])
+@pytest.mark.parametrize("changed", [(0, 16), (1, 8)])
+def test_cache_hit_and_single_bit_failure(case, keep, changed):
+    case.args.keep_trace = keep
+    assert case.run()["trace_stored"] == keep
+    manifest, = case.cache.glob("*/frames.json")
+    baseline = manifest.read_bytes()
+    assert b"private" not in baseline and len(json.loads(baseline)) == 2
+    case.args.backend = "cuda"
+    hit = case.run()
+    assert hit["reference"] == "checksums" and hit["replayed"] == 2
+    assert case.state.commands == case.state.traces == 1
+    case.state.changed = changed
+    failed = case.run()
+    assert failed["failed_checksum_frame"] == changed[0]
+    assert failed["reference"] == ("stored-trace" if keep else "regenerated")
+    assert case.state.commands == (1 if keep else 2)
+    assert case.state.traces == 2 and case.state.opens == 8
+    assert manifest.read_bytes() == baseline
+
+
+def test_cache_identity_and_low_space(case, monkeypatch):
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(free=100))
+    case.args.keep_trace = True
+    assert not case.run()["trace_stored"]
+    case.args.end_yaw = 30
+    assert case.run()["reference"] == "created"
+    case.recording.write_bytes(b"new recording")
+    assert case.run()["reference"] == "created"
+    assert case.state.commands == 3
+    case.args.check_export = True
+    with pytest.raises(case.error, match="fresh reference"):
+        case.run()
+
+
+def test_failed_baseline_and_incomplete_manifest(case):
+    case.state.changed = (0, 16)
+    assert case.run()["differing_rgb48"] == 1 and not case.cache.exists()
+    case.state.changed = None
+    case.run()
+    manifest, = case.cache.glob("*/frames.json")
+    manifest.write_text("[]", encoding="ascii")
+    with pytest.raises(case.error, match="cache length"):
+        case.run()
