@@ -356,3 +356,13 @@ backward seeks and retained output bytes. Keep frame rendering safe
 across callers. Measure the extra idle storage for a shot that stays
 open. A host BGR16 destination needs 49,766,400 bytes more scratch
 at UHD than writing directly to an application GPU buffer.
+
+### X5 shooting-mode field
+
+The [Orbis X5 format notes](https://github.com/Schabo/orbis-reframe/blob/main/docs/formats/insta360-x5.md)
+report an I-Log clip with camera field 26.1 equal to 6. The current
+reader only accepts zero. Both standard X5 headers examined locally
+used zero. On an approved X5 I-Log original, inspect this field together
+with field 22, the two packet clocks and the lens order. Do not treat
+it as a display curve or relax the projection gate from a report alone.
+A nonzero value may need inspection support before sample verification.

@@ -10,9 +10,10 @@ This [development evidence](validation.md) applies to observed configurations on
 | X4 accessories, HDR, LOG and other modes | Unqualified | Original pairs, mode-specific timing, optics and color tests |
 | X3 paired original | Footer v3 inspection only. One real 2880 × 2880 pair with submode 12. | Mode identification, LRV, optics, clock, motion, render and quality |
 | X3 packed and companion roles | Synthetic inspection only | Complete original recordings and companions |
-| X4 Air and X6 | Synthetic metadata inspection only. Rendering disabled | Separate native evidence per profile |
+| X4 Air | Synthetic metadata inspection only. Rendering disabled | Separate native evidence per profile |
 | X5 | [One standard-color 25 fps original](validation.md#x5-inspection-with-stream-discovery) on Windows and WSL2. Metadata only | Lens cover, timing, I-Log, other modes and rendering |
-| I-Log to Rec.709 | [Synthetic RGB and rendered image checks](validation.md#synthetic-i-log-rendering) on CPU and CUDA. No camera qualification | Native X5 and X6 tracks, metadata, color, optics and sensor timing |
+| X6 | [Three I-Log originals and a standard control](validation.md#native-x6-i-log-samples) inspected on Windows and WSL2. Rendering disabled | Lens cover, timing, other modes and rendering |
+| I-Log to Rec.709 | [Synthetic rendering](validation.md#synthetic-i-log-rendering) and [unprojected X6 samples](validation.md#native-x6-i-log-samples) on CPU and CUDA | X5 I-Log, projected X5 and X6 images and motion |
 | GoPro MAX original 5.6K | Synthetic equal-angle chart, original recordings at 30000/1001 and 25 fps on Windows, WSL2 subset, experimental world, heading and FPV | Sensor lag, independent landmarks, held-out motion and seams |
 | MAX LRV, MAX2 | Unsupported | Independent layout and sensor evidence |
 

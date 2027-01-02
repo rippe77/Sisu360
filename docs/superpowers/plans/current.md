@@ -372,6 +372,9 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] [Inspect one public X5 original](../../validation.md#x5-inspection-with-stream-discovery)
      without enabling rendering. Verify full-stream color discovery on both
      platforms. This file uses the standard curve and has no confirmed cover.
+   - [x] [Compare unprojected X6 I-Log samples](../../validation.md#native-x6-i-log-samples)
+     with the fork on CPU and CUDA on both platforms. Include the
+     standard-color header control. Keep the camera gate independent.
    - [ ] Qualify X5 and X6 separately on native recordings with confirmed
      lens profiles, pairs of source and proxy tracks where available,
      original I-Log metadata and a standard-color control. Verify sensor

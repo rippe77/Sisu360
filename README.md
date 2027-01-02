@@ -264,7 +264,7 @@ playback and timeline seeks, including seeks to an explicit seam reset.
 - Outside the recording, `seek_pts` returns an empty optional or Python `None`. After EOF, `next()` remains empty until a successful seek. Negative seconds, non-increasing timestamps, mismatched lens times and ambiguous final frame duration during selection raise errors. If a seekable input ends before its last indexed video packet, sequential reading and seeks into the missing tail report an error. This check needs a known file size and a usable packet extent. The shorter lens still limits the output. The compressed timing tests use FFmpeg and ffprobe on PATH.
 - A frame owns its decoded surfaces and survives further decoding, seeking and closing. `decoded` counts returned decoder frames across tracks, including seek work. Codec-internal reference frames are outside this counter. Rendering does no I/O. C++ `render_into` accepts a writable BGR target with byte stride and capacity. NumPy results own separate storage. Python releases the GIL for `render`, `render_views`, decoding and seeking. On two-track CUDA inputs independent decoders may run concurrently within one call. Calls on one Python source are serialized, including close. A sequence of calls still requires external coordination. C++ callers must serialize source access. Distinct retained frames may be rendered in parallel.
 - Camera axes are right, down, forward. Angles in degrees, positive yaw right and pitch up. Apply roll, pitch, yaw in that order. Horizontal FOV starts at 5°, maximum 145° rectilinear, 175° Panini, 220° fisheye or 340° stereographic. Only `camera` is available without a validated motion track. Set `layout="equirect"` for an untagged stitched 2:1 source.
-- BGR8 or native-endian BGR16. Bilinear filtering is the default. Use `view.interpolation = "cubic"` in C++ or `View(interpolation="cubic")` in Python to try 4 × 4 Catmull-Rom luma with bilinear chroma. It can sharpen detail or introduce ringing. [Both filters can alias during reduction](docs/validation.md#sampling-near-edges-and-during-reduction). [Measured costs and comparisons](docs/validation.md#optional-luma-interpolation) vary with output scale. Rebuild C++ clients after this layout change. Include both `pixel_revision` and interpolation in image cache keys. 16-bit output retains finer steps from a 10-bit input. The renderer uses the decoded frame's 4:2:0 chroma location, falling back to stream metadata and then centered sampling. Matrix/range conversion is provisional. No transfer function conversion or I-Log display transform.
+- BGR8 or native-endian BGR16. Bilinear filtering is the default. Use `view.interpolation = "cubic"` in C++ or `View(interpolation="cubic")` in Python to try 4 × 4 Catmull-Rom luma with bilinear chroma. It can sharpen detail or introduce ringing. [Both filters can alias during reduction](docs/validation.md#sampling-near-edges-and-during-reduction). [Measured costs and comparisons](docs/validation.md#optional-luma-interpolation) vary with output scale. Rebuild C++ clients after this layout change. Include both `pixel_revision` and interpolation in image cache keys. 16-bit output retains finer steps from a 10-bit input. The renderer uses the decoded frame's 4:2:0 chroma location, falling back to stream metadata and then centered sampling. Matrix and range conversion depend on the sampling profile. The [I-Log display transform](#i-log-and-output-color) is opt-in.
 - The default CPU path needs no NVIDIA runtime. `nvdec` requires compatible hardware and FFmpeg. `auto` selects CPU when FFmpeg lacks a CUDA device configuration for the video codec or CUDA device creation fails. Some formats can only be checked when decoding starts. If NVDEC rejects the initial format during FFmpeg negotiation, `auto` retries the first read or seek on CPU for all tracks. Inspect `source.info.backend` and `source.info.fallback` after that request. Explicit `nvdec` and `cuda` requests remain strict. Ordinary packet errors and later decoder failures still propagate to the caller.
 - API and ABI may change before 1.0. Rebuild consumers against the exact release. No SisuCutAI configuration or installer changes are required for these tests.
 
@@ -501,10 +501,12 @@ source. `info.ilog_to_rec709` records whether conversion is active.
 Ungraded I-Log leaves output primaries and transfer tags empty. Do not
 apply another I-Log LUT to a converted image.
 
-The [color tests](docs/validation.md#synthetic-i-log-rendering) use
-generated inputs. The camera profile checks still block X5 and X6
-rendering. Native I-Log footage, optics and motion timing remain open
-for both models. See the [support table](docs/support.md).
+The [rendering tests](docs/validation.md#synthetic-i-log-rendering) use
+generated scenes. In a separate [X6 check](docs/validation.md#native-x6-i-log-samples),
+294,912 unprojected I-Log samples from three originals matched the fork
+bit for bit on CPU and CUDA. X5 I-Log and both cameras' optical and
+motion profiles still need verification. [X5 and X6 rendering](docs/support.md)
+remains disabled.
 
 ### Reference shots
 

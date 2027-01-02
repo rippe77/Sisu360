@@ -146,3 +146,26 @@ def test_x5_standard_probe():
     assert not full.capabilities and not full.imu
     with pytest.raises(ValueError, match="unverified"):
         s.open(source)
+
+
+@pytest.mark.parametrize("variable, mode, description, rate", [
+    ("SISU360_X6_ILOG_FIRST", "I_Log", "I-Log", 30000 / 1001),
+    ("SISU360_X6_ILOG_SECOND", "I_Log", "I-Log", 30000 / 1001),
+    ("SISU360_X6_STANDARD", "standard", "Rec.709", 30000 / 1001),
+    ("SISU360_X6_ILOG_FAST", "I_Log", "I-Log", 50),
+])
+def test_x6_color_inspection(variable, mode, description, rate):
+    source = os.environ.get(variable)
+    if not source:
+        pytest.skip("optional X6 original")
+    info = s.inspect(source, probe_streams=True)
+    assert info.model == "Insta360 X6" and not info.proxy
+    assert info.stream_probes == info.tracks == 2
+    assert (info.width, info.height) == (3840, 3840) and info.fps == pytest.approx(rate)
+    assert info.color == mode and info.output_color == description and not info.ilog_to_rec709
+    assert info.calibration == "factory27" and info.lens == "unknown"
+    assert info.source_bits == 10 and info.range == "tv"
+    assert info.transfer == info.primaries == info.matrix == "bt709"
+    assert not info.capabilities and not info.imu
+    with pytest.raises(ValueError, match="unverified"):
+        s.open(source)

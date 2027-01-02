@@ -27,7 +27,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
     set(reference_rounding "/clang:-ffp-contract=off")
   endif()
   set_source_files_properties(src/render.cpp src/reference_orientation.cpp src/reference_curve.cpp
-    src/reference_plan.cpp src/reference_grade.cpp tests/exposure.cpp PROPERTIES
+    src/reference_plan.cpp src/reference_grade.cpp tests/exposure.cpp tests/grade_probe.cpp PROPERTIES
     COMPILE_OPTIONS "${reference_rounding}")
   unset(reference_rounding)
 endif()
@@ -38,7 +38,7 @@ if(SISU360_CUDA)
   target_sources(sisu360 PRIVATE src/cuda.cu src/reference_cells.cu src/cuda_storage.cpp)
   # The reference renderer rounds after each multiply and add. Keep its
   # reconstruction order without changing the existing native kernels.
-  set_source_files_properties(src/reference_cells.cu PROPERTIES COMPILE_OPTIONS
+  set_source_files_properties(src/reference_cells.cu tests/grade_probe_gpu.cu PROPERTIES COMPILE_OPTIONS
     "$<$<CUDA_COMPILER_ID:NVIDIA>:--fmad=false>")
   set_target_properties(sisu360 PROPERTIES CUDA_STANDARD 20 CUDA_STANDARD_REQUIRED YES
     CUDA_EXTENSIONS NO CUDA_RUNTIME_LIBRARY None)
@@ -81,6 +81,18 @@ if(NOT SKBUILD)
     endforeach()
     target_link_libraries(motion PRIVATE Sisu360FFmpeg)
     target_link_libraries(exposure PRIVATE Sisu360FFmpeg)
+    # Optional raw sample comparison with an isolated reference binary.
+    add_executable(grade_probe EXCLUDE_FROM_ALL tests/grade_probe.cpp)
+    sisu360_development_options(grade_probe)
+    target_include_directories(grade_probe PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    target_link_libraries(grade_probe PRIVATE sisu360)
+    if(SISU360_CUDA)
+      target_sources(grade_probe PRIVATE tests/grade_probe_gpu.cu)
+      target_compile_definitions(grade_probe PRIVATE SISU360_CUDA=1)
+      set_target_properties(grade_probe PROPERTIES CUDA_STANDARD 20 CUDA_STANDARD_REQUIRED YES
+        CUDA_EXTENSIONS NO CUDA_RUNTIME_LIBRARY None)
+      target_link_libraries(grade_probe PRIVATE CUDA::cudart_static)
+    endif()
     add_executable(native_mux EXCLUDE_FROM_ALL tests/native_mux_cli.cpp tests/native_mux.cpp)
     target_compile_features(native_mux PRIVATE cxx_std_20)
     sisu360_development_options(native_mux)

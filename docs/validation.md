@@ -3430,3 +3430,44 @@ median rates and the median of the five paired throughput changes.
 The rates overlap and the direction varied across pairs. Retain the
 change for the bounded reduction in transfers and allocations. These
 timings do not establish an end-to-end speedup.
+
+## Native X6 I-Log samples
+
+Use the [unprojected sample check](../tests/reference/ilog.md) with
+[publicly shared X6 originals](https://www.reddit.com/r/djiosmo360/comments/1vo8xyw/original_insta360_x6_360_footage_insv_files/).
+The optional variables below run the header assertions in
+`tests/test_models.py`. No clip, lens image, timing origin or reference
+sample is distributed. The lens cover was unconfirmed in every case.
+
+| Variable | Trailer color | Rate | Pictures per track | Sites checked |
+|---|---|---:|---:|---:|
+| `SISU360_X6_ILOG_FIRST` | `I_Log` | 30000/1001 | 500 | 98,304 |
+| `SISU360_X6_ILOG_SECOND` | `I_Log` | 30000/1001 | 961 | 98,304 |
+| `SISU360_X6_ILOG_FAST` | `I_Log` | 50 | 2,433 | 98,304 |
+| `SISU360_X6_STANDARD` | `standard` | 30000/1001 | 676 | Header control only |
+
+All four had two 3840 × 3840 HEVC 4:2:0 tracks, 10-bit limited range,
+BT.709 primaries, matrix and transfer tags, and factory27 calibration.
+The stream tags alone could not distinguish the two curves. Inspection
+used field 22, reported the recorded curve and kept the render capability
+set empty. Opening each original for rendering failed as intended.
+
+On each of the three I-Log clips, select positions on a 128 × 128 grid
+on both tracks at pictures 0, 60 and 120. With FFmpeg 9.1 the sampled
+luma and chroma codes from software decode and NVDEC agreed at all
+294,912 sites. Range conversion agreed with the separately extracted
+P010 values. For each of CPU and CUDA, all 884,736 RGB components
+matched the fork's binary32 output bit for bit. Windows used MSVC
+and CUDA 12.8 with a disposable Blood 0.0.24 build of fork `9695556`.
+WSL2 Linux used GCC 14 and CUDA 13.1 on the same GPU. Linux decoded
+the tracks independently and verified both input sets against the
+private Windows controls before comparing with the saved fork output.
+
+For a separate negative control, compare 96,000 deterministic synthetic
+triples on MSVC, clang-cl and the Windows CUDA build. All matched.
+Flipping one bit in the last reference component failed at site 95,999.
+
+This tests the display transform on real codes. Projected pixels,
+stitching, motion compensation and accuracy against a manufacturer
+display LUT remain separate questions. X5 still needs a native I-Log
+sample. Keep both camera renderers disabled.

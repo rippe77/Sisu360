@@ -1,0 +1,35 @@
+// Diagnostic entry point for an isolated archive of the pinned fork.
+// Each record is one left-aligned P010 Y, Cb, Cr sample, little endian.
+namespace reframe360
+
+pub const VERSION: str = "0.6.8"
+
+pub fn main() -> u8 needs { std.sys.Fs } {
+    try {
+        let input = std.sys.Fs.read_regular_bounded("samples.p010", 4194304)?
+        let bytes = input.view_of()
+        if bytes.is_empty() || bytes.len() % 6 != 0 { return 2 }
+        let table = Grade.i_log()
+        let result: Vec<u8> = Vec.with_capacity(bytes.len() * 2)
+        for i in 0..(bytes.len() / 6) {
+            let at = i * 6
+            let sample = std.simd.f32x4.from_array([
+                bytes.load_u16_le(at).to_f32(),
+                bytes.load_u16_le(at + 2).to_f32(),
+                bytes.load_u16_le(at + 4).to_f32(),
+                0.0,
+            ])
+            let colour = table.apply(to_rgb(sample))
+            for lane in 0..3 {
+                let bits = colour.lane(lane).to_bits()
+                for shift in 0..4 {
+                    result.push(((bits >> (shift * 8).to_u32()) & 255).to_u8())
+                }
+            }
+        }
+        std.sys.Fs.write("graded.f32", result)?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}
