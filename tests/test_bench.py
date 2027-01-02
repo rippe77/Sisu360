@@ -50,6 +50,48 @@ def test_preview_fixture_selection(tmp_path, monkeypatch, kind):
     assert args.proxy == ("proxy" in options) == (kind == "x4-proxy")
 
 
+@pytest.mark.parametrize("shutter,prefetch", [(0, False), (180, True)])
+def test_matched_shot_settings(tmp_path, monkeypatch, capsys, shutter, prefetch):
+    monkeypatch.syspath_prepend(str(BENCH.parent))
+    import bench_reference_shot as bench
+
+    original = tmp_path / "synthetic.insv"
+    original.touch()
+    monkeypatch.setenv("SISU360_ORIGINAL", str(original))
+    monkeypatch.setenv("FFMPEG", sys.executable)
+    monkeypatch.setattr(bench.s, "inspect", lambda *a, **kw: SimpleNamespace(
+        num=1, den=30000, motion_step_pts=1001))
+    monkeypatch.setattr(bench, "ffmpeg", lambda *a: b"ffmpeg version 9.1")
+    monkeypatch.setattr(bench, "decoded_hashes", lambda *a, **kw: [b"a", b"b"])
+    calls = []
+
+    def reference(args, env, payload, source, path):
+        assert [x["value"] for x in payload["virtual_shutter_angle_deg"]] == [shutter]*2
+        calls.append("fork")
+        return dict(tick=1)
+
+    def delivery(args, env, source, proxy, spec, path):
+        assert [x.value for x in spec.virtual_shutter_angle_deg] == [shutter]*2
+        assert args.prefetch == prefetch
+        calls.append("sisu")
+        return dict(tick=1)
+
+    monkeypatch.setattr(bench, "reference_delivery", reference)
+    monkeypatch.setattr(bench, "sisu_delivery", delivery)
+    argv = ["bench", "--original", "--reference", sys.executable, "--frames", "2", "--repeat", "2"]
+    if prefetch:
+        argv.extend(["--prefetch", "--shutter", str(shutter)])
+    monkeypatch.setattr(sys, "argv", argv)
+    bench.main()
+    assert calls == ["fork", "sisu", "sisu", "fork"]
+    for row in map(json.loads, capsys.readouterr().out.splitlines()):
+        assert row["exact"] == 2 and row["shutter"] == shutter and row["prefetch"] == prefetch
+    for angle in ("-1", "361", "nan"):
+        monkeypatch.setattr(sys, "argv", [*argv, "--shutter", angle])
+        with pytest.raises(SystemExit, match="2"):
+            bench.main()
+
+
 @pytest.mark.parametrize("keep", [True, False])
 @pytest.mark.parametrize("bits", [8, 16])
 def test_preview_reference_across_mounts(tmp_path, monkeypatch, bits, keep):

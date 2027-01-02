@@ -1952,6 +1952,43 @@ respectively, with per-pair results favoring different renderers.
 The direct BGR pipe removes the explicit channel reorder from the
 measured pipeline and provides a baseline for GPU-resident delivery.
 
+### Matched 4K shutter export after grid reuse
+
+On Windows, run the [paired timing program](../tests/reference/reframe360-9695556.md#time-a-matched-reference-preview)
+against the pinned MAX-capable fork with NVDEC on both sides. Use a
+tagged bare X4 original at 30000/1001 fps, beginning at source frame
+30. Advance at normal speed and set a 180° shutter. The smooth World
+stereographic move changes yaw from 68° to 116°, pitch from −3° to 7°
+and FOV from 75° to 90°. Both sides use FFmpeg 9.1 H.264 NVENC P6 HQ,
+VBR CQ 18, limited-range BT.709 and no audio. Sisu360 uses CUDA, one
+selected picture of prefetch and the packed BGR16 host pipe.
+
+Alternate order for three pairs at each length. These times include
+the full external FFprobe decode on both sides. Separate decoded YUV
+hashes and timestamp comparisons ran outside the timer.
+
+| Pictures | Fork median s | Sisu360 median s | Paired speedup range | Aggregate CPU, fork / Sisu360 |
+|---:|---:|---:|---:|---:|
+| 36 | 20.026 | 6.035 | 3.26–3.32× | 79–80% / 19–22% |
+| 120 | 28.649 | 12.570 | 2.23–2.32× | 68–69% / 21–23% |
+
+With the same 120-picture shot, repeat three pairs timing completion
+of each producing process separately. Before the external probe the
+medians were 23.034 s for the fork and 7.227 s for Sisu360 (5.21 and
+16.60 fps). Paired ratios ranged from 3.13 to 3.37. The fork performs
+additional internal verification before returning. Including the
+external probe gave 28.280 s and 12.595 s. Aggregate CPU usage was
+67–69% and 22–24% respectively. Each Sisu360 pass used 560 shutter
+samples, at most eight in one output, and 260 decoded track pictures.
+All decoded YUV samples, frame times and durations matched in every
+pair. A separate 36-picture repeat matched all frames with 519 shutter
+samples and a peak of 27 per output. The faster camera motion explains
+why this shorter cut costs more time per delivered picture.
+
+This compares completed video-only jobs. The direct OpenCV
+NVENC experiment uses a different camera path, encoder configuration,
+image depth and audio muxer.
+
 ### Host and device output for the same 2160p shot
 
 An independent MSVC program linked the installed CUDA package and

@@ -47,7 +47,7 @@ def reference_delivery(args, env, payload, source, path):
 def sisu_delivery(args, env, original, proxy, spec, path):
     start = perf_counter()
     shot = s.open_shot(original, spec, backend=args.backend, lens="bare",
-                       proxy=proxy, preview=not args.original)
+                       proxy=proxy, preview=not args.original, prefetch=args.prefetch)
     opened = perf_counter()
     pixel_format = "bgr48le" if args.bgr_pipe else "rgb48le"
     command = [env["FFMPEG"], "-v", "error", "-f", "rawvideo", "-pix_fmt", pixel_format,
@@ -80,17 +80,22 @@ def sisu_delivery(args, env, original, proxy, spec, path):
         finally:
             if process.poll() is None:
                 process.kill()
+    rendered = perf_counter()
     tick = probe_output(args, path, args.rate, tags=TAGS, encoder=ENCODER)
-    report = dict(total_s=perf_counter() - start, open_s=opened - start, tick=tick,
+    report = dict(total_s=perf_counter() - start, render_encode_s=rendered - start,
+                  open_s=opened - start, tick=tick,
                   pipe_format=pixel_format, draw_s=draw, pack_s=pack, write_s=write,
                   **shot._decoder_counts())
+    # Faster turns can request many more views for the same shutter angle.
+    counts = [len(shot.samples(i)) for i in range(args.frames)]
+    report.update(shutter_samples=sum(counts), max_samples_per_frame=max(counts))
     if stages:
         report["shot_stages"] = stages
     return report
 
 
 def benchmark(args):
-    require(args.frames >= 2 and args.repeat > 0 and math.isfinite(args.start)
+    require(args.frames >= 2 and args.repeat > 0 and 0 <= args.shutter <= 360 and math.isfinite(args.start)
             and math.isfinite(args.advance) and args.start >= 0 and args.advance >= 0,
             "invalid shot settings")
     require(os.environ.get("SISU360_ORIGINAL"), "set SISU360_ORIGINAL")
@@ -106,7 +111,7 @@ def benchmark(args):
     args.proxy, args.layout, args.freeze = bool(proxy), "insta", 0
     args.width, args.height = (3840, 2160) if args.original else (960, 540)
     args.projection = "stereographic"
-    args.stabilization, args.ease, args.shutter, args.end_shutter = "world", "smooth", 0, 0
+    args.stabilization, args.ease, args.end_shutter = "world", "smooth", args.shutter
     args.yaw, args.end_yaw = 68, 116
     args.pitch, args.end_pitch = -3, 7
     args.fov, args.end_fov = 75, 90
@@ -140,6 +145,7 @@ def benchmark(args):
             require(hashes[0] == hashes[1] and len(hashes[0]) == args.frames,
                     "decoded pixels or PTS differ")
             print(json.dumps(dict(backend=args.backend, original=args.original,
+                                  shutter=args.shutter, prefetch=args.prefetch,
                                   reference_decoder=args.reference_decoder,
                                   pair=i + 1, exact=args.frames,
                                   fork=results[0], sisu=results[1]), allow_nan=False), flush=True)
@@ -153,6 +159,8 @@ def main():
     parser.add_argument("--original", action="store_true", help="time a 2160p original-only export")
     parser.add_argument("--bgr-pipe", action="store_true", help="feed Sisu360 BGR16 to FFmpeg directly")
     parser.add_argument("--stage-timing", action="store_true", help="measure stages inside each draw")
+    parser.add_argument("--prefetch", action="store_true", help="overlap adjacent Sisu360 decoding")
+    parser.add_argument("--shutter", type=float, default=0, help="virtual shutter angle in degrees on both sides")
     parser.add_argument("--start", type=float, default=62.75, help="source frame position")
     parser.add_argument("--advance", type=float, default=2, help="source frames per output frame")
     parser.add_argument("--frames", type=int, default=24)

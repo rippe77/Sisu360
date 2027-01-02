@@ -145,6 +145,10 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      in a standalone consumer on Windows and WSL2. Verify cancellation
      between requests, encoder drain, packet identity and cumulative
      audio offsets around an X4 shot.
+   - [x] Compare [4K shutter exports against the fork](../../validation.md#matched-4k-shutter-export-after-grid-reuse)
+     on Windows at two turn speeds. Match FFmpeg NVENC settings,
+     decoded YUV frames and timestamps. Separate the external probe
+     from the producing processes in a second timing series.
    - [ ] Qualify the consumer writer at exact fractional rates with the
      required color metadata and original audio. Compare the same export
      configuration with the pinned fork. Reuse the consumer's audio mix
