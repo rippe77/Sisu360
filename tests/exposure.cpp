@@ -1,4 +1,5 @@
 #include "exposure_fixture.hpp"
+#include "grid.cuh"
 #include <algorithm>
 #include <cstring>
 #include <iostream>
@@ -67,6 +68,15 @@ void exercise(int bits) {
 } // namespace
 
 int main() try {
+    // At 1024 a half-ULP advance rounds back to the same even float
+    // at every column. Multiplying by the column would change the result.
+    constexpr float left = 1024.f, right = left + 0x1p-11f;
+    for (int x = 0; x < grid::size; ++x) {
+        require(grid::step(left, right, left, right, x, .5f) == left,
+                "grid step lost intermediate rounding");
+        require(grid::step(0.f, 8.f, 2.f, 10.f, x, .5f) == float(x + 1),
+                "grid step selected the wrong column");
+    }
     exercise(8);
     exercise(16);
     std::cout << "synthetic exposure passed\n";

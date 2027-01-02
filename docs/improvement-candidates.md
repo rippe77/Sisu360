@@ -234,3 +234,33 @@ sampling, decode and synchronization before adding stream overlap or
 long-lived scratch buffers. Measure both latency and peak device memory.
 Keep the rolling shutter, calibrated projection and ordered accumulation
 as exact controls.
+
+## Direct horizontal interpolation
+
+**Isolated experiment, 2027-01-02. Requires owner approval.** Replace
+the repeated float additions along each eight-pixel cell with one
+multiply and add in a separate CUDA build. Five alternating Windows
+pairs on the tagged 4K control (36 measured pictures after warm-up)
+reduced median draw time from 29.91 to 28.03 ms. Aggregate CPU load
+varied from 9% to 21%. Compare with a bounded loop that retains all
+the additions before attributing any gain to relaxed rounding.
+
+In the 120-picture UHD diagnostic, 2,789,865 of 995,328,000 BGR8 pixels
+changed (0.2803%). Maximum absolute channel error was one code, mean
+absolute channel error 0.000942 and PSNR 78.39 dB. RGB48 changed at
+281,166,358 pixels (28.25%), with maximum error 42 codes, mean absolute
+channel error 0.242 and PSNR 98.80 dB. These metrics cover one moving
+shot. They cannot establish perceptual equivalence for all subjects,
+especially after grading or re-encoding. Keep the reference step order.
+Before considering a separate mode, compare high-contrast motion across
+the seam and real low-light footage after final encoding and grading.
+
+Four further rotating comparisons of ordinary 40-picture 4K draws
+on the tagged control measured 29.24 ms for the original loop,
+27.70 ms with a fixed seven-iteration bound preserving all roundings,
+28.20 ms with forced CUDA inlining as well, and 27.35 ms with the
+multiply. Aggregate CPU load was 15–29%. The approximate path saved
+only 0.35 ms over the bounded loop in this sample. The fixed bound
+also preserved CPU output (224.43 vs 221.08 ms for the median of
+four ten-picture runs at 27–41% aggregate CPU load). Adopt the
+portable fixed bound and leave the approximate path out of production.

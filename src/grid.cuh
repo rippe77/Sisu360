@@ -89,8 +89,11 @@ template <class T> S360_HD inline T mix(T a, T b, float t) {
 template <class T> S360_HD inline T step(T a, T b, T c, T d, int x, float down) {
     T value = mix(a, c, down);
     const T advance = (mix(b, d, down) - value) * (1.f / size);
-    for (int i = 0; i < x; ++i)
-        value = value + advance;
+    // x is the column within a cell. A fixed bound lets the compiler
+    // predicate adjacent lanes while retaining every rounded addition.
+    for (int i = 0; i < size - 1; ++i)
+        if (i < x)
+            value = value + advance;
     return value;
 }
 
