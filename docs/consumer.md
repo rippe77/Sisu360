@@ -137,3 +137,35 @@ fps. The Windows rollback produced a review sheet and an ordinary legacy
 clip. The five pre-encoder views on each of the two X4 pairs matched the
 fork bit for bit at the preview size, including a smooth turn across
 the ±180° yaw boundary. These tests cover the review-sheet path.
+
+#### Time to a usable X4 review sheet
+
+On Windows, run the integration branch at `32602a6` with the installed
+Sisu360 CUDA wheel from `6119012` and the plain pinned fork. Use a
+private mock catalogue for one approved bare X4 pair at a time. Time
+`film --stage preview` from process creation through JSON response,
+including planning, five thumbnails and writing a landscape sheet.
+Check the image and clip cache outside the timer. The inputs are a
+one-second and a four-second World stereographic turn starting at
+second one, yaw 170° to −160°, pitch −5° to 5° and FOV 110° to 90°.
+Use three fresh projects for each duration and rate and alternate
+renderer order. Repeat the identical revision immediately for each
+renderer. Cold and warm refer to the application's clip cache. File
+pages may already be resident in both cases.
+
+| X4 LRV | Duration | Fork cold s | Sisu360 cold s | Fork warm s | Sisu360 warm s |
+|---|---:|---:|---:|---:|---:|
+| 24 | 1 s | 2.695 | 1.311 | 1.396 | 1.275 |
+| 30000/1001 | 1 s | 2.792 | 1.371 | 1.417 | 1.334 |
+| 24 | 4 s | 3.280 | 1.468 | 1.445 | 1.465 |
+| 30000/1001 | 4 s | 3.359 | 1.559 | 1.444 | 1.576 |
+
+Values are medians. Aggregate CPU usage spanned 14–32%. Every cold
+fork invocation wrote a clip. Every warm fork invocation reused it.
+Sisu360 wrote no intermediate video and rendered again on every call.
+All 48 CLI runs returned a valid sheet. A separate raw check matched
+the five selected BGR8 images at each rate and duration before the
+fork's encoder. The one-second raw control also varied roll by 10°.
+Compression can change the legacy sheet's pixels. The cold advantage
+does not carry over to repeated four-second requests. Preserve rollback
+and check cache invalidation before considering a consumer change.

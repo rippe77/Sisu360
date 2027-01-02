@@ -55,12 +55,15 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] [Compare storage on WSL2](../../validation.md#wsl2-original-preview-and-file-location).
      Recheck CUDA on both X4 originals using guest-local storage and
      monitor both host and guest load.
-   - [ ] Time the consumer's film review sheet from request to usable
-     output, including clipping, thumbnail generation and sheet writing.
+   - [x] Time the [consumer's film review sheet](../../consumer.md#time-to-a-usable-x4-review-sheet)
+     from request through thumbnail generation and sheet writing.
      Check cold and warm caches separately. At integration revision
      `32602a6` the CLI selects individual frames for a sheet and has no
      interactive display loop. Keep continuous delivery and any future
      display timing separate from sheet timing.
+   - [ ] Investigate repeated four-second review requests. The legacy
+     renderer reuses a clip. Check whether a private lossless cache
+     saves enough time, including validation and image loading.
 2. [x] **Build and verify optional CUDA OpenCV.** Build OpenCV 5.1 with
    Python bindings and the CUDA modules on Windows and Linux in isolated
    development environments. Verify four views from one decoded X4 instant
