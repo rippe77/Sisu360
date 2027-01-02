@@ -64,6 +64,23 @@ inline void check_fork_grid(const sisu360::Frame& frame) {
                                          ", row " + std::to_string(row.index));
         }
     }
+    struct Axis {
+        double yaw, fov;
+        std::uint64_t sum;
+    };
+    constexpr Axis axes[] = {
+#include "reference/axis_vectors.inc"
+    };
+    for (const auto& axis : axes) {
+        const View view{17, 17, axis.yaw, 0, 0, axis.fov, "stereographic", "camera", 16, "reframe"};
+        const auto image = frame.render(view);
+        std::uint64_t sum = 0;
+        for (int row = 0; row < image.height; ++row)
+            sum = rgb_row(image, row, sum);
+        if (sum != axis.sum)
+            throw std::runtime_error("fork lens axis at yaw " + std::to_string(axis.yaw) +
+                                     ", FOV " + std::to_string(axis.fov));
+    }
 }
 
 inline std::shared_ptr<sisu360::FrameData> cube_texture() {

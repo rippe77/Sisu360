@@ -116,5 +116,20 @@ test "sisu360 golden seam placement and projection cells" {
                 std.sys.Stdio.eprintln("SISU_GRID,$yaw,$row,$sum")
             }
         }
+        // The middle vertex points exactly away from one lens at 0 and 180
+        // degrees. Keep the wide controls off that singularity (see the notes).
+        for (yaw, fov) in [(0.0f64, 50.0f64), (180.0, 50.0), (0.1, 50.0), (179.9, 50.0), (0.1, 220.0), (179.9, 220.0)] {
+            let view = View.through_camera(Aim { yaw, pitch: 0.0, roll: 0.0, fov, projection: .Stereographic }, 17, 17)
+            let light = Light.dark(17, 17)
+            let rgb = blank_picture(17, 17)
+            stitcher.expose(pictures, [view], pose, grade, 1, mut light)
+            light.develop(mut rgb.slice_mut(0, rgb.len()))
+            let pixels = rgb.view_of()
+            let sum: u64 = 0
+            for i in 0..867 {
+                sum = golden_checksum(sum, pixels.load_u16_le(2 * i).to_u64())
+            }
+            std.sys.Stdio.eprintln("SISU_AXIS,$yaw,$fov,$sum")
+        }
     }
 }

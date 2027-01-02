@@ -62,6 +62,11 @@ def grid(fields: list[str]) -> str:
     return f"    {{{literal(yaw)}, {row}, {checksum}u}},"
 
 
+def axis(fields: list[str]) -> str:
+    yaw, fov, checksum = fields
+    return f"    {{{literal(yaw)}, {literal(fov)}, {checksum}u}},"
+
+
 def cube(fields: list[str]) -> str:
     yaw, pitch, fov, checksum = fields
     return f"    {{{literal(yaw)}, {literal(pitch)}, {literal(fov)}, {checksum}u}},"
@@ -92,4 +97,5 @@ if __name__ == "__main__":
     write_vectors(log, "SISU_SIZE", "lens_size", 36, lens_size)
     write_vectors(log, "SISU_SPOTS", "spot", 120, spots)
     write_vectors(log, "SISU_GRID", "grid", 38, grid)
+    write_vectors(log, "SISU_AXIS", "axis", 6, axis)
     write_vectors(log, "SISU_CUBE", "cube", 32, cube)

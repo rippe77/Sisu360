@@ -1880,6 +1880,22 @@ with other work. Use the paired in-memory measurements to assess the
 comparison change. These times include test overhead and cannot be used
 to infer rendering throughput.
 
+### Synthetic lens axis checks
+
+The [six 17 × 17 views](../tests/reference/reframe360-9695556.md#regenerate-the-synthetic-golden-vectors)
+matched the fork's RGB48 checksums with MSVC, clang-cl with AVX2, GCC
+and both CUDA builds. Windows and Debian under WSL2 each passed all
+12 CTests, including CUDA with fresh and preinitialized contexts.
+The [two wide singular views](improvement-candidates.md#singular-lens-grid-vertices)
+have no successful fork output and are separate experiments.
+
+When repeating the GPU tests in a local WSL2 container, expose
+`/dev/dxg` and mount the complete `/usr/lib/wsl` tree read-only.
+Prepend `/usr/lib/wsl/lib` to the library search path. With just the
+`lib` subdirectory mounted, the GPU tests reported an insufficient
+driver version on this host. The same binaries passed with the full
+driver tree on driver 621.47.
+
 ### Consumer-generated camera curves and the installed CUDA API
 
 Run the existing adapter and frame-selection suites from an isolated

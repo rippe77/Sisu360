@@ -30,6 +30,33 @@ Isolate those two effects. Compare known bias, disabled correction and a confide
 
 Compare a single final rounding and explicit range conversion on near-black ramps, uniform patches and dark footage. Check all rows and chroma planes, especially the join between lenses. Compare the resulting seam decisions and temporal brightness at actual preview sizes. Keep the original FFmpeg controls for compatibility.
 
+## Singular lens grid vertices
+
+**Reproduced 2027-01-02 on a synthetic pair.** In a disposable copy
+of the [grid generator](../tests/reference/grid_golden.blood), run
+`(0.0, 220.0)` and `(180.0, 220.0)` separately in the 17 × 17 test.
+The centre vertex of the opposite lens has zero depth denominator
+when the mirror parameter is 1. With the wide stereographic view a
+neighbouring vertex in the same cell needs that lens. On Windows,
+the native release test of fork `9695556` with Blood 0.0.24 trapped
+in `sample_p010` at `stitch.blood:209` with integer overflow in
+both cases. There is no reference raster at these two settings.
+
+An MSVC CPU probe populated both the float and double lens models with
+focal length 48, centre (64, 64) and the two opposing rotations.
+Sisu360 completed both wide views using the existing per-pixel fallback.
+Changing yaw by 0.1° toward the seam gave matching RGB48 checksums.
+At 50° all four directions matched, including the two exact axes.
+These results describe a synthetic calibration. No affected camera
+recording has been identified.
+
+Keep the current fallback while reproducing the fork. A future alternative
+could use a double-precision ray and the reference lens filter when the
+grid position is undefined. Sweep yaw, pitch and mirror parameter on
+both sides of the singularity. Check continuity, physical coverage,
+CPU/CUDA agreement and the six finite controls before accepting any
+pixel change. Keep rejection for rays genuinely outside both lenses.
+
 ## Source selection at a full shutter
 
 **Recorded 2027-01-02. Shared behavior.** With a 24 fps source and

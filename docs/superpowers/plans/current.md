@@ -311,9 +311,9 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    fall back to software for unavailable hardware codec support and keep
    explicit CUDA/NVDEC requests strict. Match the fork's manual lens
    rejection for MAX shots and verify its required GYRO/ACCL streams
-   before accepting a MAX input on the reference path. Reproduce the rare
-   invalid X4 cell corner before switching its fallback to the reference
-   sampler. Document the existing timestamp and motion-coverage rejections
+   before accepting a MAX input on the reference path. Investigate the rare
+   invalid X4 cell corner against the fork before changing its fallback.
+   Document the existing timestamp and motion-coverage rejections
    with negative tests.
    - [x] Check both lens results at EOF, preserving the other lens's
      decode error. Select CPU automatically when FFmpeg has no NVDEC
@@ -326,6 +326,11 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      on real hardware with synthetic High 10 H.264. Retry both tracks on
      CPU in automatic mode only when the initial format negotiation
      fails. Keep forced backends strict and preserve packet errors.
+   - [x] Reproduce the [singular lens corner](../../improvement-candidates.md#singular-lens-grid-vertices)
+     in a 17 × 17 synthetic view. Both wide axis cases trap in the fork.
+     Retain Sisu360's fallback and check six neighbouring or narrower
+     views against generated reference pixels. Revisit the fallback as
+     a separate image change if camera evidence warrants it.
 5. [ ] **Port I-Log to Rec.709.** Preserve the I-Log curve and gamut
    through decoding, projection and lens blending. Match the fork's
    [range and matrix normalization](../../validation.md#synthetic-input-matrix-check-for-i-log)
