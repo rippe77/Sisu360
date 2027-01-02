@@ -14,7 +14,8 @@ struct ShotAccess {
         uint64_t seeks, decoded, seam_updates;
     };
     struct StageTimes {
-        double decode_s = 0, reduction_s = 0, seam_gather_s = 0, seam_solve_s = 0, exposure_s = 0;
+        double decode_s = 0, upload_s = 0, reduction_s = 0, seam_gather_s = 0, seam_solve_s = 0,
+               exposure_s = 0;
         GpuProfile gpu;
     };
     using Observer = std::function<void(const Frame&, std::span<const View>)>;

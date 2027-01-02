@@ -493,6 +493,15 @@ Leave the default `False` for random access or when memory is tight.
 The [4K measurements](docs/validation.md#one-picture-shot-prefetch) cover
 one CUDA export. Check the actual workload before opting in on CPU.
 
+For CUDA projection with a software decoder, pass `software_decode=True`
+to `open_shot(..., backend="cuda")` or set `ShotOptions::software_decode`.
+FFmpeg decodes both tracks on the host. Sisu360 uploads the selected
+pictures before stitching and projection. An untagged X4 shot runs the
+reference color filters on the host before upload. Direct uploads accept
+planar 8-bit 4:2:0, NV12 and P010. Other software output formats fail
+explicitly. This setting is optional and specific to shots. The default
+CUDA route uses NVDEC.
+
 The in-place render calls return `None` and complete before the next statement. Supply
 a writable, owning, C-contiguous array of shape `(height, width, 3)` with
 native `numpy.uint8` or `numpy.uint16` matching the view. Slices and

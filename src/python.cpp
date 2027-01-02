@@ -148,7 +148,8 @@ class PythonShot {
         });
         const auto& gpu = timing.gpu;
         return py::make_tuple(
-            image, py::dict("decode_s"_a = timing.decode_s, "reduction_s"_a = timing.reduction_s,
+            image, py::dict("decode_s"_a = timing.decode_s, "upload_s"_a = timing.upload_s,
+                            "reduction_s"_a = timing.reduction_s,
                             "seam_gather_s"_a = timing.seam_gather_s,
                             "seam_solve_s"_a = timing.seam_solve_s,
                             "exposure_s"_a = timing.exposure_s, "cuda_views"_a = gpu.views,
@@ -287,17 +288,17 @@ PYBIND11_MODULE(_sisu360,m) {
     m.def("open_shot",
           [](std::filesystem::path path, ShotSpec spec, std::string backend, std::string lens,
              std::filesystem::path proxy, bool preview, int start_frame,
-             std::optional<int> end_frame, bool prefetch) {
+             std::optional<int> end_frame, bool prefetch, bool software_decode) {
               py::gil_scoped_release release;
               ShotOptions options{.backend = std::move(backend), .lens = std::move(lens),
                                   .proxy = std::move(proxy), .preview = preview,
                                   .start_frame = start_frame, .end_frame = end_frame,
-                                  .prefetch = prefetch};
+                                  .prefetch = prefetch, .software_decode = software_decode};
               return std::make_unique<PythonShot>(Shot(path, spec, options));
           },
           "path"_a, "spec"_a, "backend"_a = "cpu", "lens"_a = "auto",
           "proxy"_a = "", py::kw_only(), "preview"_a = false, "start_frame"_a = 0,
-          "end_frame"_a = py::none(), "prefetch"_a = false);
+          "end_frame"_a = py::none(), "prefetch"_a = false, "software_decode"_a = false);
     py::class_<Info>(m,"Info")
 #define FIELD(name) .def_readonly(#name,&Info::name)
         FIELD(layout) FIELD(model) FIELD(color) FIELD(calibration) FIELD(backend) FIELD(fallback)

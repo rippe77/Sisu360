@@ -37,6 +37,28 @@ def digest():
     return value.digest()
 
 
+def test_software_upload_requires_cuda(tmp_path):
+    with pytest.raises(ValueError, match="software_decode requires CUDA"):
+        s.open_shot(tmp_path / "unused", spec(), software_decode=True)
+
+
+@pytest.mark.skipif(os.getenv("SISU360_TEST_CUDA") != "1", reason="optional CUDA")
+def test_software_upload_preserves_two_tracks_and_history(tmp_path, strips):
+    path = moving_chart(tmp_path, strips, "")
+    request = spec(1.5)
+    control = s.open_shot(path, request)
+    shot = s.open_shot(path, request, backend="cuda", software_decode=True)
+    assert shot.info.backend == "cuda"
+    first, timing = shot._render_timed(0)
+    assert timing["upload_s"] > 0
+    np.testing.assert_array_equal(first, control.render(0))
+    repeated, timing = shot._render_timed(0)
+    assert timing["upload_s"] == 0
+    np.testing.assert_array_equal(repeated, first)
+    for i in (1, 2, 0):
+        np.testing.assert_array_equal(shot.render(i), control.render(i))
+
+
 @pytest.mark.parametrize("backend", [
     "cpu", pytest.param("cuda", marks=pytest.mark.skipif(
         os.getenv("SISU360_TEST_CUDA") != "1", reason="optional NVDEC and CUDA")),

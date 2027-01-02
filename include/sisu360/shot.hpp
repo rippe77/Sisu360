@@ -50,6 +50,9 @@ struct ShotOptions {
     // Overlap one adjacent selected decode with drawing. Retains one
     // extra source picture and joins the worker before returning.
     bool prefetch = false;
+    // With backend "cuda", decode on the CPU and upload selected pictures.
+    // The default CUDA shot decodes directly into device memory with NVDEC.
+    bool software_decode = false;
 };
 
 // A video-only shot with its own decoder and the reference seam history.

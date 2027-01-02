@@ -416,18 +416,19 @@ void inspect_legacy(Info& info, const std::filesystem::path& path, const Options
         info.warnings.emplace_back("X3 3K high frame rate. A lens may lag by one frame.");
 }
 
-// A dynamic FFmpeg pool lets each retained reduced picture outlive its source.
-std::shared_ptr<AVBufferRef> make_reduction_pool(AVBufferRef* device, const Info& info) {
+// A dynamic FFmpeg pool lets each retained device picture outlive its source.
+std::shared_ptr<AVBufferRef> make_cuda_pool(AVBufferRef* device, int width, int height,
+                                           AVPixelFormat format) {
     auto pool = std::shared_ptr<AVBufferRef>(av_hwframe_ctx_alloc(device),
                                              [](AVBufferRef* ref) { av_buffer_unref(&ref); });
     if (!pool)
         throw std::bad_alloc();
     auto* config = reinterpret_cast<AVHWFramesContext*>(pool->data);
     config->format = AV_PIX_FMT_CUDA;
-    config->sw_format = AV_PIX_FMT_P010LE;
-    config->width = info.width / info.reframe_divisor;
-    config->height = info.height / info.reframe_divisor;
-    check(av_hwframe_ctx_init(pool.get()), "create reduced X4 frame pool");
+    config->sw_format = format;
+    config->width = width;
+    config->height = height;
+    check(av_hwframe_ctx_init(pool.get()), "create CUDA frame pool");
     return pool;
 }
 } // namespace
@@ -447,7 +448,7 @@ struct Source::Impl {
     std::optional<int64_t> previous_seam_pts;
     std::vector<seam::Spot> spots;
     std::vector<seam::Pair> overlap;
-    std::shared_ptr<AVBufferRef> reduction_pool;
+    std::shared_ptr<AVBufferRef> reduction_pool, upload_pool;
     std::optional<ReferenceNormalization> normalization;
     uint64_t updates = 0;
     bool ended=false;
@@ -525,6 +526,8 @@ struct Source::Impl {
          std::optional<ShotRequest> request = std::nullopt) {
         Info& i=m->info;
         const bool resident = opt.backend == "cuda";
+        const bool software_decode = request && request->options.software_decode;
+        require(!software_decode || resident, "software_decode requires CUDA rendering");
         require(opt.backend=="cpu" || opt.backend=="auto" || opt.backend=="nvdec" || resident,"unknown backend");
         require(opt.lens=="auto" || opt.lens=="bare" || opt.lens=="guard" || opt.lens=="nd","unknown lens profile");
         require(opt.seam == "fixed" || opt.seam == "reframe", "unknown seam mode");
@@ -739,7 +742,7 @@ struct Source::Impl {
             overlap.resize(seam::count);
         }
         AVBufferRef* device=nullptr;
-        if (opt.backend != "cpu" &&
+        if (opt.backend != "cpu" && !software_decode &&
             !std::all_of(tracks, tracks + i.tracks, [](const Track& track) {
                 return track.supports_nvdec();
             })) {
@@ -760,9 +763,19 @@ struct Source::Impl {
         try_initial_nvdec = device && opt.backend == "auto";
         try {
             if (resident && (divisor > 1 || normalization))
-                reduction_pool = make_reduction_pool(device, i);
+                reduction_pool = make_cuda_pool(device, i.width / divisor, i.height / divisor,
+                                                AV_PIX_FMT_P010LE);
+            if (software_decode && !normalization) {
+                auto format = static_cast<AVPixelFormat>(tracks[0].stream->codecpar->format);
+                if (format == AV_PIX_FMT_YUVJ420P)
+                    format = AV_PIX_FMT_YUV420P;
+                require(format == AV_PIX_FMT_YUV420P || format == AV_PIX_FMT_NV12 ||
+                            format == AV_PIX_FMT_P010LE,
+                        "unsupported software upload format");
+                upload_pool = make_cuda_pool(device, i.width, i.height, format);
+            }
             for (int k = 0; k < i.tracks; ++k)
-                tracks[k].start(device, resident);
+                tracks[k].start(software_decode ? nullptr : device, resident);
         } catch (...) {
             av_buffer_unref(&device);
             throw;
@@ -824,7 +837,7 @@ struct Source::Impl {
         // Software decoders already use frame threads while advancing.
         // Overlap their independent keyframe prerolls only on a seek.
         if (m->info.tracks == 2 &&
-            (m->info.backend == "cuda" || (target && m->info.backend == "cpu")))
+            ((m->info.backend == "cuda" && tracks[0].device) || (target && !tracks[0].device)))
             second = std::async(read_track, 1);
         d->pic[0] = read_track(0);
         // Check both tracks even at EOF. The shorter lens may have ended
@@ -874,6 +887,10 @@ struct Source::Impl {
                 picture = read_pair(ticks);
         }
         require(picture && picture->pts == pts, "missing exact source picture for shot exposure");
+        if (upload_pool) {
+            const StageTimer transfer(timing ? &timing->upload_s : nullptr);
+            upload(*picture, upload_pool.get());
+        }
         if (!spots.empty())
             correct(*picture, timing);
         return Frame(std::move(picture));
@@ -890,6 +907,26 @@ struct Source::Impl {
         return std::make_shared<const seam::Result>(seam::compare(overlap, previous, settle_frames));
     }
 
+    void upload(FrameData& data, AVBufferRef* pool) const {
+        const auto* config = reinterpret_cast<const AVHWFramesContext*>(pool->data);
+        for (int k = 0; k < m->info.tracks; ++k) {
+            auto& host = *data.pic[k];
+            // YUVJ420P stores the same planes as YUV420P with full-range codes.
+            if (host.format == AV_PIX_FMT_YUVJ420P) {
+                host.format = AV_PIX_FMT_YUV420P;
+                host.color_range = AVCOL_RANGE_JPEG;
+            }
+            require(host.width == config->width && host.height == config->height &&
+                        host.format == config->sw_format,
+                    "software upload dimensions or format changed");
+            auto device = picture();
+            check(av_hwframe_get_buffer(pool, device.get(), 0), "allocate CUDA picture");
+            check(av_hwframe_transfer_data(device.get(), &host, 0), "upload software picture");
+            check(av_frame_copy_props(device.get(), &host), "copy uploaded picture properties");
+            data.pic[k] = std::move(device);
+        }
+    }
+
     void normalize(FrameData& data) {
         const bool resident = data.pic[0]->format == AV_PIX_FMT_CUDA;
         const auto count = m->info.tracks;
@@ -903,15 +940,8 @@ struct Source::Impl {
             }
         }
         normalization->convert(data);
-        if (resident) {
-            for (int k = 0; k < count; ++k) {
-                auto device = picture();
-                check(av_hwframe_get_buffer(reduction_pool.get(), device.get(), 0), "allocate X4 color output");
-                check(av_hwframe_transfer_data(device.get(), data.pic[k].get(), 0), "upload normalized X4 picture");
-                check(av_frame_copy_props(device.get(), data.pic[k].get()), "copy normalized X4 properties");
-                data.pic[k] = std::move(device);
-            }
-        }
+        if (reduction_pool)
+            upload(data, reduction_pool.get());
     }
 
     void correct(FrameData& data, StageTimes* timing = nullptr) {
