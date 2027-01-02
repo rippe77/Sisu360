@@ -14,7 +14,7 @@ Use CMake 3.24+, Ninja, an ISO C++20 compiler and shared FFmpeg 9.1 development 
 
 ### Dependencies
 
-- The core calls `libavformat` for streams, packets and seeking, `libavcodec` for CPU or NVDEC decoding and `libavutil` for timestamps, frame storage and hardware contexts. It has no FFmpeg command-line process in the playback loop. Sisu360 handles camera geometry, stabilization, seams and projection. Test fixtures, independent probes and export examples use the `ffmpeg` and `ffprobe` programs separately.
+- The core uses `libavformat` for streams, packets and seeking, `libavcodec` for CPU or NVDEC decoding, `libavutil` for frames and hardware contexts, and `libavfilter` for reference color normalization. Sisu360 handles camera geometry, stabilization, seams and projection. Test fixtures, independent probes and export examples use the `ffmpeg` and `ffprobe` programs separately.
 - For OpenCV integration use 5.1 or later in the 5.x series. The C++ consumer uses `core` and `imgproc`. The optional Python extra installs `opencv-python-headless>=5.1,<6` for the same version range as SisuCutAI. The base wheel requires NumPy and the FFmpeg runtime.
 - Local setup and manual CI pin [FFmpeg 9.1 shared builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-12-31-12-43) at `n9.1-70-g8012bd6348` and [OpenCV 5.1.0](https://github.com/opencv/opencv/releases/tag/5.1.0). The Windows SDK is the LGPL build with libopenh264. The Linux development SDK is the GPL build with libx264 for synthetic tests. Keep these third-party downloads under the ignored build directory. Review distribution terms separately before packaging any binaries.
 - The scripts verify archive digests and leave system installations unchanged. For a manually supplied SDK, set `FFMPEG_ROOT` to a prefix containing matching `include`, `lib` and `bin` directories and put its programs and shared libraries on the executable and library search paths. For the strict example set `OpenCV_DIR` to the directory containing `OpenCVConfig.cmake` and make the matching runtime available. Use the same environment when running the application.
@@ -273,9 +273,12 @@ with sisu360.open(path, reframe_divisor=divisor, **options) as source:
 For these views a 3840-pixel lens is filtered to 1920 pixels before seam
 matching. Output stays 640 × 360. The default divisor is 1. Supported
 divisors are powers of two through 128 with each halving leaving a multiple
-of 16. Reduction requires a tagged BT.709 matrix and a known TV or PC
-range. The decoder still reads the full picture. Sisu360 reduces it once
-per synchronized pair on the CPU or directly in device memory on CUDA.
+of 16. Tagged BT.709 material with a known TV or PC range uses the CPU or
+device area filter once per synchronized picture. On verified X4 input
+with missing or different matrix and range tags, the reference path uses
+the fork's FFmpeg color conversion and area reduction on the host. A CUDA
+source downloads the decoded picture and uploads its normalized result before
+rendering. Check the source warnings and `downloads` counter when timing it.
 `Info.width` and `Info.height` retain the selected stream dimensions.
 Include `Info.reframe_divisor` in cache keys and rebuild C++ consumers.
 MAX always uses the original size.
@@ -285,9 +288,9 @@ frame keeps its correction across views, seeks and close. A fresh seek may
 replay every picture since the start. The source retains up to 128 correction
 snapshots, with no decoded images in that cache. `Source.seam_updates()`
 in C++ or `source.seam_updates` in Python counts measurements including replay.
-The current CUDA implementation uploads 272,640 bytes of coordinates and
-downloads 408,960 bytes of overlap samples per measurement. It performs no
-additional full-frame download. Correction values travel as kernel arguments.
+The CUDA overlap measurement uploads 272,640 bytes of coordinates and
+downloads 408,960 bytes of samples per measurement. Correction values
+travel as kernel arguments.
 Each X4 view using reference cells also uploads 3,840 bytes for lens
 calibration, readout matrices and angular displacements. The GPU profile
 reports this upload separately. The cell corners use double precision until

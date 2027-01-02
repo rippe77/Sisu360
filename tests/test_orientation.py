@@ -1,5 +1,6 @@
 """Synthetic sensor records and opt-in X4 integration through the installed wheel."""
 
+import hashlib
 import os
 import shutil
 import struct
@@ -10,6 +11,7 @@ import pytest
 import sisu360 as s
 
 from fixtures_camera import append_camera, fields, metadata, varint
+from fixtures_h264 import software_encoder
 from sphere import sphere
 from test_time import encode
 
@@ -277,6 +279,36 @@ def test_experimental_24_proxy(tmp_path, video24):
         else:
             with pytest.raises(ValueError, match="proxy timeline mismatch"):
                 s.open(path, proxy=proxy, lens="bare", motion=True)
+
+
+@pytest.mark.parametrize("divisor", [1, 2])
+@pytest.mark.parametrize("backend", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
+    os.getenv("SISU360_TEST_CUDA") != "1", reason="optional NVDEC and CUDA"))])
+def test_untagged_x4_reference_decoder(tmp_path, video24, divisor, backend):
+    original = tmp_path / "x4.mp4"
+    original.write_bytes(video24 + trailer("ok", fps24=True))
+    proxy = encode(original, "proxy.mp4", "-f", "lavfi", "-i", "testsrc2=s=1664x832:r=24",
+                   "-frames:v", 3, "-c:v", software_encoder(), "-g", 1, "-pix_fmt", "yuv420p",
+                   "-video_track_timescale", 24000)
+    append_camera(proxy, {24: 1_100_000, 80: None}, side=3840)
+    filters = ["scale=832:416:flags=area"] if divisor == 2 else []
+    filters += ["scale=out_range=tv:out_color_matrix=bt709", "format=p010le"]
+    raw = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-i", proxy, "-filter_threads", "1", "-vf", ",".join(filters),
+        "-f", "rawvideo", "-threads", "1", "pipe:1",
+    ])
+    size = 1664 * 832 * 3 // (divisor * divisor)
+    assert len(raw) == 3 * size
+    with s.open(original, proxy=proxy, backend=backend, lens="bare", motion=True,
+                orientation="reframe", seam="reframe", seam_history="selected",
+                reframe_divisor=divisor) as source:
+        assert source.info.matrix == "unknown" and source.info.range == "unknown"
+        for index in (2, 0, 1):
+            frame = source.seek_pts(index * 1000)
+            assert frame.pts == index * 1000
+            expected = hashlib.sha256(raw[index * size:(index + 1) * size]).digest()
+            assert frame._matches_source(expected)
+        assert source.downloads == (3 if backend == "cuda" else 0)
 
 
 def test_local_motion():

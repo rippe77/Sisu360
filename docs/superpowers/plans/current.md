@@ -28,8 +28,9 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      for a 30000/1001 fps X4 LRV with request-order still settling and
      reference sheet dimensions. Compare Windows and WSL2. Measure the
      12-instant, 48-view workflow against the pinned fork.
-   - [ ] Qualify 24 fps with a confirmed proxy pair and exercise the
-     opt-in consumer adapter on the verified configurations.
+   - [x] Qualify [untagged 24 fps analysis](../../validation.md#untagged-x4-24-fps-color-normalization)
+     with an approved X4 original and proxy on Windows and WSL2.
+   - [ ] Exercise the opt-in consumer adapter on the verified configurations.
 2. [x] **Build and verify optional CUDA OpenCV.** Build OpenCV 5.1 with
    Python bindings and the CUDA modules on Windows and Linux in isolated
    development environments. Verify four views from one decoded X4 instant

@@ -78,6 +78,20 @@ changing the eight-picture bound, compare more request intervals and
 keyframe periods. Preserve the selected seam observations, request order
 and exact decoded input and still pixels.
 
+### Color interpretation for untagged X4 footage
+
+Insta360 specifies BT.709 for X4 video. One approved original and proxy
+pair omit the coded matrix and range tags. The [reference decode](validation.md#untagged-x4-24-fps-color-normalization)
+applies the fork's FFmpeg conversion to those values. Compare direct
+BT.709 interpretation against an Insta360 Studio export of the same view
+and an independently photographed color chart. Record the camera mode,
+range, software version and decoded transfer characteristics for each
+sample. [Insta360 X Series color specifications](https://onlinemanual.insta360.com/x6/en-us/specs/color-chroma)
+
+The host color path also adds downloads and uploads to CUDA rendering.
+Measure those transfers independently before considering a device
+implementation. Keep the FFmpeg path as the pixel-accurate control.
+
 ## GPU-resident YUV output for video
 
 **Recorded 2027-01-01. Candidate.** The current renderer exposes packed

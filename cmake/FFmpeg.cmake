@@ -2,7 +2,7 @@ if(NOT TARGET Sisu360FFmpeg)
   add_library(Sisu360FFmpeg INTERFACE IMPORTED)
   find_path(SISU360_AV_INCLUDE libavformat/avformat.h HINTS ENV FFMPEG_ROOT PATH_SUFFIXES include REQUIRED)
   target_include_directories(Sisu360FFmpeg INTERFACE "${SISU360_AV_INCLUDE}")
-  foreach(lib avformat avcodec avutil)
+  foreach(lib avformat avcodec avutil avfilter)
     find_library(SISU360_${lib} NAMES ${lib} HINTS ENV FFMPEG_ROOT PATH_SUFFIXES lib REQUIRED)
     target_link_libraries(Sisu360FFmpeg INTERFACE "${SISU360_${lib}}")
   endforeach()
@@ -18,11 +18,14 @@ if(NOT TARGET Sisu360FFmpeg)
     #include <libavformat/avformat.h>
     #include <libavcodec/avcodec.h>
     #include <libavutil/avutil.h>
+    #include <libavfilter/avfilter.h>
+    #include <libavfilter/version.h>
     }
     static_assert(LIBAVFORMAT_VERSION_INT >= AV_VERSION_INT(63, 16, 100), "avformat");
     static_assert(LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(63, 24, 100), "avcodec");
     static_assert(LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(61, 19, 100), "avutil");
-    int main() { return !(avformat_version() && avcodec_version() && avutil_version()); }
+    static_assert(LIBAVFILTER_VERSION_INT >= AV_VERSION_INT(12, 8, 100), "avfilter");
+    int main() { return !(avformat_version() && avcodec_version() && avutil_version() && avfilter_version()); }
   ]=] SISU360_HAVE_FFMPEG_9_1)
   cmake_pop_check_state()
   if(NOT SISU360_HAVE_FFMPEG_9_1)

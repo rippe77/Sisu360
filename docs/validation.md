@@ -2250,6 +2250,34 @@ The dense request's median time spent seeking and drawing fell from
 0.353 s to 0.242 s. The sparse request still uses regular seeks. Reset
 and backward access retain their existing behavior.
 
+### Untagged X4 24 fps color normalization
+
+On an approved bare X4 pair with no codec color tags, the reference's
+FFmpeg filters changed 1.7 million YUV component codes on a native-size
+proxy picture. The largest observed change was 83 ten-bit code values.
+Pixel revision 14 uses the reference area reduction and limited-range
+BT.709 conversion through libavfilter before estimating the seam. The
+CUDA backend downloads these inputs for filtering, unpacks semiplanar
+NVDEC input to match the software filter's planar layout, and uploads
+the normalized output for CUDA projection. The tagged BT.709 GPU path
+uses the native device filter.
+
+All 16 Windows rows of the 24 fps original and proxy shot matrix matched
+at both output depths on CPU and CUDA. These checks cover World and
+Camera Heading in rectilinear and stereographic projections. The Windows
+12-instant analysis check matched all four directions at both depths for
+the proxy. A native original still also matched. WSL2 CUDA matched the
+same Windows original and proxy results across 98 rasters at the two
+depths. Synthetic checks independently verify the normalized decoded
+picture bytes, reverse seeks, and the CUDA download count.
+
+Run the [analysis benchmark](../examples/bench_capture.py) with `--proxy`,
+`--host-load --repeat 5` and `--frames 3 5 7 9 11 13 15 17 19 21 23 25`.
+For 48 delivered 384 × 216 views from this proxy, the Windows medians
+were 4.443 s for the pinned fork and 0.532 s for Sisu360 CUDA, including
+the host color conversion. The median paired speedup was 8.19×, with a
+5.79–9.66× range and about 24–45% total CPU utilisation.
+
 ### Moving preview delivered to OpenCV
 
 Run [the live preview check](../examples/bench_live_preview.py) on an

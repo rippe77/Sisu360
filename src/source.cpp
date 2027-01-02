@@ -5,6 +5,7 @@
 #include "exposure.hpp"
 #include "output.hpp"
 #include "reference_camera.hpp"
+#include "reference_normalization.hpp"
 #include "reference_plan.hpp"
 #ifdef SISU360_CUDA
 #include "sisu360/cuda.hpp"
@@ -442,6 +443,7 @@ struct Source::Impl {
     std::vector<seam::Spot> spots;
     std::vector<seam::Pair> overlap;
     std::shared_ptr<AVBufferRef> reduction_pool;
+    std::optional<ReferenceNormalization> normalization;
     uint64_t updates = 0;
     bool ended=false;
     std::optional<reference::ShotPlan> shot;
@@ -719,11 +721,13 @@ struct Source::Impl {
             prepare_shot(request->spec, request->options);
             divisor = i.reframe_divisor;
         }
-        // The fork chooses its FFmpeg conversion graph from probed stream
-        // tags. Do not silently substitute BT.709 for another matrix.
-        if (divisor > 1)
-            require(i.matrix == "bt709" && (i.range == "tv" || i.range == "pc"),
-                    "X4 reduction requires BT.709 matrix and range metadata");
+        const bool fast_color = i.matrix == "bt709" && (i.range == "tv" || i.range == "pc");
+        if (x4_motion_profile && i.seam == "reframe" && !fast_color) {
+            normalization.emplace();
+            i.warnings.emplace_back("X4 reference color normalization uses FFmpeg host filters.");
+        } else if (divisor > 1) {
+            require(fast_color, "X4 reduction requires BT.709 matrix and range metadata");
+        }
         if (i.seam == "reframe") {
             spots = seam_spots(*m);
             overlap.resize(seam::count);
@@ -748,7 +752,7 @@ struct Source::Impl {
         }
         i.backend=resident?"cuda":(device?"nvdec":"cpu");
         try {
-            if (resident && divisor > 1)
+            if (resident && (divisor > 1 || normalization))
                 reduction_pool = make_reduction_pool(device, i);
             for (int k = 0; k < i.tracks; ++k)
                 tracks[k].start(device, resident);
@@ -852,12 +856,39 @@ struct Source::Impl {
         return std::make_shared<const seam::Result>(seam::compare(overlap, previous, settle_frames));
     }
 
+    void normalize(FrameData& data) {
+        const bool resident = data.pic[0]->format == AV_PIX_FMT_CUDA;
+        const auto count = m->info.tracks;
+        if (resident) {
+            for (int k = 0; k < count; ++k) {
+                auto host = picture();
+                check(av_hwframe_transfer_data(host.get(), data.pic[k].get(), 0), "download X4 color input");
+                ++tracks[count == 2 ? k ^ m->front : 0].downloads;
+                check(av_frame_copy_props(host.get(), data.pic[k].get()), "copy X4 color properties");
+                data.pic[k] = std::move(host);
+            }
+        }
+        normalization->convert(data);
+        if (resident) {
+            for (int k = 0; k < count; ++k) {
+                auto device = picture();
+                check(av_hwframe_get_buffer(reduction_pool.get(), device.get(), 0), "allocate X4 color output");
+                check(av_hwframe_transfer_data(device.get(), data.pic[k].get(), 0), "upload normalized X4 picture");
+                check(av_frame_copy_props(device.get(), data.pic[k].get()), "copy normalized X4 properties");
+                data.pic[k] = std::move(device);
+            }
+        }
+    }
+
     void correct(FrameData& data, StageTimes* timing = nullptr) {
         // Leave unobserved decoder lookahead untouched. A checkpoint holds
         // only the seam state, so its picture also needs reducing on a seek.
-        if (m->info.reframe_divisor > 1) {
+        if (normalization || m->info.reframe_divisor > 1) {
             const StageTimer reduction(timing ? &timing->reduction_s : nullptr);
-            reduce_x4(data, reduction_pool.get());
+            if (normalization)
+                normalize(data);
+            else
+                reduce_x4(data, reduction_pool.get());
         }
         if (m->info.seam_history == "selected") {
             previous_seam = data.corrections = solve_corrections(data, previous_seam.get(), 1., timing);
