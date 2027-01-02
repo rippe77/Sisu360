@@ -216,9 +216,17 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      [half-frame start experiment](../../improvement-candidates.md#source-selection-at-a-full-shutter)
      reproduced the reference's mix of single and paired source frames
      without a backward step in the three 360° shutter controls.
-   - [ ] Extend the synthetic controls to X4 seam spot placement and
-     projection cell boundaries. Check the CI toolchain matrix on a
-     manual dispatch before changing contraction or math functions.
+   - [x] Check [synthetic seam placement and projection cells](../../../tests/reference/reframe360-9695556.md#regenerate-the-synthetic-golden-vectors).
+     Compare the sampled addresses in 120 strips covering 34,080 lens
+     pairs and all 38 RGB48 rows of two partial-cell images. CPU and
+     CUDA use the same expected checksums. The optional GPU tests
+     exercise fresh and preinitialized contexts on Windows and WSL2.
+   - [x] Reproduce the [clang-cl AVX2 contraction failures](../../validation.md#synthetic-projection-and-shutter-rounding)
+     in both projection and source selection. Apply the Clang rounding
+     rule to the same four files for the MSVC-style compiler driver.
+     Verify the portable and AVX2 controls and the NVCC reference flag.
+   - [ ] Add MAX cell boundary controls alongside the existing face and
+     coordinate tests. Repeat the local matrix in the manual CI workflow.
 2. [x] **Reuse decoder progress.** Preserve the repeated-picture hold and
    adjacent-frame read already used by Shot. Reuse an exact held pair for
    repeated `seek_pts` requests and advance across bounded forward skips

@@ -1,5 +1,5 @@
 #include <sisu360/cuda.hpp>
-#include "exposure_fixture.hpp"
+#include "grid_fixture.hpp"
 #include <cuda_runtime_api.h>
 #include <algorithm>
 #include <cmath>
@@ -149,6 +149,29 @@ void trace(const std::filesystem::path& path, std::string_view mode) {
           "unexpected decode or full-frame download count");
 }
 
+void check_device_grid(const Frame& first) {
+    // Upload the exact synthetic texture in the decoder's CUDA context.
+    // Encoding it for NVDEC would change its luma and chroma codes.
+    const auto& input = FrameAccess::get(first).pic[0];
+    const auto* frames = reinterpret_cast<const AVHWFramesContext*>(input->hw_frames_ctx->data);
+    auto pool = std::shared_ptr<AVBufferRef>(av_hwframe_ctx_alloc(frames->device_ref),
+                                             [](AVBufferRef* ref) { av_buffer_unref(&ref); });
+    if (!pool)
+        throw std::bad_alloc();
+    auto texture = test::grid_texture();
+    auto* config = reinterpret_cast<AVHWFramesContext*>(pool->data);
+    config->format = AV_PIX_FMT_CUDA;
+    config->sw_format = AV_PIX_FMT_NV12;
+    config->width = texture->width;
+    config->height = texture->height;
+    sisu360::check(av_hwframe_ctx_init(pool.get()), "create grid texture pool");
+    auto device = picture();
+    sisu360::check(av_hwframe_get_buffer(pool.get(), device.get(), 0), "allocate grid texture");
+    sisu360::check(av_hwframe_transfer_data(device.get(), texture.get(), 0), "upload grid texture");
+    sisu360::check(av_frame_copy_props(device.get(), texture.get()), "copy grid texture properties");
+    test::check_fork_grid(test::dual_picture(test::dual_metadata(128), device));
+}
+
 void shutter_target(const Frame& first, const Frame& second, const Frame& host,
                     const Frame& other) {
     const auto source = test::dual_metadata(256);
@@ -239,6 +262,7 @@ void run(const std::filesystem::path& path) {
           "NVDEC reference did not download each decoded frame");
     source.close();
     reference.close();
+    check_device_grid(first);
     shutter_target(first, second, host, other);
     check(first.render(sample).pixels == before.pixels, "retained frame changed after close");
     compare(sample, other.render(sample), second.render(sample));

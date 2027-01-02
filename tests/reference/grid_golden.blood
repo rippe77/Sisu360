@@ -1,0 +1,76 @@
+// The same synthetic 128-pixel lens pair as exposure_fixture.hpp.
+namespace reframe360
+
+priv fn golden_checksum(previous: u64, value: u64) -> u64 {
+    (previous * 65537 + value) % 4294967291
+}
+
+priv fn golden_labels(mut bytes: [u8]) {
+    for i in 0..32768 {
+        std.bytes.store_u16_le_slice(mut bytes, 2 * i, i.to_u16())
+    }
+}
+
+priv fn golden_texture(mut bytes: [u8]) {
+    for y in 0..128 {
+        for x in 0..256 {
+            let code = 40 + (13 * x + 17 * y + x * y % 41) % 176
+            std.bytes.store_u16_le_slice(mut bytes, 2 * (256 * y + x), (256 * code).to_u16())
+        }
+    }
+    for i in 0..16384 {
+        let code = if i % 2 == 0 { 109u64 } else { 145u64 }
+        std.bytes.store_u16_le_slice(mut bytes, 65536 + 2 * i, (256 * code).to_u16())
+    }
+}
+
+test "sisu360 golden seam placement and projection cells" {
+    provide { std.sys.SystemStdio, std.tasks.PoolTasks } {
+        let front = FisheyeLens {
+            mirror: 1.0, focal_x: 48.0, focal_y: 48.0, centre_x: 64.0, centre_y: 64.0
+            distortion: [0.0; 13], lens_from_camera: NO_ROTATION.matrix(), cover_scale: 1.0
+        }
+        let rear = FisheyeLens { lens_from_camera: Quat.about_y(PI).matrix(), ..front }
+        let lenses = [front, rear]
+        let side: u64 = 128
+        let size = lens_pictures_bytes(side)
+        let bytes = std.bytes.Bytes.zeroed(size)
+        // Unique labels let the fork's actual nearest sampler tell us which
+        // luma address it chose in each half of a side-by-side picture.
+        golden_labels(mut bytes.slice_mut(0, size))
+        let seam = Seam.between(lenses)
+        let labels = LensPictures { bytes: bytes.view_of(), lens_px: side }
+        for step in 0..STEPS {
+            let sum: u64 = 0
+            for offset in 0..COLUMNS * ROWS {
+                let spot = seam.spots[step * COLUMNS * ROWS + offset]
+                for k in 0..2 {
+                    let label = labels.nearest(k, spot[2 * k], spot[2 * k + 1]).lane(0)
+                    sum = golden_checksum(sum, label.to_u64())
+                }
+            }
+            std.sys.Stdio.eprintln("SISU_SPOTS,$step,$sum")
+        }
+        // Exactly representable limited-range 8-bit codes in P010 storage.
+        golden_texture(mut bytes.slice_mut(0, size))
+        let pictures = LensPictures { bytes: bytes.view_of(), lens_px: side }
+        let pose = FramePose { camera_from_world: [[NO_ROTATION.matrix(); 17]; 2] }
+        let grade: Option<Grade> = .None
+        let stitcher = Stitcher.new(lenses)
+        for yaw in [-90.0f64, 90.0] {
+            let view = View.through_camera(Aim { yaw, pitch: 3.0, roll: 5.0, fov: 50.0 }, 37, 19)
+            let light = Light.dark(37, 19)
+            let rgb = blank_picture(37, 19)
+            stitcher.expose(pictures, [view], pose, grade, 1, mut light)
+            light.develop(mut rgb.slice_mut(0, rgb.len()))
+            let pixels = rgb.view_of()
+            for row in 0..19 {
+                let sum: u64 = 0
+                for i in 0..111 {
+                    sum = golden_checksum(sum, pixels.load_u16_le(2 * (111 * row + i)).to_u64())
+                }
+                std.sys.Stdio.eprintln("SISU_GRID,$yaw,$row,$sum")
+            }
+        }
+    }
+}

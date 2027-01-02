@@ -52,6 +52,16 @@ def lens_size(fields: list[str]) -> str:
     return f"    {{{side}, {width}, {literal(fov)}, {size}}},"
 
 
+def spots(fields: list[str]) -> str:
+    step, checksum = fields
+    return f"    {{{step}, {checksum}u}},"
+
+
+def grid(fields: list[str]) -> str:
+    yaw, row, checksum = fields
+    return f"    {{{literal(yaw)}, {row}, {checksum}u}},"
+
+
 def write_vectors(
     log: str, prefix: str, name: str, count: int, format_row: Callable[[list[str]], str]
 ) -> None:
@@ -75,3 +85,5 @@ if __name__ == "__main__":
     write_vectors(log, "SISU_MAX", "max_projection", 96, max_projection)
     write_vectors(log, "SISU_SHOT", "shot", 40, shot)
     write_vectors(log, "SISU_SIZE", "lens_size", 36, lens_size)
+    write_vectors(log, "SISU_SPOTS", "spot", 120, spots)
+    write_vectors(log, "SISU_GRID", "grid", 38, grid)

@@ -442,6 +442,39 @@ Repeat the [post-correction test](#post-correction-video-comparison) on Windows 
 
 Median paired ratio 2.40 and median saving 5.959 seconds. The absolute Sisu360 times improved over the earlier median but reference times were lower too. With verification and startup, throughput was 26.37–28.53 fps. Peak parent RSS stayed below 579 MiB and the frame counts were unchanged, with zero full-input downloads. A separate decoded comparison produced MAE 1.7964, worst frame p95 6, maximum 29 and PSNR 39.92 dB. Audio, stabilized delivery, UI preview and complete consumer export remain outside this result.
 
+## Synthetic projection and shutter rounding
+
+The [fork generators](../tests/reference/reframe360-9695556.md#regenerate-the-synthetic-golden-vectors)
+ran in a disposable archive of `9695556` with Blood 0.0.24. All five
+generators passed. Regeneration preserved the original orientation,
+seam and MAX vectors. The new controls cover 544 shutter samples, 36
+lens sizes, 34,080 pairs of nearest seam samples and 38 RGB48 scanlines
+crossing the two seams. These use synthetic geometry and colors.
+
+The portable Windows clang-cl 22.1.8 Release build passed. A separate
+build on an AVX2-capable host with `/arch:AVX2` failed two of nine tests.
+The first failed projection checksum was at yaw −90°, row 2. A shutter
+test also selected a different source frame. Rebuilding just the four
+reference translation units with `/clang:-ffp-contract=off` fixed both
+failures in that same build. MSVC 19.44 passed all nine tests at its
+default floating-point settings with AVX2 enabled. The project keeps its
+portable architecture baseline.
+
+To repeat the compiler check, use a fresh Ninja build in a Windows
+developer shell on hardware with AVX2 and the usual FFmpeg SDK.
+
+```powershell
+cmake -S . -B build/clang-avx2 -G Ninja -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_FLAGS_INIT=/arch:AVX2"
+cmake --build build/clang-avx2
+ctest --test-dir build/clang-avx2 --output-on-failure
+```
+
+The GCC and Linux Clang rules already use `-ffp-contract=off` on these
+files. Both Windows and WSL2 Linux NVCC builds kept `--fmad=false` on
+the reference cells. Each passed all twelve CTests, including the
+same synthetic grid checks on CPU and CUDA. The extra upload occurs
+only in GPU tests, outside the transfer profiling commands.
+
 ## Initial NVDEC format rejection
 
 The [optional GPU tests](../tests/test_decode_gpu.py) use FFmpeg 9.1

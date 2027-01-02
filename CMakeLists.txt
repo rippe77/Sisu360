@@ -20,11 +20,16 @@ target_include_directories(sisu360 PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR
 set_target_properties(sisu360 PROPERTIES POSITION_INDEPENDENT_CODE ON)
 find_package(Threads REQUIRED)
 target_link_libraries(sisu360 PRIVATE Sisu360FFmpeg Threads::Threads)
-# Compensated arithmetic in the reference camera needs separate rounding.
-if(NOT MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
+# Fusing multiply-adds changes both shutter source selection and pixel codes.
+if(CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
+  set(reference_rounding "-ffp-contract=off")
+  if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    set(reference_rounding "/clang:-ffp-contract=off")
+  endif()
   set_source_files_properties(src/render.cpp src/reference_orientation.cpp src/reference_curve.cpp
     src/reference_plan.cpp PROPERTIES
-    COMPILE_OPTIONS "-ffp-contract=off")
+    COMPILE_OPTIONS "${reference_rounding}")
+  unset(reference_rounding)
 endif()
 if(SISU360_CUDA)
   enable_language(CUDA)

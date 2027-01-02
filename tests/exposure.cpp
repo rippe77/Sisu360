@@ -1,4 +1,4 @@
-#include "exposure_fixture.hpp"
+#include "grid_fixture.hpp"
 #include "grid.cuh"
 #include <algorithm>
 #include <cstring>
@@ -54,6 +54,29 @@ void check_planar_levels() {
     }
 }
 
+void check_fork_spots() {
+    const auto source = test::dual_metadata(128);
+    const auto spots = seam_spots(*source);
+    struct Strip {
+        int step;
+        std::uint64_t sum;
+    };
+    constexpr Strip strips[] = {
+#include "reference/spot_vectors.inc"
+    };
+    constexpr int stride = seam::columns * seam::rows;
+    for (const auto& strip : strips) {
+        std::uint64_t sum = 0;
+        for (int i = 0; i < stride; ++i) {
+            const auto& spot = spots.at(strip.step * stride + i);
+            for (int k = 0; k < 2; ++k)
+                sum = test::grid_checksum(sum, 256 * spot.y[k] + spot.x[k]);
+        }
+        if (sum != strip.sum)
+            throw std::runtime_error("fork seam placement at step " + std::to_string(strip.step));
+    }
+}
+
 void exercise(int bits) {
     const auto source = test::dual_metadata(128);
     const auto a = test::dual_picture(source, plane(65));
@@ -103,6 +126,8 @@ int main() try {
                 "grid step selected the wrong column");
     }
     check_planar_levels();
+    check_fork_spots();
+    test::check_fork_grid(test::dual_picture(test::dual_metadata(128), test::grid_texture()));
     exercise(8);
     exercise(16);
     std::cout << "synthetic exposure passed\n";
