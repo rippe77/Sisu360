@@ -76,6 +76,41 @@ def test_missing_gpu_and_cleanup_on_failure(host, monkeypatch):
     assert events == ["init", "done"]
 
 
+def test_video_counters_exclude_boundaries_and_keep_observed_zero(host):
+    def point(t, decoder=None, encoder=None):
+        return host.Sample(t, 0, t, t, 1000, 0, 0, 50, decoder, encoder)
+
+    before, after = point(0, (99, 1)), point(4, encoder=(99, 1))
+    short = host.summarize([before, after])
+    assert short["gpu0_decoder"] is short["gpu0_encoder"] is None
+    results = host.summarize([before, point(1, (0, 100)), point(2, (20, 200), (0, 300)),
+                              point(3), after])
+    assert results["gpu0_decoder"] == dict(samples=2, mean_pct=10, peak_pct=20,
+                                           period_us_min=100, period_us_max=200)
+    assert results["gpu0_encoder"] == dict(samples=1, mean_pct=0, peak_pct=0,
+                                           period_us_min=300, period_us_max=300)
+
+
+def test_gpu_counters_can_be_missing_independently(host, monkeypatch):
+    class Missing(Exception):
+        pass
+
+    def missing(device):
+        raise Missing()
+
+    api = SimpleNamespace(nvmlInit=lambda: None, nvmlShutdown=lambda: None, NVMLError=Missing,
+                          nvmlDeviceGetHandleByIndex=lambda index: index,
+                          nvmlDeviceGetUtilizationRates=missing,
+                          nvmlDeviceGetEncoderUtilization=lambda _: [55, 500000])
+    monkeypatch.setitem(sys.modules, "pynvml", api)
+    with host.gpu_reader() as read:
+        assert read() == (None, None, (55, 500000))
+        api.nvmlDeviceGetDecoderUtilization = missing
+        api.nvmlDeviceGetEncoderUtilization = lambda _: [101, 500000]
+        api.nvmlDeviceGetUtilizationRates = lambda _: SimpleNamespace(gpu=9)
+        assert read() == (9, None, None)
+
+
 def test_load_is_optional(command):
     assert "host_load" not in stats(command, "--frames", "2")
     pytest.importorskip("psutil")

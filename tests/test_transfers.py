@@ -5,7 +5,8 @@ import sys
 
 import pytest
 
-from check_transfers import check_export_trace, check_trace, main, peak_device_bytes
+from check_transfers import (check_export_trace, check_trace, covered_ns, export_timing, main,
+                             peak_device_bytes)
 
 
 @pytest.mark.parametrize("mode,projection,sizes", [
@@ -115,3 +116,42 @@ def test_moving_x4_export_rejects_unexpected_transfers(route, uploads):
         db.executemany(insert, [(3, 4096)] * 33)
         with pytest.raises(ValueError, match="aggregate"):
             check_export_trace(db, route, 2, uploads)
+
+
+def test_time_union_counts_overlaps_once():
+    assert covered_ns([]) == 0
+    assert covered_ns([(8, 10), (3, 5), (1, 4), (5, 5), (2, 4), (9, 12)]) == 8
+    with pytest.raises(ValueError, match="interval"):
+        covered_ns([(1, 0)])
+
+
+def test_api_overlap_and_ambiguous_copy_correlation():
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript("""
+            CREATE TABLE StringIds(id, value);
+            INSERT INTO StringIds VALUES(1, 'sample_exposure'), (2, 'project_corners'),
+                (3, 'gather_overlap'), (4, 'cuvidMapVideoFrame64'), (5, 'nvEncEncodePicture'),
+                (6, 'nvEncLockBitstream'), (7, 'cudaMemcpyAsync_v3020');
+            CREATE TABLE CUPTI_ACTIVITY_KIND_KERNEL(shortName, start, end);
+            INSERT INTO CUPTI_ACTIVITY_KIND_KERNEL VALUES
+                (2, 1000000, 3000000), (1, 3000000, 7000000), (3, 0, 400000);
+            CREATE TABLE NVVIDEO_DECODER_API(nameId, start, end);
+            INSERT INTO NVVIDEO_DECODER_API VALUES (4, 0, 2000000), (4, 4000000, 6200000);
+            CREATE TABLE NVVIDEO_ENCODER_API(nameId, start, end);
+            INSERT INTO NVVIDEO_ENCODER_API VALUES (5, 9000000, 10000000), (6, 10000000, 11000000);
+            CREATE TABLE ENUM_CUDA_MEMCPY_OPER(id, name);
+            INSERT INTO ENUM_CUDA_MEMCPY_OPER VALUES(2, 'CUDA_MEMCPY_KIND_DTOH');
+            CREATE TABLE CUPTI_ACTIVITY_KIND_MEMCPY(copyKind, bytes, correlationId);
+            INSERT INTO CUPTI_ACTIVITY_KIND_MEMCPY VALUES (2, 4, 4), (2, 408960, 8);
+            CREATE TABLE CUPTI_ACTIVITY_KIND_RUNTIME(correlationId, start, end, nameId);
+            INSERT INTO CUPTI_ACTIVITY_KIND_RUNTIME VALUES
+                (4, 2000000, 8000000, 7), (8, 0, 500000, 7);
+        """)
+        report = export_timing(db, 1)
+        assert report["status_api"] == {"count": 1, "ms": 6}
+        assert report["gather_api"]["ms"] == .5
+        assert report["status_api_during_kernels_ms"] == 5
+        assert report["decoder_map_during_kernels_ms"] == 3.2
+        db.execute("INSERT INTO CUPTI_ACTIVITY_KIND_RUNTIME VALUES (4, 1, 2, 7)")
+        with pytest.raises(ValueError, match="ambiguous"):
+            export_timing(db, 1)

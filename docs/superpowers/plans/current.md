@@ -317,6 +317,9 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
    - [x] [Reuse the CUDA seam grid](../../validation.md#reusing-cuda-seam-storage) and sample area per reader.
      Measure allocations, transfer counts, waits, exact checksums and
      throughput against the direct, prefetch and host controls.
+   - [x] [Separate API wait from actual copy time](../../validation.md#host-waits-and-video-api-timing)
+     using correlated device and runtime intervals. Add separate optional
+     aggregate video decoder and encoder utilization to `--host-load`.
    - [ ] Test [exposure storage reuse](../../improvement-candidates.md#cuda-storage-across-a-moving-shot)
      separately. Check the effect on host and device memory and avoid
      extending buffer lifetimes without a measured benefit.

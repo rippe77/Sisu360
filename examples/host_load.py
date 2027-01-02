@@ -15,6 +15,8 @@ class Sample:
     read: int | None
     write: int | None
     gpu: int | None
+    decoder: tuple[int, int] | None = None
+    encoder: tuple[int, int] | None = None
 
 
 def cpu_seconds(times):
@@ -44,6 +46,16 @@ def summarize(samples):
             return end - start
         return None
 
+    def video_engine(values):
+        # The endpoints can contain activity from a previous job. Report
+        # only observations inside this interval, never infer missing zeros.
+        available = [reading for reading in values if reading is not None]
+        if not available:
+            return None
+        utilization, periods = zip(*available)
+        return dict(samples=len(available), mean_pct=sum(utilization) / len(available),
+                    peak_pct=max(utilization), period_us_min=min(periods), period_us_max=max(periods))
+
     return dict(samples=len(samples), elapsed_s=last.wall - first.wall,
                 process_cpu_s=last.process - first.process, system_cpu_pct=system,
                 outside_process_cpu_pct=outside,
@@ -51,7 +63,9 @@ def summarize(samples):
                 min_available_bytes=min(x.available for x in samples),
                 disk_read_bytes=delta(first.read, last.read),
                 disk_write_bytes=delta(first.write, last.write),
-                gpu0_peak_pct=max((x.gpu for x in samples if x.gpu is not None), default=None))
+                gpu0_peak_pct=max((x.gpu for x in samples if x.gpu is not None), default=None),
+                gpu0_decoder=video_engine(x.decoder for x in samples[1:-1]),
+                gpu0_encoder=video_engine(x.encoder for x in samples[1:-1]))
 
 
 @contextmanager
@@ -70,9 +84,22 @@ def gpu_reader():
         def read():
             try:
                 device = nv.nvmlDeviceGetHandleByIndex(0)
-                return nv.nvmlDeviceGetUtilizationRates(device).gpu
             except nv.NVMLError:
                 return None
+
+            def engine(function):
+                try:
+                    value, period = getattr(nv, function)(device)
+                    if 0 <= value <= 100 and period > 0:
+                        return value, period
+                except (AttributeError, nv.NVMLError):
+                    pass
+                return None
+
+            gpu = None
+            with suppress(nv.NVMLError):
+                gpu = nv.nvmlDeviceGetUtilizationRates(device).gpu
+            return gpu, engine("nvmlDeviceGetDecoderUtilization"), engine("nvmlDeviceGetEncoderUtilization")
 
         yield read
     finally:
@@ -93,10 +120,11 @@ def measure(action, *args, track_passes=False):
                 disk = psutil.disk_io_counters(nowrap=False)
             except (OSError, RuntimeError, psutil.Error):
                 disk = None
+            usage = gpu() if gpu else None
             return Sample(perf_counter(), process_time(), *cpu_seconds(psutil.cpu_times()),
                           psutil.virtual_memory().available,
                           disk.read_bytes if disk else None, disk.write_bytes if disk else None,
-                          gpu() if gpu else None)
+                          *(usage or (None, None, None)))
 
         stop = Event()
         lock = Lock()

@@ -3537,3 +3537,50 @@ of the preset. The P6 files matched each other exactly, as did the
 three P5 files. The [x264 repeatability failure](#rgb48-and-x264-repeatability-on-the-long-x4-export)
 remains visible. Evaluate seams, motion and lens geometry independently
 of these compression scores.
+
+## Host waits and video API timing
+
+For the single-process [CUDA and video API trace](#cuda-and-video-api-trace)
+add `--timing` to `tests/check_transfers.py`. Use a trace of a complete
+export with CUDA runtime, kernel and NVVideo records. Correlate each
+host readback with its CUDA API interval, merge overlapping intervals
+within each group and intersect them with both projection kernels.
+The API intervals include waiting. GPU transfer durations come from
+the separate copy records. Never add overlapping columns together.
+
+These are totals in milliseconds on Windows for 36 moving UHD pictures
+with the cached seam grid and bounded exposure scratch. The decoder
+mapped 92 pictures across both lenses including preroll. Encoder submit
+includes 39 calls and bitstream lock includes 36. Neither measures the
+time the hardware engine spends on a picture.
+
+| Route | Decoder map | Corners | Sampling | Host wait for status | Of which concurrent with kernels | Submit | Lock |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Direct | 301.56 | 129.34 | 255.72 | 386.18 | 384.62 | 8.38 | 0.42 |
+| Host round trip | 290.00 | 124.35 | 249.35 | 376.79 | 373.23 | 8.66 | 0.47 |
+| Prefetch | 91.35 | 130.19 | 258.99 | 421.89 | 388.83 | 8.57 | 0.48 |
+
+The direct route's 36 four-byte coverage copies took **0.080 ms** on
+the device. The host spent 386.18 ms inside those copy calls, almost
+entirely concurrent with the kernels. Reducing the flag size would
+leave this synchronization cost in place. The 36 overlap sample
+transfers took 1.167 ms on the device and 36.69 ms inside host calls.
+For comparison, 36 host round trips of 24,883,200 bytes in each
+direction occupied 138.12 ms of device copy time. Neither direct route
+had those copies. Prefetch reduced time in the decoder map API and
+changed where the caller waited. The trace cannot attribute all the
+difference to decode hardware.
+
+### Video engine utilization
+
+Install the optional `nvidia-ml-py` package alongside `psutil` in the
+benchmark environment. With `--host-load`, `gpu0_decoder` and
+`gpu0_encoder` report device-wide observations on NVML device zero.
+Each includes the sample count, arithmetic mean, peak and range of
+driver sampling periods in microseconds. See the [NVML device queries](https://docs.nvidia.com/deploy/nvml-api/620/api/group__nvmlDeviceQueries.html).
+The reader polls once per second and excludes the interval endpoints
+from these two summaries. Unsupported readings or intervals without
+an interior observation give `null`. Measured zero remains zero.
+Activity from other processes can be present. A driver sample need
+not cover the whole polling interval. The readings cannot measure
+single-frame latency or identify which process used the engine.

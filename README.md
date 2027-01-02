@@ -665,6 +665,10 @@ between a short playback test and a longer series of seeks.
   process. Missing counters are `null`. Guest counters can omit host activity.
   Compare these values across runs and repeat noisy pairs on a quiet machine.
   Keep the original measured latency even when other work is present.
+- [`gpu0_decoder` and `gpu0_encoder`](docs/validation.md#video-engine-utilization)
+  summarize NVML video engine utilization inside the measured interval.
+  They include the driver's sample period. Short runs and unsupported
+  counters can return `null`.
 
 ### Random access
 

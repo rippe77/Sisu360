@@ -102,14 +102,81 @@ def check_export_trace(db, route, frames, grid_uploads):
             for (kind, size), (count, duration) in sorted(copies.items())}
 
 
+def covered_ns(spans):
+    """Measure the union of host or device time intervals without counting overlap twice."""
+    total = 0
+    last = None
+    for start, end in sorted(spans):
+        if end < start:
+            raise ValueError("invalid trace interval")
+        if last is None or start >= last:
+            total += end - start
+        elif end > last:
+            total += end - last
+        last = max(end, last) if last is not None else end
+    return total
+
+
+def export_timing(db, frames):
+    """Relate host API waits to device work in a single-process X4 export trace."""
+    rows = db.execute("""
+        SELECT s.value, k.start, k.end FROM CUPTI_ACTIVITY_KIND_KERNEL k
+        JOIN StringIds s ON s.id = k.shortName
+        WHERE s.value IN ('sample_exposure', 'project_corners', 'gather_overlap')
+        UNION ALL
+        SELECT s.value, d.start, d.end FROM NVVIDEO_DECODER_API d
+        JOIN StringIds s ON s.id = d.nameId WHERE s.value LIKE 'cuvidMapVideoFrame%'
+        UNION ALL
+        SELECT s.value, e.start, e.end FROM NVVIDEO_ENCODER_API e
+        JOIN StringIds s ON s.id = e.nameId WHERE s.value IN ('nvEncEncodePicture', 'nvEncLockBitstream')
+    """)
+    groups = {}
+    for name, start, end in rows:
+        key = "decoder_map" if name.startswith("cuvidMapVideoFrame") else name
+        groups.setdefault(key, []).append((start, end))
+
+    copies = db.execute("""
+        SELECT m.bytes, a.start, a.end FROM CUPTI_ACTIVITY_KIND_MEMCPY m
+        JOIN ENUM_CUDA_MEMCPY_OPER op ON op.id = m.copyKind
+        JOIN CUPTI_ACTIVITY_KIND_RUNTIME a ON a.correlationId = m.correlationId
+        JOIN StringIds s ON s.id = a.nameId
+        WHERE op.name = 'CUDA_MEMCPY_KIND_DTOH' AND m.bytes IN (4, 408960)
+          AND s.value LIKE 'cudaMemcpy%'
+    """)
+    for size, start, end in copies:
+        groups.setdefault("status_api" if size == 4 else "gather_api", []).append((start, end))
+
+    # These are host waits, not PCIe transfer durations. The device timestamps
+    # are reported separately by check_export_trace. Multiple strips can
+    # contribute to a picture, and decode includes preroll.
+    for name in ("sample_exposure", "project_corners", "gather_overlap", "status_api", "gather_api",
+                 "decoder_map", "nvEncEncodePicture", "nvEncLockBitstream"):
+        count = len(groups.get(name, []))
+        if count < frames or (name in ("status_api", "gather_api") and count != frames):
+            raise ValueError(f"incomplete or ambiguous timing for {name}")
+
+    def overlap(a, b):
+        return round((covered_ns(a) + covered_ns(b) - covered_ns(a + b)) / 1e6, 3)
+
+    kernels = groups["project_corners"] + groups["sample_exposure"]
+    report = {name: {"count": len(group), "ms": round(covered_ns(group) / 1e6, 3)}
+              for name, group in sorted(groups.items())}
+    report["status_api_during_kernels_ms"] = overlap(groups["status_api"], kernels)
+    report["decoder_map_during_kernels_ms"] = overlap(groups["decoder_map"], kernels)
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path, help="fixture directory or one SQLite export with --memory")
     parser.add_argument("--memory", action="store_true", help="require complete CUDA memory events")
     parser.add_argument("--export", choices=["device", "roundtrip", "prefetch"])
+    parser.add_argument("--timing", action="store_true", help="compare host API waits with CUDA kernels")
     parser.add_argument("--frames", type=int, help="output count in a complete 4K export trace")
     parser.add_argument("--grid-uploads", type=int, help="expected seam grid transfer count")
     args = parser.parse_args()
+    if args.timing and not args.export:
+        parser.error("--timing requires --export")
     folder = args.path
     if args.export and not (folder.is_file() and args.frames and args.grid_uploads):
         parser.error("--export requires one SQLite trace, --frames and --grid-uploads")
@@ -119,6 +186,8 @@ def main():
         with closing(sqlite3.connect(folder.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             if args.export:
                 print(check_export_trace(db, args.export, args.frames, args.grid_uploads))
+                if args.timing:
+                    print(export_timing(db, args.frames))
             if args.memory:
                 print(f"peak live device and array bytes {peak_device_bytes(db)}")
         return
