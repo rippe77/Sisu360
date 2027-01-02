@@ -2395,3 +2395,23 @@ toolchains. The driverless fixture uses H.264 to check behavior without
 a CUDA device. The separate FFV1 test covers unsupported codecs.
 CUDA runtime checks ran
 locally on Windows and under WSL2 for the real-media cases above.
+
+## Fractional-rate NVENC muxing
+
+The [optional OpenCV NVENC test](../tests/test_capture_nvenc.py) passed
+on Windows and WSL2 Linux with OpenCV 5.1, the installed Sisu360 CUDA
+wheel and FFmpeg 9.1 on the same laptop GPU. It writes ten 320 × 180
+limited-range BT.709 NV12 pictures with OpenCV's low-latency H.264
+encoder. The Windows chart measured 0.32 RMS code error after H.264
+decoding. The fixture varies luma in every picture and uses two fixed
+chroma codes to detect a stale frame or changed color conversion.
+
+The FFmpeg test tool copies the H.264 packets, sets the known BT.709
+VUI fields and establishes PTS and DTS on the 30000/1001 fps clock
+before muxing. Inspection found ten consecutive video packets with
+1001 ticks each on a 30,000 Hz media clock. ALAC preserved all 16,016
+48 kHz mono samples, including one impulse at sample 8,008 and another
+on the final sample. Compare actual numeric range and decoded planes
+alongside tags. The synthetic chart supplies its own NV12 values.
+Production render-to-NV12 conversion, in-process muxing and original
+audio extraction remain on the consumer delivery worklist.

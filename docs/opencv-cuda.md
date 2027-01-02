@@ -111,8 +111,16 @@ the raw sink cannot handle encoder frame reordering. Keep the same
 `GpuMat` target type and dimensions on each write. Use the independent
 packet durations for cadence checks on elementary streams.
 
-[Task 11](superpowers/plans/2026-12-31-sisu360.md#task-11--sisucutai--sample-preview-export-and-rollback)
-covers container timing, original audio, color metadata and export
-verification separately. The pinned OpenCV mux wrapper takes an integer
-frame rate. Handle fractional timeline rates and SisuCutAI's audio and
-metadata in the consumer's writer. [OpenCV 5.1.0 writer source](https://github.com/opencv/opencv_contrib/blob/5.1.0/modules/cudacodec/src/video_writer.cpp)
+### Fractional-rate export check
+
+The second NVENC test encodes a known limited-range BT.709 NV12 chart,
+then exercises packet timing and final muxing through the FFmpeg test
+tools. It verifies all ten 30000/1001 fps pictures, the BT.709 tags and
+16,016 lossless samples of synthetic audio. See the [validation
+log](validation.md#fractional-rate-nvenc-muxing) for the controls.
+
+The pinned OpenCV mux wrapper takes an integer frame rate. Establish
+timestamps on the exact rational clock and assign verified color metadata
+in the consumer's writer. [Task 11](superpowers/plans/2026-12-31-sisu360.md#task-11--sisucutai--sample-preview-export-and-rollback)
+tracks in-process muxing, the production GPU color conversion and original
+audio mapping. [OpenCV 5.1.0 writer source](https://github.com/opencv/opencv_contrib/blob/5.1.0/modules/cudacodec/src/video_writer.cpp)
