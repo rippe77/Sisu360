@@ -40,7 +40,7 @@ def checksum(image):
 
 def reference_row(parts, expected, expected8):
     sources = [doc["source_frame"] for _, doc, _ in parts for _ in doc["views"]]
-    return dict(sources=sources, bgr16=checksum(expected), bgr8=checksum(expected8.astype("u1")))
+    return dict(sources=sources, bgr16=checksum(expected), bgr8=checksum(expected8))
 
 
 def retain_trace(folder, ready):

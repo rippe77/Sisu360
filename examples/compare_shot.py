@@ -74,6 +74,17 @@ def trace_rows(folder, count):
     return results
 
 
+def pixel_errors(actual, expected):
+    """Count differing pixels once per location and report the worst channel."""
+    require(actual.shape == expected.shape and actual.dtype == expected.dtype,
+            "wrong shot image size or depth")
+    if np.array_equal(actual, expected):
+        return 0, 0
+    delta = np.subtract(actual, expected, dtype=np.int32)
+    np.abs(delta, out=delta)
+    return int(np.count_nonzero(delta.any(axis=-1))), int(delta.max())
+
+
 def compare_images(args, folder, shot, byte_shot, observe=None, *, reference=None):
     info = shot.info
     rate = Fraction(info.den, info.num * info.motion_step_pts)
@@ -146,14 +157,16 @@ def compare_images(args, folder, shot, byte_shot, observe=None, *, reference=Non
         rgb = (folder / f"frame-{output}.rgb48le").read_bytes()
         shape = (args.height, args.width, 3)
         require(len(rgb) == args.height * args.width * 6, "invalid RGB48 trace size")
-        expected = np.frombuffer(rgb, "<u2").reshape(shape)[..., ::-1]
+        # Reuse the packed channel order for comparisons, rounding and hashes.
+        expected = np.ascontiguousarray(np.frombuffer(rgb, "<u2").reshape(shape)[..., ::-1])
         pixels += args.height * args.width
-        pixels16 += int(np.count_nonzero(np.any(actual != expected, axis=-1)))
-        expected8 = (expected.astype(np.uint32) + 128) // 257
+        changed, peak = pixel_errors(actual, expected)
+        pixels16 += changed
+        maximum = max(maximum, peak)
+        expected8 = ((expected.astype(np.uint32) + 128) // 257).astype("u1")
         if reference is not None:
             reference.append(reference_row(data, expected, expected8))
-        pixels8 += int(np.count_nonzero(np.any(byte_shot.render(output) != expected8, axis=-1)))
-        maximum = max(maximum, int(np.abs(actual.astype(np.int32) - expected).max()))
+        pixels8 += pixel_errors(byte_shot.render(output), expected8)[0]
         if args.replay and output in {0, args.frames // 2, args.frames - 1}:
             replay.append((output, actual))
         if observe:

@@ -11,6 +11,27 @@ import numpy as np
 import pytest
 
 
+@pytest.mark.parametrize("dtype", ["<u2", "u1"])
+def test_full_trace_pixel_errors(monkeypatch, dtype):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "examples"))
+    from compare_shot import Mismatch, pixel_errors
+
+    expected = np.arange(30, dtype=dtype).reshape(2, 5, 3)
+    actual = np.zeros((2, 8, 3), dtype=dtype)[:, :5]
+    actual[:] = expected
+    assert pixel_errors(actual, expected) == (0, 0)
+    actual[-1, -1, -1] ^= 1
+    assert pixel_errors(actual, expected) == (1, 1)
+    maximum = np.iinfo(dtype).max
+    actual[0, 0, :2] = maximum
+    assert pixel_errors(actual, expected) == (2, maximum)
+    assert pixel_errors(expected, actual) == (2, maximum)
+    with pytest.raises(Mismatch, match="size or depth"):
+        pixel_errors(actual[:1], expected)
+    with pytest.raises(Mismatch, match="size or depth"):
+        pixel_errors(actual.astype("u4"), expected)
+
+
 @pytest.fixture
 def case(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "examples"))
@@ -62,7 +83,7 @@ def case(tmp_path, monkeypatch):
         if reference is not None:
             for i in range(2):
                 doc = {"source_frame": i, "views": [{}]}
-                narrow = (image(i).astype("u4") + 128) // 257
+                narrow = ((image(i).astype("u4") + 128) // 257).astype("u1")
                 reference.append(shot_cache.reference_row([(i, doc, None)], image(i), narrow))
         return dict(differing_rgb48=int(state.changed == (0, 16)),
                     differing_bgr8=int(state.changed == (1, 8)))

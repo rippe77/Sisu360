@@ -1852,6 +1852,34 @@ middle and first picture of each row. Comparisons used the same
 recordings and the pinned fork's Windows reference rasters. The
 recordings and image digests stayed local.
 
+### Cost of the full 4K reference check
+
+The [continuous 120-picture regression](../tests/reference/reframe360-9695556.md#long-4k-regression)
+compares both output depths to the diagnostic fork before compression.
+It includes sensor, source, pose and seam checks plus three backward
+requests. A subsequent checksum hit tests source selection and output
+pixels without a new fork process.
+
+On Windows, isolate the comparison of matching RGB48 and BGR8 images,
+including channel order, rounding and both SHA-256 digests. Fill an
+in-memory 3840 × 2160 × 3 array with sequential unsigned 16-bit codes
+wrapping at 65536. Warm each implementation once and alternate the order
+for five pairs. The median fell from 434.01 ms to 157.88 ms per picture
+with packed BGR data, one 8-bit conversion and an exact equality check
+before computing any error magnitudes. Aggregate CPU usage was 12–25%
+and 19–39% respectively. Tests with padded rows check single-bit changes,
+two changed channels at one pixel and maximum errors in both directions.
+
+On the bare X4 original the two Windows CUDA runs produced identical
+21,211-byte manifests and no differing pixels in either depth. The first
+full run retained the diagnostic and took 152.1 s. The second used the
+new comparison and discarded its temporary diagnostic after 113.5 s.
+Both CUDA rechecks took 12.4 s, and a CPU recheck took 60.2 s. These
+single runs used different retention settings and shared the machine
+with other work. Use the paired in-memory measurements to assess the
+comparison change. These times include test overhead and cannot be used
+to infer rendering throughput.
+
 ### Consumer-generated camera curves and the installed CUDA API
 
 Run the existing adapter and frame-selection suites from an isolated
