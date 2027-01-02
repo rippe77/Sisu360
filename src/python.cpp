@@ -285,7 +285,8 @@ PYBIND11_MODULE(_sisu360,m) {
         FIELD(firmware) FIELD(mode) FIELD(calibration_id) FIELD(capabilities) FIELD(warnings)
         FIELD(primaries) FIELD(transfer) FIELD(matrix) FIELD(range) FIELD(source_bits)
         FIELD(stream_probes) FIELD(motion_frames) FIELD(motion_step_pts) FIELD(lens_explicit)
-        FIELD(seam) FIELD(orientation) FIELD(seam_reset_pts) FIELD(reframe_divisor);
+        FIELD(seam) FIELD(orientation) FIELD(seam_reset_pts) FIELD(reframe_divisor)
+        FIELD(seam_history);
 #undef FIELD
     py::class_<Frame>(m,"Frame")
         .def_property_readonly("pts",&Frame::pts)
@@ -388,25 +389,29 @@ PYBIND11_MODULE(_sisu360,m) {
         "inspect",
         [](std::filesystem::path path, std::string layout, std::string backend, std::string lens,
            std::filesystem::path proxy, bool motion, std::string seam, std::string orientation,
-           std::optional<int64_t> seam_reset_pts, int divisor) {
+           std::optional<int64_t> seam_reset_pts, int divisor, std::string seam_history) {
             py::gil_scoped_release release;
-            return sisu360::inspect(path, {layout, backend, lens, proxy, motion, seam, orientation,
-                                           seam_reset_pts, divisor});
+            return sisu360::inspect(path, {.layout = layout, .backend = backend, .lens = lens,
+                .proxy = proxy, .motion = motion, .seam = seam, .orientation = orientation,
+                .seam_reset_pts = seam_reset_pts, .reframe_divisor = divisor,
+                .seam_history = seam_history});
         },
         "path"_a, "layout"_a = "auto", "backend"_a = "cpu", "lens"_a = "auto", "proxy"_a = "",
         "motion"_a = false, "seam"_a = "fixed", "orientation"_a = "native",
-        "seam_reset_pts"_a = py::none(), "reframe_divisor"_a = 1);
+        "seam_reset_pts"_a = py::none(), "reframe_divisor"_a = 1, "seam_history"_a = "timeline");
     m.def(
         "open",
         [](std::filesystem::path path, std::string layout, std::string backend, std::string lens,
            std::filesystem::path proxy, bool motion, std::string seam, std::string orientation,
-           std::optional<int64_t> seam_reset_pts, int divisor) {
+           std::optional<int64_t> seam_reset_pts, int divisor, std::string seam_history) {
             py::gil_scoped_release release;
             return std::make_unique<PythonSource>(
-                sisu360::open(path, {layout, backend, lens, proxy, motion, seam, orientation,
-                                     seam_reset_pts, divisor}));
+                sisu360::open(path, {.layout = layout, .backend = backend, .lens = lens,
+                    .proxy = proxy, .motion = motion, .seam = seam, .orientation = orientation,
+                    .seam_reset_pts = seam_reset_pts, .reframe_divisor = divisor,
+                    .seam_history = seam_history}));
         },
         "path"_a, "layout"_a = "auto", "backend"_a = "cpu", "lens"_a = "auto", "proxy"_a = "",
         "motion"_a = false, "seam"_a = "fixed", "orientation"_a = "native",
-        "seam_reset_pts"_a = py::none(), "reframe_divisor"_a = 1);
+        "seam_reset_pts"_a = py::none(), "reframe_divisor"_a = 1, "seam_history"_a = "timeline");
 }

@@ -96,8 +96,8 @@ double refined(const std::array<float, choices>& curve, int choice) {
     return choice + double(std::clamp(.5f * (a - c) / bend, -.5f, .5f));
 }
 
-Result compare(std::span<const Pair> strip, const Result* previous, double fps) {
-    if (strip.size() != count || !(fps > 0) || !std::isfinite(fps))
+Result compare(std::span<const Pair> strip, const Result* previous, double settle_frames) {
+    if (strip.size() != count || !(settle_frames > 0) || !std::isfinite(settle_frames))
         throw std::invalid_argument("invalid seam input");
     Costs costs;
     for (int i = 0; i < steps; ++i)
@@ -109,7 +109,7 @@ Result compare(std::span<const Pair> strip, const Result* previous, double fps) 
         colours[i] = colour_difference(strip, i, path[i]);
 
     Result result;
-    const double share = 1. / std::max(1., .25 * fps);
+    const double share = 1. / std::max(1., settle_frames);
     for (int i = 0; i < steps; ++i) {
         auto& bin = result[i];
         bin.choice = path[i];

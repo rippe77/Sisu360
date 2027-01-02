@@ -183,6 +183,13 @@ on the device.
 Calls complete the write before returning. Finish any consumer work on
 a target before reusing it, or use the same stream for both operations.
 
+For a batch of selected X4 stills, open a fresh capture with
+`seam="reframe", seam_history="selected"`. Each acquisition contributes
+once to the seam in the order requested, with the fork's one-frame
+still settling. Rendering more views of the
+held picture adds no observations. Use the default timeline history for
+playback and timeline seeks, including seeks to an explicit seam reset.
+
 ## Prototype contract
 
 - `sisu360::inspect(path, options)` and Python `sisu360.inspect(path, **options)` return metadata without creating a GPU context or starting the source decoder. FFmpeg can decode internally when a header lacks dimensions or timing. `stream_probes` counts calls to its stream discovery routine. Unknown firmware is empty, unknown bit depth is zero. A calibration identifier describes the original lens data, crop, track order and cover. Keep it private. Read `warnings` before using `capabilities`, which describe experimental operations only. A matching proxy passes capture, track and initial timestamp checks. Continue to verify timing on real inputs.

@@ -56,17 +56,18 @@ the selected picture order, exact seek points and initial preview seam.
 
 ### Reducing fine stills on the device
 
-**Recorded 2027-01-01. Deferred.** Reference stills quantize each point on
+**Recorded 2027-01-01. Device reduction implemented.** Reference stills quantize each point on
 a grid twice as wide and twice as high, then sum four RGB48 codes and
 divide by four. The first implementation reuses the ordinary CUDA render
 and reduces on the host. A 1920 × 1080 still therefore returns about
 47.5 MiB of high-resolution BGR16 samples before reduction.
 
-Measure actual transfer, working set and latency on representative still
-batches. Try a device reduction or a tile that combines its four developed
-codes in registers. Preserve integer division, the same sensor samples,
-padding rules and exact output. Keep the current implementation as the
-comparison control.
+The [CUDA reduction](validation.md#cuda-fine-still-delivery) preserves these
+codes and only transfers the final host image. The intermediate raster
+still occupies device memory. Compare the current implementation with a
+tile that combines its four developed codes in registers. Measure GPU
+working set and latency at the same output sizes. Preserve integer
+division, the same sensor samples, padding and exact output.
 
 ## GPU-resident YUV output for video
 

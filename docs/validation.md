@@ -2203,6 +2203,53 @@ comparison against the fork.
 | Original | 0.450 s | 0.393 s | 1.14× |
 | LRV | 0.376 s | 0.333 s | 1.13× |
 
+### Selected X4 still batches
+
+The fork's still command observes only the requested pictures and uses
+one-frame seam settling. The timeline seek policy had 204,058 and
+206,488 differing RGB48 pixels on the second and third still of the
+first X4 proxy comparison. Selecting the requested pictures alone left
+differences because the playback filter still used time-based settling.
+
+The explicit selected history matches the fork at both bit depths on
+the 30000/1001 fps bare Rec.709 X4 LRV. Windows CUDA matched all four
+angles at three source instants and a separate 12-instant batch at yaw
+90°. Windows CPU matched the three-instant comparison at yaw 90°.
+The installed GCC/CUDA wheel on WSL2 produced the same 24 BGR8 and
+BGR16 rasters across the three instants and four views as Windows CUDA.
+Run [the ordered still comparison](../examples/compare_still_batch.py)
+one direction at a time with the pinned raw still diagnostic and approved
+fixture variables. Synthetic checks compare skipped, repeated and
+backward selections to the same pictures packed in the requested order.
+
+### Moving preview delivered to OpenCV
+
+Run [the live preview check](../examples/bench_live_preview.py) on an
+approved bare Rec.709 X4 original and matching LRV with FFmpeg 9.1,
+the plain pinned renderer and the pinned raw exposure diagnostic. The
+24-picture 960 × 540 preview uses World hold, stereographic projection,
+zero virtual shutter, one source picture per output and a two-degree
+yaw change per picture. The decoded input clock and pre-encoder RGB48
+and BGR8 images matched across all 24 outputs in the Windows check.
+
+Time the first and all 24 usable host images with five alternating
+pairs. The file-based control uses the fork's NVDEC/NVENC H.264 preview
+and reads it with OpenCV. The in-process route decodes with NVDEC,
+renders with CUDA and returns host BGR8 directly. The first request is
+cold on both routes. The observed Sisu360 p95 per-picture latency had
+a median of 13 ms across the five runs.
+
+| Delivery | Median first image | Median all 24 images |
+|---|---:|---:|
+| reframe360 preview file opened with OpenCV | 1.392 s | 1.440 s |
+| Sisu360 VideoCapture | 0.155 s | 0.426 s |
+
+OpenCV SDK builds were active during these pairs. Total CPU utilisation
+was about 48–71%, so repeat under comparable load before treating these
+latencies as representative. This check compares two ways to obtain the
+same moving views and measures file encoding only in the file-based
+control. End-to-end export retains a separate quality and timing check.
+
 ### MAX reference sensor validation
 
 The reference path now requires the raw gyro and accelerometer channels

@@ -22,18 +22,41 @@ def calibrated(path, order=1, focal=48):
     return append_camera(path, {54: "_".join(map(str, [2] + lens * 2)), 80: order}, side=128)
 
 
-def clip(tmp_path, count=18, *, focal=48):
+def clip(tmp_path, count=18, *, focal=48, indices=None, fps=24):
     # The geometry is constant. A step change in the two lens levels exposes
     # the complete temporal history on either side of the centre pixel.
     path = tmp_path / "history.y4m"
-    side, fps = 128, 24
+    side = 128
     with path.open("wb") as file:
-        file.write(b"YUV4MPEG2 W256 H128 F24:1 Ip A1:1 C420mpeg2 XCOLORRANGE=LIMITED\n")
-        for i in range(count):
+        file.write(f"YUV4MPEG2 W256 H128 F{fps}:1 Ip A1:1 C420mpeg2 XCOLORRANGE=LIMITED\n".encode())
+        for i in range(count) if indices is None else indices:
             y = [80, 160] if i < 2 else [160, 80] if i < 12 else [96, 128]
             row = bytes([y[0]]) * side + bytes([y[1]]) * side
             file.write(b"FRAME\n" + row * side + bytes([128]) * side**2)
     return calibrated(path, focal=focal), fps
+
+
+def test_selected_seam_history_uses_request_order(tmp_path):
+    indices = [0, 8, 2, 12, 12]
+    path, _ = clip(tmp_path)
+    control = tmp_path / "control"
+    control.mkdir()
+    # Playback at four FPS uses the same one-frame settling as the fork's stills.
+    selected, _ = clip(control, indices=indices, fps=4)
+    options = dict(lens="bare", seam="reframe")
+    with s.open(selected, **options) as source:
+        expected = [source.next()._seam() for _ in indices]
+    with s.open(path, seam_history="selected", **options) as source:
+        assert source.info.seam_history == "selected"
+        for index, (pts, seam) in enumerate(zip(indices, expected, strict=True)):
+            frame = source.seek_pts(pts)
+            assert frame.pts == pts and source.seam_updates == index + 1
+            np.testing.assert_array_equal(frame._seam(), seam)
+    assert not np.array_equal(expected[0], expected[1])
+    with pytest.raises(ValueError, match="selected seam history"):
+        s.open(path, seam_history="selected", seam_reset_pts=0, **options)
+    with pytest.raises(ValueError, match="selected seam history"):
+        s.open(path, seam_history="selected")
 
 
 @pytest.mark.parametrize("depth", [8, 10])

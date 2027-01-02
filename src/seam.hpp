@@ -32,5 +32,5 @@ using Path = std::array<int, steps>;
 float mismatch(std::span<const Pair> strip, int step, int choice);
 Path smoothest(const Costs& costs);
 double refined(const std::array<float, choices>& curve, int choice);
-Result compare(std::span<const Pair> strip, const Result* previous, double fps);
+Result compare(std::span<const Pair> strip, const Result* previous, double settle_frames);
 } // namespace sisu360::seam

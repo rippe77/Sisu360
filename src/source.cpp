@@ -521,6 +521,11 @@ struct Source::Impl {
         require(opt.lens=="auto" || opt.lens=="bare" || opt.lens=="guard" || opt.lens=="nd","unknown lens profile");
         require(opt.seam == "fixed" || opt.seam == "reframe", "unknown seam mode");
         i.seam = opt.seam;
+        require(opt.seam_history == "timeline" || opt.seam_history == "selected",
+                "unknown seam history");
+        require(opt.seam_history != "selected" || (i.seam == "reframe" && !opt.seam_reset_pts),
+                "selected seam history requires reframe seam without a reset PTS");
+        i.seam_history = opt.seam_history;
         int divisor = opt.reframe_divisor;
         require(divisor > 0 && divisor <= 128 && (divisor & (divisor - 1)) == 0,
                 "invalid X4 reduction divisor");
@@ -835,6 +840,17 @@ struct Source::Impl {
         return Frame(std::move(picture));
     }
 
+    std::shared_ptr<const seam::Result> solve_corrections(const FrameData& data,
+                                                         const seam::Result* previous,
+                                                         double settle_frames, StageTimes* timing) {
+        {
+            const StageTimer gathering(timing ? &timing->seam_gather_s : nullptr);
+            sample_overlap(data, spots, overlap);
+        }
+        const StageTimer solving(timing ? &timing->seam_solve_s : nullptr);
+        return std::make_shared<const seam::Result>(seam::compare(overlap, previous, settle_frames));
+    }
+
     void correct(FrameData& data, StageTimes* timing = nullptr) {
         // Leave unobserved decoder lookahead untouched. A checkpoint holds
         // only the seam state, so its picture also needs reducing on a seek.
@@ -842,20 +858,19 @@ struct Source::Impl {
             const StageTimer reduction(timing ? &timing->reduction_s : nullptr);
             reduce_x4(data, reduction_pool.get());
         }
+        if (m->info.seam_history == "selected") {
+            previous_seam = data.corrections = solve_corrections(data, previous_seam.get(), 1., timing);
+            ++updates;
+            return;
+        }
         const auto reset = m->info.seam_reset_pts;
         auto known = checkpoints.find(data.pts);
         if (known == checkpoints.end()) {
             if (reset && data.pts > *reset)
                 require(previous_seam_pts && *previous_seam_pts >= *reset,
                         "seam reset requires exact frame PTS");
-            {
-                const StageTimer gathering(timing ? &timing->seam_gather_s : nullptr);
-                sample_overlap(data, spots, overlap);
-            }
             const auto* previous = reset == data.pts ? nullptr : previous_seam.get();
-            const StageTimer solving(timing ? &timing->seam_solve_s : nullptr);
-            auto result = std::make_shared<const seam::Result>(
-                seam::compare(overlap, previous, m->info.fps));
+            auto result = solve_corrections(data, previous, .25 * m->info.fps, timing);
             known = checkpoints.emplace(data.pts, std::move(result)).first;
             ++updates;
         }
@@ -931,7 +946,8 @@ struct Source::Impl {
 
     std::optional<Frame> read(std::optional<int64_t> target = {}) {
         if (!target && ended) return {};
-        if (target) {
+        const bool timeline = m->info.seam_history == "timeline";
+        if (target && timeline) {
             const auto held = last_frame.lock();
             if (held && held->pts == *target) return Frame(held);
         }
@@ -950,7 +966,7 @@ struct Source::Impl {
             ticks = seek_ticks(*target);
             if (!ticks) return {};
         }
-        const bool rebuilding = target && !spots.empty();
+        const bool rebuilding = target && !spots.empty() && timeline;
         std::shared_ptr<FrameData> d;
         if (rebuilding)
             d = replay(*target, *ticks);

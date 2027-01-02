@@ -42,7 +42,7 @@ std::vector<Pair> strip(int shift, bool texture = true) {
 void matching() {
     for (int shift : {-3, -1, 0, 7, 36}) {
         const auto samples = strip(shift);
-        const auto measured = compare(samples, nullptr, 30.);
+        const auto measured = compare(samples, nullptr, 7.5);
         for (const auto& bin : measured) {
             check(bin.choice == shift + 3, "incorrect disparity");
             close(bin.apart, shift * .0024, .00035);
@@ -61,7 +61,7 @@ void weak_texture() {
         sample.front.y = 33984;
     for (int i = 0; i < columns * rows; ++i)
         samples[i].front.cb += 1600;
-    const auto first = compare(samples, nullptr, 30.);
+    const auto first = compare(samples, nullptr, 7.5);
     for (const auto& bin : first) {
         check(bin.choice == 3, "textureless surface must prefer distance");
         close(bin.apart, 0);
@@ -69,7 +69,7 @@ void weak_texture() {
     // The triangular seven-bin filter must straddle the zero-angle boundary.
     for (int i = -4; i <= 4; ++i)
         close(first[(steps + i) % steps].colour.y, -256 + 100 * (4 - std::abs(i)));
-    const auto next = compare(strip(0, false), &first, 30.);
+    const auto next = compare(strip(0, false), &first, 7.5);
     close(next[0].colour.y, 144 - 400. / 7.5, 1e-4);
     close(first[0].colour.y, 144);
 }
@@ -180,15 +180,15 @@ void path() {
 }
 
 void history() {
-    const auto first = compare(strip(36), nullptr, 24.);
-    const auto second = compare(strip(-3), &first, 24.);
-    const auto third = compare(strip(-3), &second, 24.);
+    const auto first = compare(strip(36), nullptr, 6.);
+    const auto second = compare(strip(-3), &first, 6.);
+    const auto third = compare(strip(-3), &second, 6.);
     close(first[17].apart, 36 * .0024);
     close(second[17].apart, (36 - 39. / 6) * .0024);
     close(third[17].apart, (36 - 39. / 6 - 32.5 / 6) * .0024);
     close(compare(strip(-3), &first, 1.)[17].apart, -3 * .0024);
     try {
-        compare({}, nullptr, 30.);
+        compare({}, nullptr, 7.5);
     } catch (const std::invalid_argument&) {
         return;
     }
@@ -225,7 +225,7 @@ void fork_vectors() {
                 samples[column * rows + row] = {lens_levels(0), lens_levels(1)};
             }
         }
-        previous = compare(samples, frame == 0 ? nullptr : &previous, 24.);
+        previous = compare(samples, frame == 0 ? nullptr : &previous, 6.);
         for (const auto& test : seam_vectors) {
             if (test.frame != frame)
                 continue;

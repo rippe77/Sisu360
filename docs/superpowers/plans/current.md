@@ -22,8 +22,14 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
      MSVC and GCC, including video-only OpenCV export.
    - [x] Measure the [four-view X4 analysis request](../../validation.md#four-view-analysis-through-videocapture)
      on an original and its LRV with equivalent still settings.
-   - [ ] Measure interactive preview and qualify the opt-in consumer
-     integration for the verified analysis configurations.
+   - [x] Measure the [moving preview](../../validation.md#moving-preview-delivered-to-opencv)
+     from a matching X4 LRV. Repeat under quieter load and validate the
+     opt-in consumer boundary before adoption.
+   - [x] Match the [multi-instant analysis batch](../../validation.md#selected-x4-still-batches)
+     for a 30000/1001 fps X4 LRV with request-order still settling and
+     reference sheet dimensions. Compare Windows and WSL2.
+   - [ ] Qualify 24 fps and measure multi-instant latency before testing
+     the opt-in consumer adapter on the verified configurations.
 2. [ ] **Build and verify optional CUDA OpenCV.** Build OpenCV 5.1 with
    Python bindings and the CUDA modules on Windows and Linux in isolated
    development environments. Verify four views from one decoded X4 instant
@@ -188,8 +194,9 @@ replacement. See the [execution plan](2026-12-31-sisu360.md), the
 
 ## Reference behavior for this phase
 
-- Match the fork's seam lifetime. Compute a fresh seam for each independent
-  still or analysis instant. For moving shots, start fresh at the first
+- Match the fork's seam lifetime. Start fresh for each independent still
+  request or batch. For a batch, apply one-frame seam settling to the
+  selected pictures in request order. For moving shots, start fresh at the first
   selected picture, including a clipped preview, and carry the corrections
   forward in presentation order. Keep the existing seek correctness.
   Revisit sparse checkpoints and backwards scrubbing if a workload calls

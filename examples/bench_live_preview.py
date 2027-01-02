@@ -1,0 +1,144 @@
+"""Time delivery of a moving X4 LRV preview to a host image consumer."""
+
+import argparse
+from fractions import Fraction
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+from time import perf_counter
+
+import cv2 as cv
+import numpy as np
+import sisu360 as s
+
+from compare_fork import Mismatch, require, same_file
+from compare_shot import shot_settings
+from host_load import measure
+
+
+def reference(args, env, payload, source, output, *, diagnostic=False):
+    tool = args.diagnostic if diagnostic else args.reference
+    cmd = [tool, "shot-preview", "-", "--decoder", "nvdec", "--encoder", "nvenc",
+           "--color-grade", "rec709", "-o", str(output)]
+    start = perf_counter()
+    run = subprocess.run(cmd, input=payload, env=env, capture_output=True, timeout=120)
+    require(run.returncode == 0 and output.is_file(), "pinned preview failed")
+    result = json.loads(run.stdout)
+    require(same_file(source, result.get("rendered_from")) and result["is_preview"]
+            and result["source_quality"] == "proxy" and result["validation"]["valid"]
+            and result["validation"]["recorded_colour"] == "Rec.709",
+            "pinned preview selected different material or colour")
+    require(result.get("decoder") == "nvdec" and result.get("encoder") == "h264_nvenc",
+            "pinned preview selected different codecs")
+    if diagnostic:
+        return
+    player = cv.VideoCapture(str(output))
+    try:
+        require(player.isOpened(), "OpenCV could not open the preview")
+        for index in range(args.frames):
+            ok, image = player.read()
+            require(ok and image.shape == (args.height, args.width, 3), "incomplete encoded preview")
+            if not index:
+                first = perf_counter() - start
+    finally:
+        player.release()
+    return dict(first_s=first, total_s=perf_counter() - start)
+
+
+def capture(args, original, options, start_pts, step, *, trace=None):
+    start = perf_counter()
+    view = s.View(args.width, args.height, pitch=args.pitch, fov=args.fov,
+                  projection=args.projection, stabilization=args.stabilization,
+                  interpolation="reframe")
+    latencies = []
+    with s.VideoCapture(original, backend="cuda", view=view, **options) as camera:
+        for index in range(args.frames):
+            before = perf_counter()
+            pts = start_pts + step * index
+            ready = camera.grab() if index else camera.seek_pts(pts)
+            require(ready and camera.pts == pts, "in-process preview selected a different PTS")
+            yaw = args.yaw + index * 2
+            if trace is None:
+                ok, image = camera.retrieve(yaw=yaw)
+                require(ok and image.shape == (args.height, args.width, 3), "missing live image")
+                after = perf_counter()
+                if not index:
+                    first = after - start
+                latencies.append(after - before)
+            else:
+                meta = json.loads((trace / f"pose-{index}-0.json").read_bytes())
+                require(meta["source_frame"] == args.start + index and meta["last_part"],
+                        "pinned preview selected different input timing")
+                raw = np.fromfile(trace / f"frame-{index}.rgb48le", dtype="<u2")
+                expected = raw.reshape(args.height, args.width, 3)[..., ::-1]
+                require(np.array_equal(camera.retrieve(yaw=yaw, bits=16)[1], expected)
+                        and np.array_equal(camera.retrieve(yaw=yaw)[1],
+                                           (expected.astype(np.uint32) + 128) // 257),
+                        f"live preview differs from pinned pixels at output {index}")
+        decoded = camera.decoded
+    if trace is None:
+        return dict(first_s=first, total_s=perf_counter() - start,
+                    p95_frame_s=float(np.percentile(latencies, 95)), decoded_tracks=decoded)
+
+
+def benchmark(args):
+    require(2 <= args.frames <= 120 and args.start >= 0 and args.repeat > 0, "invalid preview range")
+    original = Path(os.environ["SISU360_ORIGINAL"]).resolve(strict=True)
+    proxy = Path(os.environ["SISU360_PROXY"]).resolve(strict=True)
+    require(not original.samefile(proxy), "expected a matching distinct LRV")
+    options = dict(lens="bare", proxy=proxy, motion=True, orientation="reframe", seam="reframe")
+    info = s.inspect(original, **options)
+    step = info.motion_step_pts
+    require(step > 0 and args.start + args.frames <= info.motion_frames, "missing source coverage")
+    pts = info.start_pts + args.start * step
+    args.end_yaw = args.yaw + 2 * (args.frames - 1)
+    options.update(seam_reset_pts=pts, reframe_divisor=s.reframe_divisor(
+        info.height, [s.View(args.width, args.height, fov=args.fov, projection=args.projection)]))
+    _, payload = shot_settings(args, original, Fraction(info.den, info.num * step), 16)
+    document = json.dumps(payload, allow_nan=False).encode()
+    decoder = shutil.which(os.environ.get("FFMPEG", "ffmpeg"))
+    require(decoder, "cannot find FFmpeg")
+    env = dict(os.environ, FFMPEG=str(Path(decoder).resolve()))
+    for key in ("REFRAME360_RAW_DIR", "REFRAME360_RAW_RGB", "REFRAME360_RAW_SOURCE",
+                "REFRAME360_INTERPOLATOR", "DEVENV_STATE"):
+        env.pop(key, None)
+    with TemporaryDirectory() as work:
+        folder = Path(work)
+        reference(args, dict(env, REFRAME360_RAW_DIR=work, REFRAME360_RAW_RGB="1"),
+                  document, proxy, folder / "check.mp4", diagnostic=True)
+        capture(args, original, options, pts, step, trace=folder)
+    for index in range(args.repeat):
+        with TemporaryDirectory() as work:
+            jobs = (("reference", reference, (args, env, document, proxy, Path(work) / "preview.mp4")),
+                    ("capture", capture, (args, original, options, pts, step)))
+            row = dict(pair=index + 1, exact_frames=args.frames)
+            for name, run, params in jobs if index % 2 == 0 else reversed(jobs):
+                row[name] = measure(run, *params) if args.host_load else run(*params)
+            print(json.dumps(row, allow_nan=False), flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.set_defaults(width=960, height=540, pitch=-5, end_pitch=-5, fov=90,
+                        end_fov=90, yaw=68, layout="insta", stabilization="world",
+                        projection="stereographic", rate=None, ease="linear",
+                        freeze=0, shutter=0, end_shutter=0, advance=1)
+    parser.add_argument("--reference", required=True, help="plain pinned reframe360 executable")
+    parser.add_argument("--diagnostic", required=True, help="pinned fork with raw exposure trace")
+    parser.add_argument("--start", type=int, default=23, help="first source frame index")
+    parser.add_argument("--frames", type=int, default=24)
+    parser.add_argument("--repeat", type=int, default=5)
+    parser.add_argument("--host-load", action="store_true")
+    try:
+        benchmark(parser.parse_args())
+    except Mismatch as error:
+        parser.error(str(error))
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.SubprocessError):
+        parser.error("check the authorized fixture, FFmpeg and installed renderers")
+
+
+if __name__ == "__main__":
+    main()

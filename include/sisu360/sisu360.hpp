@@ -34,6 +34,9 @@ struct Options {
     // Power-of-two X4 reduction applied once per picture before the seam.
     // Use reframe_divisor() with the whole shot to match the reference.
     int reframe_divisor = 1;
+    // "selected" updates the reference seam in acquisition order, including
+    // repeated or backward seeks. Use a fresh source for each still batch.
+    std::string seam_history = "timeline";
 };
 struct Info {
     std::string layout, model, color, calibration, backend, fallback, lens;
@@ -55,6 +58,7 @@ struct Info {
     std::optional<int64_t> seam_reset_pts = std::nullopt;
     // Width and height describe the selected stream before reduction.
     int reframe_divisor = 1;
+    std::string seam_history = "timeline";
 };
 // Choose one X4 reduction for all views of a shot. Use the actual lens
 // height of the selected original or proxy. MAX stays at native size.
